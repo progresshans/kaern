@@ -151,8 +151,11 @@ struct OpenInPane: View {
     }
 
     private func line(_ row: Row, _ hidden: Set<String>) -> some View {
-        OpenInRow(row: row, isShown: row.isLocked || !hidden.contains(row.id)) { setHidden(row.id, !$0) }
-            .tag(row.id)
+        // The binding's closures hold only Sendable values (the id, a Bool), not the row with its icon.
+        let id = row.id
+        let shown = row.isLocked || !hidden.contains(id)
+        return OpenInRow(row: row, isShown: Binding(get: { shown }, set: { setHidden(id, !$0) }))
+            .tag(id)
             .selectionDisabled(!row.isAdded)
     }
 
@@ -239,14 +242,13 @@ struct OpenInPane: View {
     /// "Added". Selected (an added one), its text turns white with the row.
     private struct OpenInRow: View {
         let row: Row
-        let isShown: Bool
-        let setShown: (Bool) -> Void
+        @Binding var isShown: Bool
         @Environment(\.backgroundProminence) private var prominence
 
         var body: some View {
             let selected = prominence == .increased
             HStack(spacing: z(8)) {
-                Toggle("Show \(row.name) in the Open menus", isOn: Binding(get: { isShown }, set: setShown))
+                Toggle("Show \(row.name) in the Open menus", isOn: $isShown)
                     .toggleStyle(.checkbox)
                     .labelsHidden()
                     .disabled(row.isLocked)
