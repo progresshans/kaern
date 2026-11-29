@@ -19,10 +19,9 @@ def opened(d): return d['driver']['opened']
 
 
 def frame(name):
-    """Where the view that reports itself as `name …` is (the driver's frames)."""
-    for key, value in full_dump()['driver']['frames'].items():
-        if key.startswith(name + ' '): return value
-    raise SystemExit('no %s on screen' % name)
+    """Where the view that reports itself as `name …` is (the driver's frames), once it's on screen."""
+    def find(d): return next((value for key, value in d['driver']['frames'].items() if key.startswith(name + ' ')), None)
+    return find(until(find, label=name + ' on screen'))
 
 
 def center(f): return str(f[0] + f[2] / 2), str(f[1] + f[3] / 2)
@@ -55,23 +54,31 @@ done = opens('the Open button', 'click', *center(frame('openButton')))
 print('Open button:', done)
 assert done == [('finder ' if not editors else info['editor'] + ' ') + repo], done
 
-# Its ▾: a header, the editors (✓ the button's, ⌥E), Claude Code as far as it's set up, Finder ⌥O, the terminal ⌥T.
-# Every row has an icon (a blank one without an app), so the titles line up.
+# Its ▾: a header, the editors (⌥E on the button's), Claude Code as far as it's set up, Finder ⌥O, the terminal ⌥T,
+# Copy Path, Default Editor ▸. Nothing is indented: no ✓ column, and the rows without an app have no icon, so their
+# titles start where the icons do. The one ✓ is the default editor's, in Default Editor ▸.
 items = menu_items('openIn')
 print('▾:', [(i.get('title') or i.get('header') or '—', i.get('hint', ''), i.get('key', ''), i.get('on', False)) for i in items])
-assert items[0].get('header') == 'powerlens', items[0]
+assert items[0].get('header') == 'powerlens' and not items[0]['stateColumn'], items[0]
 choices = [i for i in items if 'title' in i]
-assert all(i['icon'] for i in choices), [i['title'] for i in choices if not i['icon']]
-on = [i for i in choices if i['on']]
-assert len(on) == 1 and on[0]['key'] == ('⌥E' if editors else '⌥O'), 'one ✓, on what the button opens: %s' % on
-rows = [i for i in choices if i['title'] not in ('Finder', 'Claude Code', 'Copy Path', 'Default Editor') and i['key'] != '⌥T']
+PLAIN = ('Copy Path', 'Default Editor')
+assert all(i['icon'] for i in choices if i['title'] not in PLAIN), [i['title'] for i in choices if not i['icon']]
+assert not any(i['icon'] for i in choices if i['title'] in PLAIN), 'a row without an app has an icon'
+assert not any(i['on'] for i in choices), 'a ✓ outside Default Editor: %s' % [i['title'] for i in choices if i['on']]
+keyed = [i['title'] for i in choices if i['key'] == '⌥E']
+assert len(keyed) == (1 if editors else 0), keyed
+rows = [i for i in choices if i['title'] not in ('Finder', 'Claude Code') + PLAIN and i['key'] != '⌥T']
 assert len(rows) == len(editors), rows
-finder = next(i for i in choices if i['title'] == 'Finder'); assert finder['key'] == '⌥O' and finder['on'] == (not editors), finder
-shell = next(i for i in choices if i['key'] == '⌥T'); assert shell['icon'], shell
+finder = next(i for i in choices if i['title'] == 'Finder'); assert finder['key'] == '⌥O', finder
+shell = next(i for i in choices if i['key'] == '⌥T')
 claude = sorted(i['hint'] for i in choices if i['title'] == 'Claude Code')
 assert claude == sorted((['Claude app'] if info['claudeApp'] else []) + (['Terminal'] if info['claudeTerminal'] else [])), claude
 assert any(i['title'] == 'Copy Path' for i in choices)
-assert any(i['title'] == 'Default Editor' and len(i.get('submenu', [])) == len(editors) for i in choices) == (len(editors) > 1)
+default = next((i for i in choices if i['title'] == 'Default Editor'), None)
+assert (default is not None) == (len(editors) > 1), default
+if default:
+    assert len(default['submenu']) == len(editors), default
+    assert [s['title'] for s in default['submenu'] if s['on']] == keyed, 'the ✓ in Default Editor is on the ⌥E editor'
 menu_snap('openin-menu', 'menu', 'openIn', str(sum(frame('openMenu')[0:3:2])), str(sum(frame('openMenu')[1:4:2]) + 4), 'right')
 
 assert opens('▾ › Finder', 'menuRun', 'openIn | Finder') == ['finder ' + repo]
@@ -113,9 +120,11 @@ assert app == (info['editor'] or app), 'a text file opens in the editor: %s' % d
 assert opens('⌘↓', 'press', 'down', 'command', 'through') == done
 items = menu_items('openFile', CI)
 print('file ▾:', [(i.get('title') or i.get('header') or '—', i.get('hint', ''), i.get('key', ''), i.get('on', False)) for i in items])
-assert items[0].get('header') == 'ci.yml'
-assert all(i['icon'] for i in items if 'title' in i), 'every row has an icon, so the titles line up'
-first = next(i for i in items if 'title' in i); assert first['on'] and first['key'] == '⌘↓' and first['enabled'], first
+assert items[0].get('header') == 'ci.yml' and not items[0]['stateColumn'], items[0]
+rows = [i for i in items if 'title' in i]
+assert all(i['icon'] != (i['title'] in ('Show in Finder', 'Copy Path')) for i in rows), 'icons on the apps only'
+assert not any(i['on'] for i in rows), 'a ✓ in a file’s ▾'
+first = rows[0]; assert first['key'] == '⌘↓' and first['enabled'], first
 assert not any(i.get('title', '').startswith('Open Version at') for i in items), 'a working-copy file has no commit version'
 button = frame('openFileMenu')
 menu_snap('openin-filemenu', 'menu', 'openFile', CI, str(button[0] + button[2]), str(button[1] + button[3] + 4), 'right')
@@ -141,7 +150,9 @@ settle(lambda d: (d['active']['review'] or {}).get('path') == path, label='commi
 items = menu_items('openFile', path)
 version = next(i for i in items if i.get('title', '').startswith('Open Version at ')); print('version item:', version)
 short = version['title'].rsplit(' ', 1)[1]
-assert version['hint'] == 'Read-only copy' and commit.startswith(short), (version, commit)
+assert version['hint'] == 'Read-only copy' and not version['icon'] and commit.startswith(short), (version, commit)
+menu_snap('openin-versionmenu', 'menu', 'openFile', path, str(sum(frame('openFileMenu')[0:3:2])),
+          str(sum(frame('openFileMenu')[1:4:2]) + 4), 'right')
 done = opens('Open Version at ' + short, 'menuRun', 'openFile ' + path + ' | ' + version['title'])
 print('version:', done)
 copy = done[0].split(' ', 1)[1]
@@ -165,6 +176,9 @@ if len(editors) > 1:
     d = until(lambda d: d['driver']['openIn']['repositoryApp'] == other, label='the button follows the setting')
     k('review', 'off')
     assert opens('the Open button, another editor', 'click', *center(frame('openButton'))) == [other + ' ' + repo]
-    assert next(i for i in menu_items('openIn') if i.get('on'))['key'] == '⌥E'
+    choices = [i for i in menu_items('openIn') if 'title' in i]
+    moved = [i['title'] for i in choices if i['key'] == '⌥E']
+    ticked = [s['title'] for s in next(i for i in choices if i['title'] == 'Default Editor')['submenu'] if s['on']]
+    assert moved != keyed and ticked == moved, ('⌥E and the ✓ follow the setting', keyed, moved, ticked)
 quit_app()
 print('OPEN IN OK')

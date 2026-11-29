@@ -17,7 +17,17 @@ extension View {
 @MainActor
 final class DebugFrames {
     static let shared = DebugFrames()
-    var frames: [String: CGRect] = [:]
+    /// Each name's frame and the view that reported it. Two views can have one name for a moment: a file's Open button
+    /// in Review's header appears before the same file's in All Files disappears.
+    private var entries: [String: (owner: ObjectIdentifier, frame: CGRect)] = [:]
+    var frames: [String: CGRect] { entries.mapValues(\.frame) }
+
+    func set(_ name: String, _ frame: CGRect, by owner: AnyObject) { entries[name] = (ObjectIdentifier(owner), frame) }
+
+    /// Forgets the name, unless another view has reported it since.
+    func remove(_ name: String, by owner: AnyObject) {
+        if entries[name]?.owner == ObjectIdentifier(owner) { entries[name] = nil }
+    }
 }
 
 private struct DebugFrameModifier: ViewModifier {
@@ -29,11 +39,11 @@ private struct DebugFrameModifier: ViewModifier {
             // `.global` is the window's content view, which fills the window (top-left origin).
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 place.frame = frame
-                DebugFrames.shared.frames[name] = frame
+                DebugFrames.shared.set(name, frame, by: place)
             }
             // Back where it was (its tab shows again): nothing moved, so nothing above ran.
-            .onAppear { if let frame = place.frame { DebugFrames.shared.frames[name] = frame } }
-            .onDisappear { DebugFrames.shared.frames[name] = nil }
+            .onAppear { if let frame = place.frame { DebugFrames.shared.set(name, frame, by: place) } }
+            .onDisappear { DebugFrames.shared.remove(name, by: place) }
     }
 }
 #endif

@@ -466,13 +466,13 @@ final class DebugDriver {
         }
         switch command {
         case "menuItems":
-            // menuItems <file> <kind> <name…> — that menu (see `builtMenu`) as JSON in <file>: the header's title, then each
-            // item's title, the reason it doesn't apply, whether it's on (✓), its shortcut, whether it has an icon, and a
-            // submenu's titles.
+            // menuItems <file> <kind> <name…> — that menu (see `builtMenu`) as JSON in <file>: the header's title and
+            // whether its menu has a ✓ column, then each item's title, the reason it doesn't apply, whether it's on (✓),
+            // its shortcut, whether it has an icon, and a submenu's titles.
             guard args.count >= 2, let menu = builtMenu(Array(args.dropFirst())) else { return }
             func describe(_ item: NSMenuItem) -> [String: Any] {
                 if item.isSeparatorItem { return ["separator": true] }
-                if item.view != nil { return ["header": item.title] }
+                if item.view != nil { return ["header": item.title, "stateColumn": item.menu?.showsStateColumn ?? true] }
                 // An item with a reason has it in its title after a tab (`ContextMenus.titled`).
                 let parts = item.title.components(separatedBy: "\t")
                 var entry: [String: Any] = ["title": parts[0], "hint": parts.dropFirst().first ?? "", "enabled": item.isEnabled,
