@@ -626,16 +626,15 @@ enum ContextMenus {
     }
 
     /// The reason an item doesn't apply, in small secondary text at the right of its title
-    /// (`.mh`), like the board. `lead`: how far left of the other titles this one starts (a row without an icon among
-    /// rows with one), so its reason still ends where theirs do.
-    static func titled(_ title: String, hint: String, lead: CGFloat = 0) -> NSAttributedString {
+    /// (`.mh`), like the board.
+    static func titled(_ title: String, hint: String) -> NSAttributedString {
         let font = NSFont.menuFont(ofSize: 0)
         let result = NSMutableAttributedString(string: title, attributes: [.font: font])
         let width = (title as NSString).size(withAttributes: [.font: font]).width
         let hintFont = NSFont.systemFont(ofSize: z(11))
         let hintWidth = (hint as NSString).size(withAttributes: [.font: hintFont]).width
         let style = NSMutableParagraphStyle()
-        style.tabStops = [NSTextTab(textAlignment: .right, location: max(280 + lead, width + 28 + hintWidth))]
+        style.tabStops = [NSTextTab(textAlignment: .right, location: max(280, width + 28 + hintWidth))]
         result.append(NSAttributedString(string: "\t" + hint, attributes: [
             .font: hintFont, .foregroundColor: NSColor.tertiaryLabelColor, .baselineOffset: 1,
         ]))

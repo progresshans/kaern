@@ -30,12 +30,21 @@ extension ContextMenus {
         header(title, subtitle, textInset: 16, rule: (16, 16))
     }
 
-    /// A row without an app, with a reason at its right: its title starts where the icons do, an icon and its gap (22 pt)
-    /// before the apps' names, so its reason's tab is that much further, to end where the apps' reasons end.
-    private static func plainItem(_ title: String, hint: String, run: @escaping () -> Void) -> NSMenuItem {
-        let menuItem = item(title, run: run)
-        menuItem.attributedTitle = titled(title, hint: hint, lead: 22)
-        return menuItem
+    /// A row's note (Claude app, Terminal, macOS default, Read-only copy, Not on disk), in small secondary text right
+    /// after its title. At the row's right end (`titled`) it would stop short of the shortcuts, before their column.
+    @discardableResult
+    static func noted(_ item: NSMenuItem, _ note: String?) -> NSMenuItem {
+        guard let note else { return item }
+        let font = NSFont.menuFont(ofSize: 0)
+        let title = NSMutableAttributedString(string: item.title, attributes: [.font: font])
+        let style = NSMutableParagraphStyle()
+        style.tabStops = [NSTextTab(textAlignment: .left, location: (item.title as NSString).size(withAttributes: [.font: font]).width + 6)]
+        title.append(NSAttributedString(string: "\t" + note, attributes: [
+            .font: NSFont.systemFont(ofSize: z(11)), .foregroundColor: NSColor.tertiaryLabelColor, .baselineOffset: 1,
+        ]))
+        title.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: title.length))
+        item.attributedTitle = title
+        return item
     }
 
     /// The toolbar Open button's ▾: the editors (⌥E on the button's), Claude Code, Finder (⌥O), the terminal (⌥T),
@@ -84,8 +93,10 @@ extension ContextMenus {
         let choices = openChoices(opening, r)
         for app in choices.apps {
             let isFirst = app == choices.first
-            let menuItem = item(app.name, hint: app == choices.macDefault && !isFirst ? "macOS default" : choices.reason,
-                                key: isFirst ? openKey : "", modifiers: [.command], enabled: choices.enabled) { r.open(opening, in: app) }
+            let menuItem = item(app.name, key: isFirst ? openKey : "", modifiers: [.command], enabled: choices.enabled) {
+                r.open(opening, in: app)
+            }
+            noted(menuItem, app == choices.macDefault && !isFirst ? "macOS default" : choices.reason)
             showIcon(menuItem, app.icon(16))
             menu.addItem(menuItem)
         }
@@ -94,7 +105,7 @@ extension ContextMenus {
         claude.forEach(menu.addItem)
         if !claude.isEmpty { menu.addItem(.separator()) }
         if let version = opening.version {
-            menu.addItem(plainItem("Open Version at \(version.commit.prefix(7))", hint: "Read-only copy") { r.openVersion(opening) })
+            menu.addItem(noted(item("Open Version at \(version.commit.prefix(7))") { r.openVersion(opening) }, "Read-only copy"))
             menu.addItem(.separator())
         }
         let file = r.existingFile(opening.path)
@@ -109,13 +120,13 @@ extension ContextMenus {
         let choices = openChoices(opening, r)
         var items: [NSMenuItem] = []
         if let first = choices.first {
-            items.append(item("Open in \(first.name)", hint: choices.reason, key: openKey, modifiers: [.command],
-                              enabled: choices.enabled) { r.open(opening, in: first) })
+            items.append(noted(item("Open in \(first.name)", key: openKey, modifiers: [.command], enabled: choices.enabled) {
+                r.open(opening, in: first)
+            }, choices.reason))
         }
         var others: [NSMenuItem] = choices.apps.filter { $0 != choices.first }.map { app in
-            let menuItem = item(app.name, hint: app == choices.macDefault ? "macOS default" : nil, enabled: choices.enabled) {
-                r.open(opening, in: app)
-            }
+            let menuItem = item(app.name, enabled: choices.enabled) { r.open(opening, in: app) }
+            noted(menuItem, app == choices.macDefault ? "macOS default" : nil)
             showIcon(menuItem, app.icon(16))
             return menuItem
         }
@@ -124,7 +135,7 @@ extension ContextMenus {
         others += claude
         if !others.isEmpty { items.append(submenu("Open With", enabled: true, items: others)) }
         if let version = opening.version {
-            items.append(item("Open Version at \(version.commit.prefix(7))", hint: "Read-only copy") { r.openVersion(opening) })
+            items.append(noted(item("Open Version at \(version.commit.prefix(7))") { r.openVersion(opening) }, "Read-only copy"))
         }
         return items
     }
@@ -147,12 +158,12 @@ extension ContextMenus {
     static func claudeItems(folder: String, prompt: String?) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         if let app = OpenIn.claudeApp {
-            let menuItem = item("Claude Code", hint: "Claude app") { OpenIn.claudeCode(folder: folder, prompt: prompt, inTerminal: false) }
+            let menuItem = noted(item("Claude Code") { OpenIn.claudeCode(folder: folder, prompt: prompt, inTerminal: false) }, "Claude app")
             showIcon(menuItem, app.icon(16))
             items.append(menuItem)
         }
         if let handler = OpenIn.claudeTerminal {
-            let menuItem = item("Claude Code", hint: "Terminal") { OpenIn.claudeCode(folder: folder, prompt: prompt, inTerminal: true) }
+            let menuItem = noted(item("Claude Code") { OpenIn.claudeCode(folder: folder, prompt: prompt, inTerminal: true) }, "Terminal")
             showIcon(menuItem, (OpenIn.claudeApp ?? handler).icon(16))
             items.append(menuItem)
         }
