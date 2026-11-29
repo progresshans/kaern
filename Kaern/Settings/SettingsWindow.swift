@@ -654,7 +654,7 @@ private struct AccountsPane: View {
 }
 
 /// `.apm button`: + and − under a list.
-struct SmallSquareButton: View {
+private struct SmallSquareButton: View {
     let title: String
     let label: String
     let action: () -> Void

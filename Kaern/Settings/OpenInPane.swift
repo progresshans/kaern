@@ -52,11 +52,6 @@ struct OpenInPane: View {
             }
             SettingsRow(label: "Open menus:") {
                 list
-                HStack(spacing: 0) {
-                    SmallSquareButton(title: "+", label: "Add an app, a command or a link") { add() }
-                    SmallSquareButton(title: "−", label: "Remove the selected one") { remove() }
-                        .disabled(selection == nil)
-                }
                 Hint(hint)
             }
         }
@@ -97,82 +92,84 @@ struct OpenInPane: View {
         }
     }
 
+    /// The list in a box with its + and − strip at the bottom. It's a list of the system's (a table underneath): a click
+    /// selects one added here at once, a double-click changes it, and the checkboxes answer at once — SwiftUI's own
+    /// double-click gesture held every click it covered for ~350 ms, in case a second one came.
     private var list: some View {
         let editors = editorRows
         let agents = agentRows
+        let hidden = hiddenSet
         let groups = (editors.isEmpty ? 0 : 1) + (agents.isEmpty ? 0 : 1)
-        let height = CGFloat(editors.count + agents.count) * z(26) + CGFloat(groups) * z(24) + z(6)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        // Tall enough for all of it up to about 15 rows (no scroller to make room for), then it scrolls.
+        let height = CGFloat(editors.count + agents.count) * z(26) + CGFloat(groups) * z(28) + z(14)
+        return VStack(spacing: 0) {
+            List(selection: $selection) {
                 if !editors.isEmpty {
-                    group("EDITORS")
-                    ForEach(Array(editors.enumerated()), id: \.element.id) { index, row in line(row, index) }
+                    Section {
+                        ForEach(editors) { row in line(row, hidden) }
+                    } header: {
+                        groupTitle("Editors")
+                    }
                 }
                 if !agents.isEmpty {
-                    group("AGENTS")
-                    ForEach(Array(agents.enumerated()), id: \.element.id) { index, row in line(row, index) }
+                    Section {
+                        ForEach(agents) { row in line(row, hidden) }
+                    } header: {
+                        groupTitle("Agents")
+                    }
                 }
             }
-            .padding(.bottom, z(6))
+            .listStyle(.plain)
+            .alternatingRowBackgrounds()
+            .environment(\.defaultMinListRowHeight, z(26))
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let id = ids.first, isAdded(id) {
+                    Button("Edit…") { edit(id) }
+                    Button("Remove") { remove(id) }
+                }
+            } primaryAction: { ids in
+                if let id = ids.first { edit(id) }
+            }
+            .frame(height: min(height, z(470)))
+            footer
         }
-        .frame(width: z(470), height: min(height, z(400)))
-        .background(RoundedRectangle(cornerRadius: z(8), style: .continuous).fill(K.field))
+        .frame(width: z(470))
+        .background(K.field)
         .clipShape(RoundedRectangle(cornerRadius: z(8), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: z(8), style: .continuous).strokeBorder(K.sepStrong, lineWidth: 0.5))
     }
 
-    private func group(_ title: String) -> some View {
-        Text(title)
+    private func line(_ row: Row, _ hidden: Set<String>) -> some View {
+        OpenInRow(row: row, isShown: row.isLocked || !hidden.contains(row.id)) { setHidden(row.id, !$0) }
+            .tag(row.id)
+            .selectionDisabled(!row.isAdded)
+    }
+
+    private func groupTitle(_ title: String) -> some View {
+        Text(title.uppercased())
             .font(.system(size: z(10.5), weight: .semibold))
             .tracking(0.4)
             .foregroundStyle(K.label2)
-            .frame(height: z(24), alignment: .bottomLeading)
-            .padding(.leading, z(10))
-            .padding(.bottom, z(2))
     }
 
-    private func line(_ row: Row, _ index: Int) -> some View {
-        let hidden = hiddenSet
-        let shown = row.isLocked || !hidden.contains(row.id)
-        let isSelected = row.isAdded && selection == row.id
-        let names = HStack(spacing: z(8)) {
-            Text(row.name)
-                .font(.system(size: z(13)))
-                .foregroundStyle(isSelected ? Color.white : (shown ? K.label : K.label2))
-            if let note = row.note {
-                Text(note)
-                    .font(.system(size: z(11)))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : K.label2)
-            }
+    /// `+` and `−` in a strip along the box's bottom, as System Settings' lists have them.
+    private var footer: some View {
+        HStack(spacing: 0) {
+            FooterButton(symbol: "plus", label: "Add an app, a command or a link") { add() }
+            Divider().frame(height: z(14))
+            FooterButton(symbol: "minus", label: "Remove the selected one") { if let selection { remove(selection) } }
+                .disabled(!(selection.map(isAdded) ?? false))
+            Divider().frame(height: z(14))
+            Spacer(minLength: 0)
         }
-        return HStack(spacing: z(8)) {
-            Toggle("Show \(row.name) in the Open menus", isOn: Binding(get: { shown }, set: { setHidden(row.id, !$0) }))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .disabled(row.isLocked)
-            Image(nsImage: row.icon)
-                .resizable()
-                .frame(width: z(16), height: z(16))
-            // A double-click on an added one's name changes it. Only there: a double-click gesture holds each click
-            // it covers until it knows no second one comes (~350 ms), and over the whole row it held the checkbox's.
-            if row.isAdded {
-                names.onTapGesture(count: 2) { edit(row.id) }
-            } else {
-                names
-            }
-            Spacer(minLength: z(8))
-            if let detail = row.detail {
-                Text(detail)
-                    .font(.system(size: z(11), weight: row.isAdded ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : (row.isAdded ? K.accentText : K.label2))
-            }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, z(10))
         .frame(height: z(26))
-        .background(isSelected ? K.sel : (index % 2 == 1 ? K.alt : Color.clear))
-        .contentShape(Rectangle())
-        .onTapGesture { selection = row.isAdded ? row.id : nil }
+        .background(K.alt)
+        .overlay(alignment: .top) { K.sep.frame(height: 1) }
+    }
+
+    private func isAdded(_ id: String) -> Bool {
+        _ = customText
+        return OpenAgents.custom.contains { $0.id == id }
     }
 
     private func edit(_ id: String) {
@@ -182,7 +179,7 @@ struct OpenInPane: View {
     }
 
     private var hint: String {
-        var text = "Untick one to leave it out of the Open menus; the default editor stays. + adds an app, a command for your terminal or a link — for an agent or an app Kaern doesn’t know. Double-click the name of one you added to change it."
+        var text = "Untick one to leave it out of the Open menus; the default editor stays. + adds an app, a command for your terminal or a link — for an agent or an app Kaern doesn’t know. Double-click one you added to change it."
         let missing = OpenAgents.missing
         if !missing.isEmpty {
             let names = missing.count == 1 ? missing[0] : missing.dropLast().joined(separator: ", ") + " and " + missing[missing.count - 1]
@@ -215,17 +212,73 @@ struct OpenInPane: View {
         selection = agent.id
     }
 
-    private func remove() {
-        guard let selection else { return }
-        OpenAgents.custom = OpenAgents.custom.filter { $0.id != selection }
-        setHidden(selection, false)
-        self.selection = nil
+    private func remove(_ id: String) {
+        OpenAgents.custom = OpenAgents.custom.filter { $0.id != id }
+        setHidden(id, false)
+        if selection == id { selection = nil }
     }
 
     private func takeAddRequest() {
         guard SettingsRouter.shared.addsOpenItem else { return }
         SettingsRouter.shared.addsOpenItem = false
         add()
+    }
+
+    /// One row: shown in the menus or not, the icon, the name and how it opens, and at the right "Default", a command or
+    /// "Added". Selected (an added one), its text turns white with the row.
+    private struct OpenInRow: View {
+        let row: Row
+        let isShown: Bool
+        let setShown: (Bool) -> Void
+        @Environment(\.backgroundProminence) private var prominence
+
+        var body: some View {
+            let selected = prominence == .increased
+            HStack(spacing: z(8)) {
+                Toggle("Show \(row.name) in the Open menus", isOn: Binding(get: { isShown }, set: setShown))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .disabled(row.isLocked)
+                Image(nsImage: row.icon)
+                    .resizable()
+                    .frame(width: z(16), height: z(16))
+                Text(row.name)
+                    .font(.system(size: z(13)))
+                    .foregroundStyle(isShown || selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                if let note = row.note {
+                    Text(note)
+                        .font(.system(size: z(11)))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: z(8))
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(.system(size: z(11), weight: row.isAdded ? .semibold : .regular))
+                        .foregroundStyle(row.isAdded && !selected ? AnyShapeStyle(K.accentText) : AnyShapeStyle(.secondary))
+                }
+            }
+            .lineLimit(1)
+        }
+    }
+}
+
+/// `+` or `−` in the strip under a list.
+private struct FooterButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: z(11), weight: .semibold))
+                .frame(width: z(28), height: z(26))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isEnabled ? K.label : K.label3)
+        .accessibilityLabel(label)
     }
 }
 
@@ -373,3 +426,4 @@ struct OpenItemSheet: View {
         return result
     }
 }
+
