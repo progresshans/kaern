@@ -473,9 +473,8 @@ final class DebugDriver {
             func describe(_ item: NSMenuItem) -> [String: Any] {
                 if item.isSeparatorItem { return ["separator": true] }
                 if item.view != nil { return ["header": item.title, "stateColumn": item.menu?.showsStateColumn ?? true] }
-                // An item with a reason has it in its title after a tab (`ContextMenus.titled`).
-                let parts = item.title.components(separatedBy: "\t")
-                var entry: [String: Any] = ["title": parts[0], "hint": parts.dropFirst().first ?? "", "enabled": item.isEnabled,
+                let label = Self.menuLabel(item)
+                var entry: [String: Any] = ["title": label.title, "hint": label.hint, "enabled": item.isEnabled,
                                             "on": item.state == .on, "icon": item.image != nil,
                                             "key": item.keyEquivalent.isEmpty ? "" : Self.shortcut(of: item)]
                 if let submenu = item.submenu { entry["submenu"] = submenu.items.map(describe) }
@@ -492,12 +491,16 @@ final class DebugDriver {
             var wanted = halves[1]
             if let range = wanted.range(of: " > ") {
                 let parent = String(wanted[..<range.lowerBound])
-                guard let submenu = menu.items.first(where: { $0.title.components(separatedBy: "\t").first == parent })?.submenu else { return }
+                guard let submenu = menu.items.first(where: { Self.menuLabel($0).title == parent })?.submenu else { return }
                 menu = submenu
                 wanted = String(wanted[range.upperBound...])
             }
-            guard let index = menu.items.firstIndex(where: { $0.title.components(separatedBy: "\t").joined(separator: " — ") == wanted })
-                    ?? menu.items.firstIndex(where: { $0.title.components(separatedBy: "\t").first == wanted }),
+            func named(_ item: NSMenuItem) -> String {
+                let label = Self.menuLabel(item)
+                return label.hint.isEmpty ? label.title : label.title + " — " + label.hint
+            }
+            guard let index = menu.items.firstIndex(where: { named($0) == wanted })
+                    ?? menu.items.firstIndex(where: { Self.menuLabel($0).title == wanted }),
                   menu.items[index].isEnabled else { return }
             menu.performActionForItem(at: index)
         case "menu":
@@ -879,6 +882,13 @@ final class DebugDriver {
         }
         let handled = NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
         Self.log.info("key \(characters, privacy: .public) \(modifiers, privacy: .public) handled: \(handled)")
+    }
+
+    /// A menu item's title and its note, which follows a tab in its title: a reason at its right end
+    /// (`ContextMenus.titled`) or a note right after it (the Open menus', `ContextMenus.noted`).
+    static func menuLabel(_ item: NSMenuItem) -> (title: String, hint: String) {
+        let parts = item.title.components(separatedBy: "\t")
+        return (parts[0], parts.dropFirst().first ?? "")
     }
 
     /// "⌥E", "⌘↓": a menu item's shortcut the way its menu shows it.
