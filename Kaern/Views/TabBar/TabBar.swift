@@ -374,7 +374,7 @@ struct TabBar: View {
 }
 
 /// A repository's Open items in a right-click menu (a tab, the repository list): the editor, Finder, the terminal,
-/// Claude Code as far as it's set up, Copy Path.
+/// the agents the Open menus list, Copy Path.
 struct OpenInButtons: View {
     let path: String
 
