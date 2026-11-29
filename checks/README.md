@@ -49,6 +49,10 @@ A test instance's Dock icon has a purple TEST tag, and a Debug build you run you
 (`Kaern/App/DockTag.swift`), so neither is taken for the Kaern you use. `t_isolation` checks it and keeps a picture
 of each tag in `shots/`.
 
+A test instance opens nothing in another app (an editor, Finder, a terminal, Claude Code): it notes what it would
+have opened in the dump's `driver.opened` (`OpenIn`), and `driver.openIn` says which of those apps this Mac has.
+`t_openin` goes by both, so it passes whatever is installed.
+
 ## Where things are
 
 `python3 checks/paths.py` prints the work folder and the app. The work folder is in the temporary folder, one per
