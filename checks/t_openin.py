@@ -56,14 +56,17 @@ print('Open button:', done)
 assert done == [('finder ' if not editors else info['editor'] + ' ') + repo], done
 
 # Its ▾: a header, the editors (✓ the button's, ⌥E), Claude Code as far as it's set up, Finder ⌥O, the terminal ⌥T.
+# Every row has an icon (a blank one without an app), so the titles line up.
 items = menu_items('openIn')
 print('▾:', [(i.get('title') or i.get('header') or '—', i.get('hint', ''), i.get('key', ''), i.get('on', False)) for i in items])
 assert items[0].get('header') == 'powerlens', items[0]
 choices = [i for i in items if 'title' in i]
+assert all(i['icon'] for i in choices), [i['title'] for i in choices if not i['icon']]
 on = [i for i in choices if i['on']]
-assert len(on) == (1 if editors else 0) and all(i['key'] == '⌥E' and i['icon'] for i in on), on
-assert sum(1 for i in choices if i['icon'] and i['title'] not in ('Finder', 'Claude Code') and i['key'] != '⌥T') == len(editors), choices
-finder = next(i for i in choices if i['title'] == 'Finder'); assert finder['key'] == '⌥O' and finder['icon'], finder
+assert len(on) == 1 and on[0]['key'] == ('⌥E' if editors else '⌥O'), 'one ✓, on what the button opens: %s' % on
+rows = [i for i in choices if i['title'] not in ('Finder', 'Claude Code', 'Copy Path', 'Default Editor') and i['key'] != '⌥T']
+assert len(rows) == len(editors), rows
+finder = next(i for i in choices if i['title'] == 'Finder'); assert finder['key'] == '⌥O' and finder['on'] == (not editors), finder
 shell = next(i for i in choices if i['key'] == '⌥T'); assert shell['icon'], shell
 claude = sorted(i['hint'] for i in choices if i['title'] == 'Claude Code')
 assert claude == sorted((['Claude app'] if info['claudeApp'] else []) + (['Terminal'] if info['claudeTerminal'] else [])), claude
@@ -111,6 +114,7 @@ assert opens('⌘↓', 'press', 'down', 'command', 'through') == done
 items = menu_items('openFile', CI)
 print('file ▾:', [(i.get('title') or i.get('header') or '—', i.get('hint', ''), i.get('key', ''), i.get('on', False)) for i in items])
 assert items[0].get('header') == 'ci.yml'
+assert all(i['icon'] for i in items if 'title' in i), 'every row has an icon, so the titles line up'
 first = next(i for i in items if 'title' in i); assert first['on'] and first['key'] == '⌘↓' and first['enabled'], first
 assert not any(i.get('title', '').startswith('Open Version at') for i in items), 'a working-copy file has no commit version'
 button = frame('openFileMenu')

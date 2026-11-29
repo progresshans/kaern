@@ -661,11 +661,15 @@ enum ContextMenus {
         return menuItem
     }
 
-    /// `.cmh`: what the menu is about — the commit's summary, branch or file — and a second line.
-    static func header(_ title: String, _ subtitle: String) -> NSMenuItem {
+    /// `.cmh`: what the menu is about — the commit's summary, branch or file — and a second line. `textInset` and `rule`:
+    /// where its text starts and its hairline runs, for a menu whose titles don't start at the usual place (one with
+    /// icons, `openHeader`).
+    static func header(_ title: String, _ subtitle: String, textInset: CGFloat = 16,
+                       rule: (leading: CGFloat, trailing: CGFloat) = (10, 10)) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
-        let view = NSHostingView(rootView: MenuHeader(title: title, subtitle: subtitle))
+        let view = NSHostingView(rootView: MenuHeader(title: title, subtitle: subtitle, textInset: textInset,
+                                                      ruleLeading: rule.leading, ruleTrailing: rule.trailing))
         let size = view.fittingSize
         // A fixed width: a wider menu leaves the header at the left, a long summary is cut.
         view.frame = NSRect(x: 0, y: 0, width: min(max(size.width, 220), 320), height: size.height)
@@ -679,6 +683,9 @@ enum ContextMenus {
 private struct MenuHeader: View {
     let title: String
     let subtitle: String
+    var textInset: CGFloat = 16
+    var ruleLeading: CGFloat = 10
+    var ruleTrailing: CGFloat = 10
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -692,9 +699,9 @@ private struct MenuHeader: View {
         .lineLimit(1)
         .truncationMode(.tail)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(EdgeInsets(top: 4, leading: 16, bottom: 7, trailing: 14))
+        .padding(EdgeInsets(top: 4, leading: textInset, bottom: 7, trailing: 14))
         .overlay(alignment: .bottom) {
-            Rectangle().fill(.separator).frame(height: 1).padding(.horizontal, 10)
+            Rectangle().fill(.separator).frame(height: 1).padding(.leading, ruleLeading).padding(.trailing, ruleTrailing)
         }
         .padding(.bottom, 4)
         .fixedSize(horizontal: false, vertical: true)

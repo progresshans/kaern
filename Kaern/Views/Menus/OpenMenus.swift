@@ -8,18 +8,35 @@ extension ContextMenus {
     static let openKey = String(Character(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!))
 
     /// An app's icon beside an item. From macOS 27, menus hide an item's image unless it asks to show it.
-    static func showIcon(_ item: NSMenuItem, _ icon: NSImage) {
+    @discardableResult
+    static func showIcon(_ item: NSMenuItem, _ icon: NSImage) -> NSMenuItem {
         item.image = icon
         if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
+        return item
     }
 
-    /// The toolbar Open button's ▾: the editors (✓ the button's, ⌥E), Claude Code, Finder (⌥O), the terminal (⌥T),
-    /// Copy Path, and which editor the button uses.
+    /// A row without an app (Copy Path, Show in Finder…): a blank icon keeps its title in line with the apps' names.
+    /// Without one, macOS 27 starts the title where the icons are.
+    @discardableResult
+    static func plainRow(_ item: NSMenuItem) -> NSMenuItem {
+        showIcon(item, blankIcon)
+    }
+
+    private static let blankIcon = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
+
+    /// An Open menu's header, in line with the rest: its text where the apps' names start (after the ✓ column and a
+    /// 16 pt icon), its hairline where the separators run. Measured in macOS 27's menus; the menus always have a ✓.
+    static func openHeader(_ title: String, _ subtitle: String) -> NSMenuItem {
+        header(title, subtitle, textInset: 52, rule: (29.5, 15.5))
+    }
+
+    /// The toolbar Open button's ▾: the editors (✓ the button's, ⌥E), Claude Code, Finder (⌥O; ✓ when there's no
+    /// editor, as the button then opens Finder), the terminal (⌥T), Copy Path, and which editor the button uses.
     static func openInMenu(_ r: RepositoryModel) -> NSMenu {
         let path = r.path
         let menu = NSMenu(title: "Open In")
         menu.autoenablesItems = false
-        menu.addItem(header(r.name, Formatters.abbreviatedPath(path)))
+        menu.addItem(openHeader(r.name, Formatters.abbreviatedPath(path)))
         let editors = OpenIn.installedEditors
         let current = OpenIn.editor()
         for editor in editors {
@@ -35,20 +52,21 @@ extension ContextMenus {
         if !claude.isEmpty { menu.addItem(.separator()) }
         let finder = item("Finder", key: "o", modifiers: [.option]) { OpenIn.open(folder: path, in: .finder) }
         showIcon(finder, ExternalApp.finder.icon(16))
+        finder.state = current == nil ? .on : .off
         menu.addItem(finder)
         let terminal = OpenIn.terminal()
         let terminalItem = item(terminal.name, key: "t", modifiers: [.option]) { OpenIn.openInTerminal(path) }
         showIcon(terminalItem, terminal.icon(16))
         menu.addItem(terminalItem)
         menu.addItem(.separator())
-        menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(Formatters.abbreviatedPath(path))") })
+        menu.addItem(plainRow(item("Copy Path") { r.copy(path, toast: "Copied \(Formatters.abbreviatedPath(path))") }))
         if editors.count > 1 {
-            menu.addItem(submenu("Default Editor", enabled: true, items: editors.map { editor in
+            menu.addItem(plainRow(submenu("Default Editor", enabled: true, items: editors.map { editor in
                 let menuItem = item(editor.name) { UserDefaults.kaern.set(editor.id, forKey: SettingsKey.openEditor) }
                 showIcon(menuItem, editor.icon(16))
                 menuItem.state = editor == current ? .on : .off
                 return menuItem
-            }))
+            })))
         }
         return fitHeader(menu)
     }
@@ -59,7 +77,7 @@ extension ContextMenus {
         let menu = NSMenu(title: opening.path)
         menu.autoenablesItems = false
         let directory = (opening.path as NSString).deletingLastPathComponent
-        menu.addItem(header(opening.name, (directory.isEmpty ? "" : directory + "/ · ") + subtitle))
+        menu.addItem(openHeader(opening.name, (directory.isEmpty ? "" : directory + "/ · ") + subtitle))
         let choices = openChoices(opening, r)
         for app in choices.apps {
             let isFirst = app == choices.first
@@ -74,12 +92,12 @@ extension ContextMenus {
         claude.forEach(menu.addItem)
         if !claude.isEmpty { menu.addItem(.separator()) }
         if let version = opening.version {
-            menu.addItem(item("Open Version at \(version.commit.prefix(7))", hint: "Read-only copy") { r.openVersion(opening) })
+            menu.addItem(plainRow(item("Open Version at \(version.commit.prefix(7))", hint: "Read-only copy") { r.openVersion(opening) }))
             menu.addItem(.separator())
         }
         let file = r.existingFile(opening.path)
-        menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
-        menu.addItem(item("Copy Path") { r.copy(opening.path, toast: "Copied \(opening.path)") })
+        menu.addItem(plainRow(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } }))
+        menu.addItem(plainRow(item("Copy Path") { r.copy(opening.path, toast: "Copied \(opening.path)") }))
         return fitHeader(menu)
     }
 
