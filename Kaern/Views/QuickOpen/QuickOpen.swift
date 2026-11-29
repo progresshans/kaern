@@ -159,7 +159,24 @@ enum QuickOpenSource {
             Command(title: "Command Log", shortcut: "⇧⌘L") { CommandLogWindowController.shared.show(repository: r.path) },
             Command(title: "Activity", shortcut: "⌥⌘A") { NotificationCenter.default.post(name: .kaernShowActivity, object: r.id) },
             Command(title: "Settings…", shortcut: "⌘,") { SettingsWindowController.shared.show() },
-        ]
+        ] + openCommands(r)
+    }
+
+    /// The repository somewhere else (ScreenOpenIn): the editor, Finder, the terminal, Claude Code.
+    private static func openCommands(_ r: RepositoryModel) -> [Command] {
+        var commands: [Command] = []
+        if let editor = OpenIn.editor() {
+            commands.append(Command(title: "Open in \(editor.name)", shortcut: "⌥E") { OpenIn.open(folder: r.path, in: editor) })
+        }
+        commands.append(Command(title: "Open in Finder", shortcut: "⌥O") { OpenIn.open(folder: r.path, in: .finder) })
+        commands.append(Command(title: "Open in \(OpenIn.terminal().name)", shortcut: "⌥T") { OpenIn.openInTerminal(r.path) })
+        if OpenIn.claudeApp != nil {
+            commands.append(Command(title: "Open in Claude Code", shortcut: "") { OpenIn.claudeCode(folder: r.path, inTerminal: false) })
+        }
+        if OpenIn.claudeTerminal != nil {
+            commands.append(Command(title: "Open Claude Code in Terminal", shortcut: "") { OpenIn.claudeCode(folder: r.path, inTerminal: true) })
+        }
+        return commands
     }
 }
 

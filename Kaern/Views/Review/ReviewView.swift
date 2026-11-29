@@ -24,7 +24,8 @@ struct ReviewView: View {
         let state = repository.review ?? ReviewState()
         let files = repository.reviewFiles
         VStack(spacing: 0) {
-            ReviewHeader(repository: repository, files: files ?? [], state: state, layout: $layout)
+            ReviewHeader(repository: repository, files: files ?? [], state: state, layout: $layout,
+                         target: contextTarget, openSubtitle: openSubtitle)
             if let files, files.contains(where: { !$0.pickable.isEmpty }), state.compare == nil {
                 LinePickHint()
             }
@@ -69,6 +70,11 @@ struct ReviewView: View {
         case .workingCopy: return .file(path: file.path, staged: !file.hasUnstaged)
         case .commit(let id): return .commitFile(path: file.path, commit: id)
         }
+    }
+
+    /// What a file's Open menu says it is ("uncommitted", "in e7b7dd2").
+    private func openSubtitle(_ file: ReviewFile) -> String {
+        repository.openSubtitle(file)
     }
 
     /// Line picking for a working-copy file whose diffs allow it.
@@ -130,7 +136,7 @@ struct ReviewView: View {
                             } header: {
                                 // The chips scroll to the header, so the file starts below it.
                                 if state.showsAllFiles {
-                                    FileSectionHeader(file: file)
+                                    FileSectionHeader(file: file, repository: repository, openSubtitle: openSubtitle(file))
                                         .contextTarget(contextTarget(file), ring: ContextRing(radius: 0, inset: 1))
                                         .id("file:" + file.path)
                                 }
@@ -163,12 +169,15 @@ struct ReviewView: View {
 }
 
 /// `.rvhead`: ‹ History, what's reviewed and its line counts, ‹ n of m ›, Split / Unified,
-/// One File / All Files, and Stage File for a working-copy file.
+/// One File / All Files, Stage File for a working-copy file, and the file's Open button.
 private struct ReviewHeader: View {
     let repository: RepositoryModel
     let files: [ReviewFile]
     let state: ReviewState
     @Binding var layout: DiffLayout
+    /// A file's right-click menu (its path in One File).
+    let target: (ReviewFile) -> ContextTarget
+    let openSubtitle: (ReviewFile) -> String
 
     var body: some View {
         let current = currentIndex
@@ -189,8 +198,12 @@ private struct ReviewHeader: View {
             .keyboardShortcut(.cancelAction)
             HStack(spacing: z(7)) {
                 if !state.showsAllFiles, let file {
-                    StatusTile(letter: file.letter)
-                    Text(file.path).truncationMode(.middle)
+                    // Right-click: the same menu as the file's row in the panel.
+                    HStack(spacing: z(7)) {
+                        StatusTile(letter: file.letter)
+                        Text(file.path).truncationMode(.middle)
+                    }
+                    .contextTarget(target(file), ring: ContextRing(radius: z(6), inset: -z(3)))
                     if file.isLFS { LFSBadge() }
                     if case .submodule? = file.special { KindPill(text: "Submodule") }
                 } else {
@@ -235,6 +248,9 @@ private struct ReviewHeader: View {
                     if file.hasUnstaged { repository.stage([file.path]) } else { repository.unstage([file.path]) }
                 }
                 .disabled(!repository.canChangeIndex)
+            }
+            if !state.showsAllFiles, let file, !file.isSubmodule {
+                FileOpenButton(repository: repository, opening: file.opening, subtitle: openSubtitle(file), shortcut: "⌘↓")
             }
         }
         .padding(.leading, z(8))
@@ -346,9 +362,11 @@ private struct FileIndex: View {
     }
 }
 
-/// `.fh`: the sticky header of a file in All Files.
+/// `.fh`: the sticky header of a file in All Files, with the file's Open button.
 private struct FileSectionHeader: View {
     let file: ReviewFile
+    let repository: RepositoryModel
+    let openSubtitle: String
 
     var body: some View {
         HStack(spacing: z(8)) {
@@ -359,6 +377,9 @@ private struct FileSectionHeader: View {
             }
             Spacer(minLength: 0)
             LineCounts(additions: file.additions, deletions: file.deletions)
+            if !file.isSubmodule {
+                FileOpenButton(repository: repository, opening: file.opening, subtitle: openSubtitle)
+            }
         }
         .padding(.leading, z(16))
         .padding(.trailing, z(14))

@@ -557,23 +557,10 @@ extension RepositoryModel {
         repository?.root.appending(path: path)
     }
 
-    /// "Open in Xcode": the app macOS opens the file with.
-    func defaultAppName(for path: String) -> String? {
-        guard let url = fileURL(path), let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
-        return FileManager.default.displayName(atPath: app.path(percentEncoded: false)).replacingOccurrences(of: ".app", with: "")
-    }
-
+    /// A file at a line (one a failure names), in the app it opens in (`OpenIn`).
     func open(path: String, line: Int? = nil) {
         guard let url = fileURL(path) else { return }
-        if let line, FileManager.default.isExecutableFile(atPath: "/usr/bin/xed"),
-           NSWorkspace.shared.urlForApplication(toOpen: url)?.lastPathComponent.hasPrefix("Xcode") == true {
-            let process = Process()
-            process.executableURL = URL(filePath: "/usr/bin/xed")
-            process.arguments = ["--line", String(line), url.path(percentEncoded: false)]
-            try? process.run()
-        } else {
-            NSWorkspace.shared.open(url)
-        }
+        OpenIn.open(file: url, line: line, in: OpenIn.app(forFile: url))
     }
 }
 

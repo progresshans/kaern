@@ -113,6 +113,8 @@ final class AppModel {
         // Without the file watcher (Settings › Advanced), coming back to Kaern refreshes.
         center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                // An editor or a terminal may have been installed or removed meanwhile (OpenIn).
+                OpenIn.refresh()
                 guard let self, !AppSettings.watchesFiles else { return }
                 for model in self.repositories.values where model.isVisible { model.refreshAfterActivation() }
             }

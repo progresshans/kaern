@@ -452,13 +452,9 @@ enum ContextMenus {
         }
         menu.addItem(submenu("Ignore", enabled: idle, items: ignoreItems))
         menu.addItem(.separator())
-        let app = r.defaultAppName(for: path)
-        let exists = r.fileURL(path).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
-        menu.addItem(item("Open in \(app ?? "Default App")", key: String(Character(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)),
-                          enabled: exists && app != nil) { r.open(path: path) })
-        menu.addItem(item("Show in Finder", enabled: exists) {
-            if let url = r.fileURL(path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        })
+        openItems(r.fileOpening(path), r).forEach(menu.addItem)
+        let file = r.existingFile(path)
+        menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
         menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })
         menu.addItem(.separator())
         menu.addItem(item("Show File History", hint: entry.isUntracked ? "Not committed yet" : nil, enabled: !entry.isUntracked) {
@@ -501,10 +497,12 @@ enum ContextMenus {
         menu.addItem(item("Show File History") { r.showFileHistory(path, at: commit) })
         menu.addItem(item("Blame at \(String(commit.prefix(7)))") { r.showBlame(path, at: commit) })
         menu.addItem(.separator())
-        let exists = r.fileURL(path).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
-        menu.addItem(item("Show in Finder", enabled: exists) {
-            if let url = r.fileURL(path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        })
+        // Review's version of it when this commit is what Review shows; this commit's otherwise.
+        var opening = r.fileOpening(path)
+        if opening.version?.commit != commit { opening = FileOpening(path: path, version: (commit, path)) }
+        openItems(opening, r).forEach(menu.addItem)
+        let file = r.existingFile(path)
+        menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
         menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })
         return menu
     }

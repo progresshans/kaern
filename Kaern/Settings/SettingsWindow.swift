@@ -259,6 +259,10 @@ private struct GeneralPane: View {
                 .labelsHidden()
                 .fixedSize()
             }
+            SettingsRow(label: "Open in:") {
+                OpenInSettings()
+                Hint("The toolbar’s Open button opens a repository in the editor (⌥E), and Review’s opens a file there at its first change (⌘↓). ⌥O opens the repository in Finder and ⌥T in the terminal. Claude Code is in the Open button’s ▾ menu.")
+            }
             SettingsRow(label: "Appearance:") {
                 SegmentedChoice(options: [(AppTheme.system, "System"), (.light, "Light"), (.dark, "Dark")], selection: $theme, label: "Appearance")
                     .padding(.top, 1)
@@ -279,6 +283,44 @@ private struct GeneralPane: View {
         .onChange(of: switching) { NotificationCenter.default.post(name: .kaernSettingsChanged, object: SettingsKey.repositorySwitching) }
         .onChange(of: autoFetch) { NotificationCenter.default.post(name: .kaernSettingsChanged, object: SettingsKey.autoFetch) }
         .onChange(of: autoFetchMinutes) { NotificationCenter.default.post(name: .kaernSettingsChanged, object: SettingsKey.autoFetch) }
+    }
+}
+
+/// General › Open in: the editor and the terminal Kaern opens repositories and files in (`OpenIn`), from the ones
+/// installed on this Mac.
+private struct OpenInSettings: View {
+    @AppStorage(SettingsKey.openEditor, store: .kaern) private var editorID = ""
+    @AppStorage(SettingsKey.openTerminal, store: .kaern) private var terminalID = ""
+
+    var body: some View {
+        let editors = OpenIn.installedEditors
+        Grid(alignment: .leading, horizontalSpacing: z(8), verticalSpacing: z(8)) {
+            GridRow {
+                Text("Editor")
+                if editors.isEmpty {
+                    Text("None found · repositories open in Finder").foregroundStyle(K.label2)
+                } else {
+                    Picker("Editor", selection: Binding(get: { OpenIn.editor(chosen: editorID)?.id ?? "" }, set: { editorID = $0 })) {
+                        ForEach(editors) { app in
+                            Label { Text(app.name) } icon: { Image(nsImage: app.icon(16)) }.tag(app.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            GridRow {
+                Text("Terminal")
+                Picker("Terminal", selection: Binding(get: { OpenIn.terminal(chosen: terminalID).id }, set: { terminalID = $0 })) {
+                    ForEach(OpenIn.installedTerminals) { app in
+                        Label { Text(app.name) } icon: { Image(nsImage: app.icon(16)) }.tag(app.id)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+        .font(.system(size: z(13)))
     }
 }
 
