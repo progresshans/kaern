@@ -47,13 +47,14 @@ extension ContextMenus {
         return item
     }
 
-    /// The toolbar Open button's ▾: the editors (⌥E on the button's), Claude Code, Finder (⌥O), the terminal (⌥T),
-    /// Copy Path, and which editor the button uses (Default Editor ▸, with the ✓).
+    /// The toolbar Open button's ▾: the editors (⌥E on the button's), the agents, Finder (⌥O), the terminal (⌥T),
+    /// Copy Path, which editor the button uses (Default Editor ▸, with the ✓), and Customize Menu… (Settings › Open In,
+    /// which leaves some out and adds others).
     static func openInMenu(_ r: RepositoryModel) -> NSMenu {
         let path = r.path
         let menu = openMenu("Open In")
         menu.addItem(openHeader(r.name, Formatters.abbreviatedPath(path)))
-        let editors = OpenIn.installedEditors
+        let editors = OpenIn.shownEditors
         let current = OpenIn.editor()
         for editor in editors {
             let menuItem = item(editor.name, key: editor == current ? "e" : "", modifiers: [.option]) { OpenIn.open(folder: path, in: editor) }
@@ -61,9 +62,9 @@ extension ContextMenus {
             menu.addItem(menuItem)
         }
         if !editors.isEmpty { menu.addItem(.separator()) }
-        let claude = claudeItems(folder: path, prompt: nil)
-        claude.forEach(menu.addItem)
-        if !claude.isEmpty { menu.addItem(.separator()) }
+        let agents = agentItems(r)
+        agents.forEach(menu.addItem)
+        if !agents.isEmpty { menu.addItem(.separator()) }
         let finder = item("Finder", key: "o", modifiers: [.option]) { OpenIn.open(folder: path, in: .finder) }
         showIcon(finder, ExternalApp.finder.icon(16))
         menu.addItem(finder)
@@ -81,11 +82,13 @@ extension ContextMenus {
                 return menuItem
             }))
         }
+        menu.addItem(item("Customize Menu…") { SettingsWindowController.shared.show(.openIn) })
         return fitHeader(menu)
     }
 
     /// A file's Open ▾ (Review's header, All Files' file headers): the apps it opens in at its first change (⌘↓ on the
-    /// button's), Claude Code with the file named, the version Review shows when that's a commit's, Finder.
+    /// button's), the agents (Claude Code and Codex with the file named), the version Review shows when that's a
+    /// commit's, Finder.
     static func openFileMenu(_ opening: FileOpening, subtitle: String, _ r: RepositoryModel) -> NSMenu {
         let menu = openMenu(opening.path)
         let directory = (opening.path as NSString).deletingLastPathComponent
@@ -101,9 +104,9 @@ extension ContextMenus {
             menu.addItem(menuItem)
         }
         menu.addItem(.separator())
-        let claude = claudeItems(folder: r.path, prompt: OpenIn.mention(opening.path))
-        claude.forEach(menu.addItem)
-        if !claude.isEmpty { menu.addItem(.separator()) }
+        let agents = agentItems(r, file: opening)
+        agents.forEach(menu.addItem)
+        if !agents.isEmpty { menu.addItem(.separator()) }
         if let version = opening.version {
             menu.addItem(noted(item("Open Version at \(version.commit.prefix(7))") { r.openVersion(opening) }, "Read-only copy"))
             menu.addItem(.separator())
@@ -114,8 +117,8 @@ extension ContextMenus {
         return fitHeader(menu)
     }
 
-    /// A file's right-click Open items: Open in <the app its button uses> (⌘↓), then Open With ▸ the others and
-    /// Claude Code; for a commit's file, Open Version at….
+    /// A file's right-click Open items: Open in <the app its button uses> (⌘↓), then Open With ▸ the others and the
+    /// agents; for a commit's file, Open Version at….
     static func openItems(_ opening: FileOpening, _ r: RepositoryModel) -> [NSMenuItem] {
         let choices = openChoices(opening, r)
         var items: [NSMenuItem] = []
@@ -130,9 +133,9 @@ extension ContextMenus {
             showIcon(menuItem, app.icon(16))
             return menuItem
         }
-        let claude = claudeItems(folder: r.path, prompt: OpenIn.mention(opening.path))
-        if !others.isEmpty, !claude.isEmpty { others.append(.separator()) }
-        others += claude
+        let agents = agentItems(r, file: opening)
+        if !others.isEmpty, !agents.isEmpty { others.append(.separator()) }
+        others += agents
         if !others.isEmpty { items.append(submenu("Open With", enabled: true, items: others)) }
         if let version = opening.version {
             items.append(noted(item("Open Version at \(version.commit.prefix(7))") { r.openVersion(opening) }, "Read-only copy"))
@@ -148,25 +151,17 @@ extension ContextMenus {
         let first = OpenIn.app(forFile: file ?? URL(filePath: opening.path))
         let macDefault = file.flatMap(ExternalApp.opening)
         var seen = Set<String>()
-        let apps = ([first].compactMap { $0 } + OpenIn.installedEditors + [macDefault].compactMap { $0 }).filter { seen.insert($0.id).inserted }
+        let apps = ([first].compactMap { $0 } + OpenIn.shownEditors + [macDefault].compactMap { $0 }).filter { seen.insert($0.id).inserted }
         let enabled = file != nil || opening.version != nil
         return (apps, first, macDefault, enabled, enabled ? nil : "Not on disk")
     }
 
-    /// Claude Code's two ways in, as far as they're set up on this Mac: the Claude app's Code tab, and claude in a
-    /// terminal window. `prompt` waits in its input field.
-    static func claudeItems(folder: String, prompt: String?) -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
-        if let app = OpenIn.claudeApp {
-            let menuItem = noted(item("Claude Code") { OpenIn.claudeCode(folder: folder, prompt: prompt, inTerminal: false) }, "Claude app")
-            showIcon(menuItem, app.icon(16))
-            items.append(menuItem)
+    /// The agents' rows (`OpenAgents`), each with how it opens after its name ("Claude app", "Terminal"): the
+    /// repository, or `file` — which Claude Code and Codex find named in their prompt, waiting to be sent.
+    static func agentItems(_ r: RepositoryModel, file: FileOpening? = nil) -> [NSMenuItem] {
+        OpenAgents.shown(forFiles: file != nil).map { agent in
+            let menuItem = noted(item(agent.name) { r.open(file, inAgent: agent) }, OpenAgents.note(agent))
+            return showIcon(menuItem, OpenAgents.icon(agent, 16))
         }
-        if let handler = OpenIn.claudeTerminal {
-            let menuItem = noted(item("Claude Code") { OpenIn.claudeCode(folder: folder, prompt: prompt, inTerminal: true) }, "Terminal")
-            showIcon(menuItem, (OpenIn.claudeApp ?? handler).icon(16))
-            items.append(menuItem)
-        }
-        return items
     }
 }

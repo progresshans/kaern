@@ -41,8 +41,8 @@ struct ExternalApp: Hashable, Identifiable {
 }
 
 /// Opening a repository or a file somewhere else (the toolbar's Open button, File › Open in…, the file menus): in
-/// an editor, a terminal, Finder or Claude Code. The editor and the terminal are Settings › General's; until one
-/// is chosen, the first one of these lists that is installed.
+/// an editor, a terminal, Finder or an agent (`OpenAgents`). The editor and the terminal are Settings › Open In's;
+/// until one is chosen, the first one of these lists that is installed.
 ///
 /// A test instance (`-KaernSessionFile`) opens nothing: it notes what it would have opened (`debugLog`).
 @MainActor
@@ -78,34 +78,33 @@ enum OpenIn {
     private struct Found {
         var editors: [ExternalApp]
         var terminals: [ExternalApp]
-        /// The app that takes `claude://code/new` links: the Claude app.
-        var claudeApp: ExternalApp?
-        /// The app that takes `claude-cli://open` links: Claude Code's handler, which claude registers once it has been
-        /// used, and which opens a terminal window running it.
-        var claudeTerminal: ExternalApp?
     }
 
     private static var found: Found?
 
     private static var installed: Found {
         if let found { return found }
-        func handler(_ link: String) -> ExternalApp? {
-            guard let url = URL(string: link), let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
-            return ExternalApp(id: Bundle(url: app)?.bundleIdentifier ?? app.lastPathComponent, fallbackName: "Claude")
-        }
-        let result = Found(editors: editors.filter { $0.url != nil }, terminals: terminals.filter { $0.url != nil },
-                           claudeApp: handler("claude://code/new"), claudeTerminal: handler("claude-cli://open"))
+        let result = Found(editors: editors.filter { $0.url != nil }, terminals: terminals.filter { $0.url != nil })
         found = result
         return result
     }
 
-    /// Looks for the apps again (Kaern became active: one may have been installed or removed meanwhile).
-    static func refresh() { found = nil }
+    /// Looks for the apps and agents again (Kaern became active: one may have been installed or removed meanwhile).
+    static func refresh() {
+        found = nil
+        OpenAgents.refresh()
+    }
 
     static var installedEditors: [ExternalApp] { installed.editors }
     static var installedTerminals: [ExternalApp] { installed.terminals }
-    static var claudeApp: ExternalApp? { installed.claudeApp }
-    static var claudeTerminal: ExternalApp? { installed.claudeTerminal }
+
+    /// The editors the Open menus list: the installed ones Settings › Open In doesn't leave out, and always the
+    /// default one.
+    static var shownEditors: [ExternalApp] {
+        let hidden = OpenAgents.hidden
+        let current = editor()
+        return installedEditors.filter { !hidden.contains($0.id) || $0 == current }
+    }
 
     /// The editor chosen in Settings (its bundle identifier), else the first one installed; nil when none is.
     static func editor(chosen: String? = UserDefaults.kaern.string(forKey: SettingsKey.openEditor)) -> ExternalApp? {
@@ -194,24 +193,27 @@ enum OpenIn {
         }
     }
 
-    /// Claude Code in `folder`: the Claude app's Code tab (it asks before it takes a folder from a link), or a new
-    /// terminal window running claude. `prompt` waits in its input field; nothing is sent.
-    static func claudeCode(folder: String, prompt: String? = nil, inTerminal: Bool) {
-        var query = [inTerminal ? "cwd" : "folder": folder]
-        if let prompt { query["q"] = prompt }
-        let pairs = query.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .linkValue) ?? "")" }
-        guard let link = URL(string: (inTerminal ? "claude-cli://open?" : "claude://code/new?") + pairs.joined(separator: "&")) else { return }
+    /// A link, in the app that takes it (an agent's: `claude://`, `codex://`…).
+    static func openLink(_ link: URL) {
         perform("link \(link.absoluteString)") { NSWorkspace.shared.open(link) }
     }
 
-    /// What Claude Code is asked to look at for a file: `@path`, quoted when it has a space.
+    /// A command in a new window of the terminal, in `folder` (an agent in the terminal, `TerminalCommands`).
+    static func runInTerminal(_ command: String, folder: String) {
+        let terminal = terminal()
+        perform("terminal \(terminal.id) \(folder) \(command)") {
+            try? TerminalCommands.run(command, in: folder, terminal: terminal)
+        }
+    }
+
+    /// What an agent's prompt names for a file: `@path`, quoted when it has a space.
     static func mention(_ path: String) -> String {
         (path.contains(" ") ? "@\"\(path)\"" : "@" + path) + " "
     }
 
     #if DEBUG
     /// What a test instance would have opened: "<bundle id> <path>[:line]", "finder <path>", "reveal <path>",
-    /// "default <path>", "link <url>".
+    /// "default <path>", "link <url>", "terminal <terminal's bundle id> <folder> <command>".
     static var debugLog: [String] = []
     #endif
 
@@ -226,7 +228,7 @@ enum OpenIn {
     }
 }
 
-private extension CharacterSet {
+extension CharacterSet {
     /// What a link's query value keeps as it is; the rest is percent-encoded (`&`, `=`, `+`, spaces, `@`…).
     static let linkValue = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/")
 }

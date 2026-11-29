@@ -29,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.launch()
         QuickLookCopies.removeOld()
         VersionCopies.removeOld()
+        TerminalCommands.removeOld()
+        // The agents in the terminal are found on your login shell's PATH (OpenAgents).
+        LoginPath.load()
         // Release builds only (UpdateController.isAvailable).
         UpdateController.shared.start()
     }
