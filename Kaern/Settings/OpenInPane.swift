@@ -135,6 +135,16 @@ struct OpenInPane: View {
         let hidden = hiddenSet
         let shown = row.isLocked || !hidden.contains(row.id)
         let isSelected = row.isAdded && selection == row.id
+        let names = HStack(spacing: z(8)) {
+            Text(row.name)
+                .font(.system(size: z(13)))
+                .foregroundStyle(isSelected ? Color.white : (shown ? K.label : K.label2))
+            if let note = row.note {
+                Text(note)
+                    .font(.system(size: z(11)))
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : K.label2)
+            }
+        }
         return HStack(spacing: z(8)) {
             Toggle("Show \(row.name) in the Open menus", isOn: Binding(get: { shown }, set: { setHidden(row.id, !$0) }))
                 .toggleStyle(.checkbox)
@@ -143,13 +153,12 @@ struct OpenInPane: View {
             Image(nsImage: row.icon)
                 .resizable()
                 .frame(width: z(16), height: z(16))
-            Text(row.name)
-                .font(.system(size: z(13)))
-                .foregroundStyle(isSelected ? Color.white : (shown ? K.label : K.label2))
-            if let note = row.note {
-                Text(note)
-                    .font(.system(size: z(11)))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : K.label2)
+            // A double-click on an added one's name changes it. Only there: a double-click gesture holds each click
+            // it covers until it knows no second one comes (~350 ms), and over the whole row it held the checkbox's.
+            if row.isAdded {
+                names.onTapGesture(count: 2) { edit(row.id) }
+            } else {
+                names
             }
             Spacer(minLength: z(8))
             if let detail = row.detail {
@@ -163,17 +172,17 @@ struct OpenInPane: View {
         .frame(height: z(26))
         .background(isSelected ? K.sel : (index % 2 == 1 ? K.alt : Color.clear))
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            if row.isAdded, let agent = OpenAgents.custom.first(where: { $0.id == row.id }) {
-                selection = row.id
-                editing = Editing(agent: agent, isNew: false)
-            }
-        }
-        .simultaneousGesture(TapGesture().onEnded { selection = row.isAdded ? row.id : nil })
+        .onTapGesture { selection = row.isAdded ? row.id : nil }
+    }
+
+    private func edit(_ id: String) {
+        guard let agent = OpenAgents.custom.first(where: { $0.id == id }) else { return }
+        selection = id
+        editing = Editing(agent: agent, isNew: false)
     }
 
     private var hint: String {
-        var text = "Untick one to leave it out of the Open menus; the default editor stays. + adds an app, a command for your terminal or a link — for an agent or an app Kaern doesn’t know. Double-click one you added to change it."
+        var text = "Untick one to leave it out of the Open menus; the default editor stays. + adds an app, a command for your terminal or a link — for an agent or an app Kaern doesn’t know. Double-click the name of one you added to change it."
         let missing = OpenAgents.missing
         if !missing.isEmpty {
             let names = missing.count == 1 ? missing[0] : missing.dropLast().joined(separator: ", ") + " and " + missing[missing.count - 1]
