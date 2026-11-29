@@ -1,0 +1,166 @@
+"""t_openin.py [light|dark] — Open (ScreenOpenIn). The toolbar's Open button opens the repository in the default editor
+(Finder when none is installed), and its ▾ lists the editors, Claude Code, Finder and the terminal; ⌥E ⌥O ⌥T do the
+same, but not while text is typed. Review's Open button opens a file at its first change (so does ⌘↓), and for a
+commit's file its ▾ has Open Version at…, a read-only copy of that version. Settings › General picks the editor.
+
+A test instance opens nothing: it notes what it would have opened (the dump's `opened`). What is installed differs from
+Mac to Mac (the dump's `openIn`), so the check goes by that."""
+import json, os, stat, sys, urllib.parse
+sys.path.insert(0, os.path.dirname(__file__))
+from k5 import *
+mode = sys.argv[1] if len(sys.argv) > 1 else 'light'
+# Editors that open a file at a line: VS Code and its forks by their file links, Xcode with xed (OpenIn).
+AT_LINE = {'com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders', 'com.todesktop.230313mzl4w4u92', 'com.exafunction.windsurf',
+           'com.apple.dt.Xcode'}
+ITEMS = os.path.join(RUN_DIR, 'openin-items.json')
+
+
+def opened(d): return d['driver']['opened']
+
+
+def frame(name):
+    """Where the view that reports itself as `name …` is (the driver's frames)."""
+    for key, value in full_dump()['driver']['frames'].items():
+        if key.startswith(name + ' '): return value
+    raise SystemExit('no %s on screen' % name)
+
+
+def center(f): return str(f[0] + f[2] / 2), str(f[1] + f[3] / 2)
+
+
+def menu_items(*spec):
+    if os.path.exists(ITEMS): os.remove(ITEMS)
+    k('menuItems', ITEMS, *spec); sync()
+    with open(ITEMS) as f: return json.load(f)
+
+
+def opens(label, *command):
+    """Runs the command and returns what it opened (one thing)."""
+    k('openClear')
+    k(*command)
+    d = until(lambda d: len(opened(d)) > 0, label=label)
+    return opened(d)
+
+
+launch_prepared(mode)
+show_tab('powerlens')
+repo = os.path.realpath(PL)
+info = full_dump()['driver']['openIn']; print('installed:', info)
+editors, terminal = info['editors'], info['terminal']
+assert info['repositoryApp'] == (info['editor'] or 'com.apple.finder'), 'the button opens in the editor, else Finder: %s' % info
+snap('openin-toolbar', mode)
+
+# The toolbar's button: the repository in the default editor (Finder without one).
+done = opens('the Open button', 'click', *center(frame('openButton')))
+print('Open button:', done)
+assert done == [('finder ' if not editors else info['editor'] + ' ') + repo], done
+
+# Its ▾: a header, the editors (✓ the button's, ⌥E), Claude Code as far as it's set up, Finder ⌥O, the terminal ⌥T.
+items = menu_items('openIn')
+print('▾:', [(i.get('title') or i.get('header') or '—', i.get('hint', ''), i.get('key', ''), i.get('on', False)) for i in items])
+assert items[0].get('header') == 'powerlens', items[0]
+choices = [i for i in items if 'title' in i]
+on = [i for i in choices if i['on']]
+assert len(on) == (1 if editors else 0) and all(i['key'] == '⌥E' and i['icon'] for i in on), on
+assert sum(1 for i in choices if i['icon'] and i['title'] not in ('Finder', 'Claude Code') and i['key'] != '⌥T') == len(editors), choices
+finder = next(i for i in choices if i['title'] == 'Finder'); assert finder['key'] == '⌥O' and finder['icon'], finder
+shell = next(i for i in choices if i['key'] == '⌥T'); assert shell['icon'], shell
+claude = sorted(i['hint'] for i in choices if i['title'] == 'Claude Code')
+assert claude == sorted((['Claude app'] if info['claudeApp'] else []) + (['Terminal'] if info['claudeTerminal'] else [])), claude
+assert any(i['title'] == 'Copy Path' for i in choices)
+assert any(i['title'] == 'Default Editor' and len(i.get('submenu', [])) == len(editors) for i in choices) == (len(editors) > 1)
+menu_snap('openin-menu', 'menu', 'openIn', str(sum(frame('openMenu')[0:3:2])), str(sum(frame('openMenu')[1:4:2]) + 4), 'right')
+
+assert opens('▾ › Finder', 'menuRun', 'openIn | Finder') == ['finder ' + repo]
+assert opens('▾ › the terminal', 'menuRun', 'openIn | ' + shell['title']) == [terminal + ' ' + repo]
+quoted = urllib.parse.quote(repo, safe='/')
+if info['claudeApp']:
+    link = opens('▾ › Claude Code in the Claude app', 'menuRun', 'openIn | Claude Code — Claude app'); print('Claude app:', link)
+    assert link == ['link claude://code/new?folder=' + quoted], link
+if info['claudeTerminal']:
+    link = opens('▾ › Claude Code in a terminal', 'menuRun', 'openIn | Claude Code — Terminal'); print('Claude in a terminal:', link)
+    assert link == ['link claude-cli://open?cwd=' + quoted], link
+
+# ⌥O ⌥T ⌥E, through the menus the way a real key goes.
+k('openClear')
+k('key', 'o', 'option', 'through', 'ø'); k('key', 't', 'option', 'through', '†'); k('key', 'e', 'option', 'through', '´')
+d = until(lambda d: len(opened(d)) == (3 if editors else 2), label='⌥O ⌥T ⌥E')
+print('⌥O ⌥T ⌥E:', opened(d))
+assert opened(d) == ['finder ' + repo, terminal + ' ' + repo] + ([info['editor'] + ' ' + repo] if editors else []), opened(d)
+# While a field has the keyboard, ⌥O types ø there and opens nothing.
+k('key', 'f', 'cmd')
+until(lambda d: d['driver']['typing'], label='the search field has the keyboard')
+k('openClear')
+k('key', 'o', 'option', 'through', 'ø')
+d = until(lambda d: 'ø' in d['driver']['fieldText'], label='⌥O typed ø in the search field')
+assert opened(d) == [], 'a key typed in a field opened %s' % opened(d)
+k('search', 'off')
+until(lambda d: not d['driver']['typing'], label='the search field closed')
+
+# Review's Open button: the file in the editor at its first change (line 16 of the sample's ci.yml); ⌘↓ too.
+CI = '.github/workflows/ci.yml'
+k('select', 'wip'); k('review', 'one', CI)
+settle(lambda d: (d['active']['review'] or {}).get('path') == CI, label='Review shows ' + CI)
+snap('openin-review', mode)
+done = opens('Review’s Open button', 'click', *center(frame('openFile')))
+print('file button:', done)
+app, place = done[0].split(' ', 1)
+assert place == os.path.join(repo, CI) + (':16' if app in AT_LINE else ''), done
+assert app == (info['editor'] or app), 'a text file opens in the editor: %s' % done
+assert opens('⌘↓', 'press', 'down', 'command', 'through') == done
+items = menu_items('openFile', CI)
+print('file ▾:', [(i.get('title') or i.get('header') or '—', i.get('hint', ''), i.get('key', ''), i.get('on', False)) for i in items])
+assert items[0].get('header') == 'ci.yml'
+first = next(i for i in items if 'title' in i); assert first['on'] and first['key'] == '⌘↓' and first['enabled'], first
+assert not any(i.get('title', '').startswith('Open Version at') for i in items), 'a working-copy file has no commit version'
+button = frame('openFileMenu')
+menu_snap('openin-filemenu', 'menu', 'openFile', CI, str(button[0] + button[2]), str(button[1] + button[3] + 4), 'right')
+assert opens('▾ › Show in Finder', 'menuRun', 'openFile ' + CI + ' | Show in Finder') == ['reveal ' + os.path.join(repo, CI)]
+# Its row's right-click menu: Open in <that app> (⌘↓) and Open With ▸ the others.
+row = menu_items('file', CI)
+open_in = next(i for i in row if i.get('title', '').startswith('Open in ')); assert open_in['key'] == '⌘↓', open_in
+assert any(i.get('title') == 'Open With' and i.get('submenu') for i in row) == (len(editors) > 1 or info['claudeApp'] or info['claudeTerminal'])
+
+# All Files: each file's header has the button.
+k('review', 'all')
+settle(lambda d: (d['active']['review'] or {}).get('all'), label='All Files')
+frame('openFile')
+snap('openin-allfiles', mode)
+
+# A commit's file: Open Version at… opens a read-only copy of that version, named after the commit.
+k('review', 'off'); k('select', '1'); k('review', 'all')
+d = settle(lambda d: d['active']['selection'].startswith('commit 1 ') and d['active']['reviewFiles'], label='commit 1 in Review')
+path = d['active']['reviewFiles'][0]['path']
+commit = d['active']['selection'].split()[2]  # "commit 1 e7b7dd2"
+k('review', 'one', path)
+settle(lambda d: (d['active']['review'] or {}).get('path') == path, label='commit 1 › ' + path)
+items = menu_items('openFile', path)
+version = next(i for i in items if i.get('title', '').startswith('Open Version at ')); print('version item:', version)
+short = version['title'].rsplit(' ', 1)[1]
+assert version['hint'] == 'Read-only copy' and commit.startswith(short), (version, commit)
+done = opens('Open Version at ' + short, 'menuRun', 'openFile ' + path + ' | ' + version['title'])
+print('version:', done)
+copy = done[0].split(' ', 1)[1]
+if copy.rsplit(':', 1)[-1].isdigit(): copy = copy.rsplit(':', 1)[0]
+name, ext = os.path.splitext(os.path.basename(path))
+assert os.path.basename(copy) == '%s (%s)%s' % (name, short, ext), copy
+assert os.stat(copy).st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH) == 0, 'the copy can be written to'
+with open(copy) as f: assert f.read().strip() == git('show', '%s:%s' % (commit, path)), 'the copy is not that version'
+right = menu_items('commitFile', '1', path)
+assert any(i.get('title', '') == version['title'] for i in right), 'the commit file’s right-click menu has Open Version at…'
+
+# Settings › General › Open in: another editor moves the button to it.
+k('settings', 'General')
+until(lambda d: window_open(d, ' General'), label='the Settings window on General')
+snap('openin-settings', window='General')
+k('settings', 'close')
+until(lambda d: not window_open(d, ' General'), label='the Settings window closed')
+if len(editors) > 1:
+    other = editors[1]
+    set_setting('KaernOpenEditor', other)
+    d = until(lambda d: d['driver']['openIn']['repositoryApp'] == other, label='the button follows the setting')
+    k('review', 'off')
+    assert opens('the Open button, another editor', 'click', *center(frame('openButton'))) == [other + ' ' + repo]
+    assert next(i for i in menu_items('openIn') if i.get('on'))['key'] == '⌥E'
+quit_app()
+print('OPEN IN OK')

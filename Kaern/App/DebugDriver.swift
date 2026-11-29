@@ -237,6 +237,9 @@ final class DebugDriver {
             try? Data("ok".utf8).write(to: URL(filePath: args.first ?? "/tmp/kaern-ping"), options: .atomic)
         case "tooltip":
             DebugTooltip.shared.pinned = args.isEmpty ? nil : args.joined(separator: " ")
+        case "openClear":
+            // Forgets what was opened so far (the dump's `opened`).
+            OpenIn.debugLog.removeAll()
         case "snapshotPopover":
             // The + popover lives in a window of its own.
             if let popover = NSApp.windows.first(where: { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }),
@@ -248,7 +251,8 @@ final class DebugDriver {
         case "menus":
             dumpMenus(to: args.first ?? "/tmp/kaern-menus.txt")
         case "key":
-            // key <chars> [cmd] [shift] [option] [control] — goes through the main menu's key equivalents.
+            // key <chars> [cmd] [shift] [option] [control] [through <typed>] — goes through the main menu's key
+            // equivalents; with `through`, the whole way a real key goes (the focused view types <typed>).
             if let chars = args.first { key(chars == "tab" ? "\t" : chars, modifiers: Array(args.dropFirst())) }
         case "stripFrames":
             stripFrames(to: args.first ?? "/tmp/kaern-strip.json")
@@ -279,9 +283,10 @@ final class DebugDriver {
             // zoom <factor> — View › Zoom In / Zoom Out: text, rows and spacing that much larger or smaller.
             if let factor = args.first.flatMap(Double.init) { UIScale.keep(factor) }
         case "press":
-            // press up|down|return|escape|space [shift] [option] [command] [hold <n> [every <ms>]] — a key
-            // down through the window, to the focused view. hold: the key stays down for n repeats (33 ms
-            // apart unless `every` says otherwise) before it comes up, as a held key does.
+            // press up|down|return|escape|space [shift] [option] [command] [through] [hold <n> [every <ms>]] — a key
+            // down through the window, to the focused view (`through`: by way of NSApp, the menus' key equivalents
+            // first). hold: the key stays down for n repeats (33 ms apart unless `every` says otherwise) before it
+            // comes up, as a held key does.
             press(args.first ?? "", modifiers: Array(args.dropFirst()))
         case "front":
             // Makes the window key, so snapshots show the active-window look (traffic lights, checkboxes).
@@ -427,7 +432,7 @@ final class DebugDriver {
             return repository.commits.first { $0.id.hasPrefix(text) }?.id
         }
         /// What a right-click menu is for: commit <index or hash> | branch <name> | remote <name> |
-        /// tag <name> | file <path> [staged] | stash <index> | worktree <folder name>.
+        /// tag <name> | file <path> [staged] | stash <index> | worktree <folder name> | commitFile <commit> <path>.
         func menuTarget(_ spec: [String]) -> ContextTarget? {
             guard let kind = spec.first else { return nil }
             let name = spec.dropFirst().joined(separator: " ")
@@ -440,44 +445,75 @@ final class DebugDriver {
                 let staged = spec.last == "staged"
                 return .file(path: spec.dropFirst().dropLast(staged ? 1 : 0).joined(separator: " "), staged: staged)
             case "stash": return Int(name).flatMap { repository.stashes.indices.contains($0) ? .stash(repository.stashes[$0].id) : nil }
+            case "commitFile":
+                // commitFile <commit index or hash> <path>: a file in a commit's details.
+                return commitID(spec.dropFirst().first).map { .commitFile(path: spec.dropFirst(2).joined(separator: " "), commit: $0) }
             case "worktree": return repository.worktrees.first { $0.name == name }.map { .worktree($0.path) }
             default: return nil
             }
         }
+        /// The menu for `spec`: a right-click menu (see `menuTarget`), `openIn` (the toolbar Open button's ▾) or
+        /// `openFile <path>` (a file's Open ▾ in Review).
+        func builtMenu(_ spec: [String]) -> NSMenu? {
+            switch spec.first {
+            case "openIn": return ContextMenus.openInMenu(repository)
+            case "openFile":
+                let path = spec.dropFirst().joined(separator: " ")
+                return ContextMenus.openFileMenu(repository.fileOpening(path), subtitle: repository.openSubtitle(repository.reviewFiles?.first { $0.path == path }),
+                                                 repository)
+            default: return menuTarget(spec).flatMap { ContextMenus.menu(for: $0, repository: repository, window: window) }
+            }
+        }
         switch command {
         case "menuItems":
-            // menuItems <file> <kind> <name…> — that target's right-click menu (see `menuTarget`) as JSON in
-            // <file>: the header's title, then each item's title, the reason it doesn't apply and whether it's on.
-            guard args.count >= 3, let target = menuTarget(Array(args.dropFirst())),
-                  let menu = ContextMenus.menu(for: target, repository: repository, window: window) else { return }
-            let items = menu.items.map { item -> [String: Any] in
+            // menuItems <file> <kind> <name…> — that menu (see `builtMenu`) as JSON in <file>: the header's title, then each
+            // item's title, the reason it doesn't apply, whether it's on (✓), its shortcut, whether it has an icon, and a
+            // submenu's titles.
+            guard args.count >= 2, let menu = builtMenu(Array(args.dropFirst())) else { return }
+            func describe(_ item: NSMenuItem) -> [String: Any] {
                 if item.isSeparatorItem { return ["separator": true] }
                 if item.view != nil { return ["header": item.title] }
                 // An item with a reason has it in its title after a tab (`ContextMenus.titled`).
                 let parts = item.title.components(separatedBy: "\t")
-                return ["title": parts[0], "hint": parts.dropFirst().first ?? "", "enabled": item.isEnabled]
+                var entry: [String: Any] = ["title": parts[0], "hint": parts.dropFirst().first ?? "", "enabled": item.isEnabled,
+                                            "on": item.state == .on, "icon": item.image != nil,
+                                            "key": item.keyEquivalent.isEmpty ? "" : Self.shortcut(of: item)]
+                if let submenu = item.submenu { entry["submenu"] = submenu.items.map(describe) }
+                return entry
             }
-            if let data = try? JSONSerialization.data(withJSONObject: items, options: [.prettyPrinted]) {
+            if let data = try? JSONSerialization.data(withJSONObject: menu.items.map(describe), options: [.prettyPrinted]) {
                 try? data.write(to: URL(filePath: args[0]))
             }
         case "menuRun":
-            // menuRun <kind> <name…> | <item title> — chooses that item of the target's right-click menu.
+            // menuRun <kind> <name…> | <item title> — chooses that item of the menu (see `builtMenu`). An item with a
+            // reason can be named with it ("Claude Code — Terminal"), and one in a submenu after it ("Open With > Cursor").
             let halves = rest.components(separatedBy: " | ")
-            guard halves.count == 2, let target = menuTarget(halves[0].split(separator: " ").map(String.init)),
-                  let menu = ContextMenus.menu(for: target, repository: repository, window: window),
-                  let index = menu.items.firstIndex(where: { $0.title.components(separatedBy: "\t").first == halves[1] }),
+            guard halves.count == 2, var menu = builtMenu(halves[0].split(separator: " ").map(String.init)) else { return }
+            var wanted = halves[1]
+            if let range = wanted.range(of: " > ") {
+                let parent = String(wanted[..<range.lowerBound])
+                guard let submenu = menu.items.first(where: { $0.title.components(separatedBy: "\t").first == parent })?.submenu else { return }
+                menu = submenu
+                wanted = String(wanted[range.upperBound...])
+            }
+            guard let index = menu.items.firstIndex(where: { $0.title.components(separatedBy: "\t").joined(separator: " — ") == wanted })
+                    ?? menu.items.firstIndex(where: { $0.title.components(separatedBy: "\t").first == wanted }),
                   menu.items[index].isEnabled else { return }
             menu.performActionForItem(at: index)
         case "menu":
-            // menu commit <index> | branch <name> | remote <name> | tag <name> | file <path> [staged] | stash <index>,
-            // then <x> <y> (window points, top-left): where the menu's top-left goes, or with `sub <item title…>`
-            // where that item goes. `snap <png>` saves the window with the menu (and the item's submenu) open.
+            // menu commit <index> | branch <name> | remote <name> | tag <name> | file <path> [staged] | stash <index> |
+            // openIn | openFile <path>, then <x> <y> (window points, top-left): where the menu's top-left goes (with
+            // `right`, its top-right), or with `sub <item title…>` where that item goes. `snap <png>` saves the window
+            // with the menu (and the item's submenu) open.
             // Distributed notifications don't arrive while a menu tracks the mouse, so the menu takes
             // its own snapshot after a moment and closes again; a submenu is captured in a second
             // pass, opened next to its item.
             var parts = args
             var sub: String?
             var snap: String?
+            // `right`: x is where the menu's right edge goes (the Open menus open that way, under their button's end).
+            let rightAligned = parts.contains("right")
+            parts.removeAll { $0 == "right" }
             if let index = parts.firstIndex(of: "sub") {
                 sub = parts[(index + 1)...].joined(separator: " ")
                 parts = Array(parts[..<index])
@@ -487,16 +523,17 @@ final class DebugDriver {
                 parts.remove(at: index + 1)
                 parts.remove(at: index)
             }
-            guard parts.count >= 4, let x = Double(parts[parts.count - 2]), let y = Double(parts[parts.count - 1]) else { return }
+            // At least a kind (`openIn` needs no name) and the place.
+            guard parts.count >= 3, let x = Double(parts[parts.count - 2]), let y = Double(parts[parts.count - 1]) else { return }
             let spec = Array(parts.dropLast(2))
             let target = menuTarget(spec)
             // `toolbarBranch`: the toolbar branch button's menu (phase 4); `graphScope`: the bar's Graph: menu (phase 6).
             let built = spec[0] == "toolbarBranch"
                 ? ContextMenus.toolbarBranchMenu(repository, onNewBranch: {})
                 : spec[0] == "graphScope" ? ContextMenus.graphScopeMenu(repository)
-                : target.flatMap { ContextMenus.menu(for: $0, repository: repository, window: window) }
+                : builtMenu(spec)
             guard let menu = built, let nsWindow = controller.window, let view = nsWindow.contentView else { return }
-            let point = NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)
+            let point = NSPoint(x: rightAligned ? x - menu.size.width : x, y: view.isFlipped ? y : view.bounds.height - y)
             let parent = sub.flatMap { title in menu.items.first { $0.title == title } }
             openMenu = menu
             let tracker = controller.contextTracker
@@ -821,6 +858,8 @@ final class DebugDriver {
         try? lines.joined(separator: "\n").write(to: URL(filePath: path), atomically: true, encoding: .utf8)
     }
 
+    /// `through <typed>`: the key goes the whole way a real one does (NSApp.sendEvent: the menus' key equivalents,
+    /// then the focused view, which types `<typed>`), as ⌥O does (it types ø), instead of only to the menus.
     private func key(_ characters: String, modifiers: [String]) {
         guard let nsWindow = controller?.window else { return }
         var flags: NSEvent.ModifierFlags = []
@@ -828,13 +867,33 @@ final class DebugDriver {
         if modifiers.contains("shift") { flags.insert(.shift) }
         if modifiers.contains("option") { flags.insert(.option) }
         if modifiers.contains("control") { flags.insert(.control) }
+        let typed = modifiers.firstIndex(of: "through").flatMap { modifiers.indices.contains($0 + 1) ? modifiers[$0 + 1] : nil }
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: nsWindow.windowNumber, context: nil, characters: characters,
+            windowNumber: nsWindow.windowNumber, context: nil, characters: typed ?? characters,
             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: characters == "\t" ? 48 : 0
         ) else { return }
+        if typed != nil {
+            NSApp.sendEvent(event)
+            return
+        }
         let handled = NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
         Self.log.info("key \(characters, privacy: .public) \(modifiers, privacy: .public) handled: \(handled)")
+    }
+
+    /// "⌥E", "⌘↓": a menu item's shortcut the way its menu shows it.
+    static func shortcut(of item: NSMenuItem) -> String {
+        let flags = item.keyEquivalentModifierMask
+        var text = ""
+        if flags.contains(.control) { text += "⌃" }
+        if flags.contains(.option) { text += "⌥" }
+        if flags.contains(.shift) { text += "⇧" }
+        if flags.contains(.command) { text += "⌘" }
+        switch item.keyEquivalent {
+        case "\t": return text + "⇥"
+        case ContextMenus.openKey: return text + "↓"
+        default: return text + item.keyEquivalent.uppercased()
+        }
     }
 
     // MARK: Synthesized input (in-process, through NSWindow.sendEvent)
@@ -858,13 +917,15 @@ final class DebugDriver {
         }
         let repeats = max(number(after: "hold") ?? 0, 0)
         let interval = number(after: "every") ?? 33
+        // `through`: by way of NSApp, so the menus' key equivalents get it first, as a real key's (⌘↓ opens the file).
+        let through = names.contains("through")
         func send(_ type: NSEvent.EventType, isRepeat: Bool = false) {
             guard let event = NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: nsWindow.windowNumber, context: nil, characters: characters,
                 charactersIgnoringModifiers: characters, isARepeat: isRepeat, keyCode: code
             ) else { return }
-            nsWindow.sendEvent(event)
+            if through { NSApp.sendEvent(event) } else { nsWindow.sendEvent(event) }
         }
         // A plain press stays in this turn; a held key's repeats come one after the other, as a keyboard sends them.
         guard repeats > 0 else { send(.keyDown); send(.keyUp); return }
@@ -1161,6 +1222,14 @@ final class DebugDriver {
             "appearance": NSApp.effectiveAppearance.isDark ? "dark" : "light",
             // The tag on the Dock icon (DockTag): TEST on a test instance.
             "dockTag": DockTag.shown?.rawValue ?? "",
+            // What this instance would have opened elsewhere (OpenIn: a test instance opens nothing), and where.
+            "opened": OpenIn.debugLog,
+            "openIn": [
+                "editor": OpenIn.editor()?.id ?? "", "editors": OpenIn.installedEditors.map(\.id), "terminal": OpenIn.terminal().id,
+                "repositoryApp": OpenIn.repositoryApp().id, "claudeApp": OpenIn.claudeApp != nil, "claudeTerminal": OpenIn.claudeTerminal != nil,
+            ] as [String: Any],
+            // Views that report where they are (`debugFrame`): [x, y, width, height] in window points from the top left.
+            "frames": DebugFrames.shared.frames.mapValues { [$0.minX, $0.minY, $0.width, $0.height] },
             "pointerBusy": pointerTasks > 0,
             "drag": ["sequence": lastDragSequence, "handle": lastResizeHandle, "value": lastResizeValue,
                      "storedAfterChange": sizesAfterDragChange, "storedAfterMouseUp": sizesAfterMouseUp] as [String: Any],
