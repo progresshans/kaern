@@ -138,7 +138,7 @@ enum OpenAgents {
         guard let link = agent.link, let scheme = link.range(of: "://").map({ String(link[..<$0.lowerBound]) }), !scheme.isEmpty else { return nil }
         if let known = handlers[scheme] { return known }
         let app = URL(string: scheme + "://").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
-        handlers[scheme] = app
+        handlers.updateValue(app, forKey: scheme)  // nil too: no app takes it (`handlers[scheme] = nil` would forget it)
         return app
     }
 
@@ -204,10 +204,7 @@ enum OpenAgents {
     static func link(_ template: String, _ place: Place) -> URL? {
         let values = ["folder": place.folder, "file": place.file ?? "", "line": place.line.map(String.init) ?? "",
                       "prompt": place.path.map(OpenIn.mention) ?? ""]
-        var text = template
-        for (key, value) in values {
-            text = text.replacingOccurrences(of: "{\(key)}", with: value.addingPercentEncoding(withAllowedCharacters: .linkValue) ?? "")
-        }
+        var text = substitute(template, values.mapValues { $0.addingPercentEncoding(withAllowedCharacters: .linkValue) ?? "" })
         if let mark = text.firstIndex(of: "?") {
             let items = text[text.index(after: mark)...].split(separator: "&").filter { !$0.isEmpty && !$0.hasSuffix("=") }
             text = String(text[..<mark]) + (items.isEmpty ? "" : "?" + items.joined(separator: "&"))
@@ -217,9 +214,27 @@ enum OpenAgents {
 
     /// A command with the place in it, each value quoted for the shell (nothing for a file in a repository's menu).
     static func filled(_ command: String, _ place: Place) -> String {
-        command.replacingOccurrences(of: "{folder}", with: TerminalCommands.quoted(place.folder))
-            .replacingOccurrences(of: "{file}", with: place.file.map(TerminalCommands.quoted) ?? "")
-            .replacingOccurrences(of: "{line}", with: place.line.map(String.init) ?? "")
+        substitute(command, ["folder": TerminalCommands.quoted(place.folder), "file": place.file.map(TerminalCommands.quoted) ?? "",
+                             "line": place.line.map(String.init) ?? ""])
+    }
+
+    /// `template` with each `{name}` of `values` replaced, in one pass: a value with such a name in it (a folder named
+    /// "{file}") stays as it is. Other braces stay too.
+    private static func substitute(_ template: String, _ values: [String: String]) -> String {
+        var result = ""
+        var rest = template[...]
+        while let open = rest.firstIndex(of: "{") {
+            result += rest[..<open]
+            let after = rest.index(after: open)
+            if let close = rest[after...].firstIndex(of: "}"), let value = values[String(rest[after..<close])] {
+                result += value
+                rest = rest[rest.index(after: close)...]
+            } else {
+                result += "{"
+                rest = rest[after...]
+            }
+        }
+        return result + rest
     }
 }
 

@@ -586,24 +586,20 @@ final class MenuAction: NSObject, NSMenuItemValidation {
     private let isAvailable: () -> Bool
     private let isChecked: (() -> Bool)?
     private let currentTitle: (() -> String)?
-    private let isVisible: (() -> Bool)?
 
-    private init(run: @escaping () -> Void, isAvailable: @escaping () -> Bool, isChecked: (() -> Bool)?, title: (() -> String)?,
-                 visible: (() -> Bool)?) {
+    private init(run: @escaping () -> Void, isAvailable: @escaping () -> Bool, isChecked: (() -> Bool)?, title: (() -> String)?) {
         self.run = run
         self.isAvailable = isAvailable
         self.isChecked = isChecked
         self.currentTitle = title
-        self.isVisible = visible
         super.init()
     }
 
     /// `title`: when set, the item's title is updated each time it's validated ("Undo Checkout develop").
-    /// `visible`: when set, the item is hidden while it's false (Open in Claude Code without the Claude app).
     static func item(_ title: String, key: String = "", modifiers: NSEvent.ModifierFlags = [.command],
                      enabled: @escaping () -> Bool = { true }, checked: (() -> Bool)? = nil, title currentTitle: (() -> String)? = nil,
-                     visible: (() -> Bool)? = nil, run: @escaping () -> Void) -> NSMenuItem {
-        let action = MenuAction(run: run, isAvailable: enabled, isChecked: checked, title: currentTitle, visible: visible)
+                     run: @escaping () -> Void) -> NSMenuItem {
+        let action = MenuAction(run: run, isAvailable: enabled, isChecked: checked, title: currentTitle)
         // AppKit spells Shift with a letter as the uppercase letter (⇧⌘T is "T" with ⌘).
         var key = key
         var modifiers = modifiers
@@ -625,7 +621,6 @@ final class MenuAction: NSObject, NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let isChecked { menuItem.state = isChecked() ? .on : .off }
         if let currentTitle { menuItem.title = currentTitle() }
-        if let isVisible { menuItem.isHidden = !isVisible() }
         return isAvailable()
     }
 }

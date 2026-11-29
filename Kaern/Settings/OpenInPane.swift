@@ -48,7 +48,7 @@ struct OpenInPane: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                Hint("The toolbar’s Open button opens a repository in the editor (⌥E), and Review’s opens a file there at its first change (⌘↓). ⌥O opens the repository in Finder and ⌥T in the terminal, where the agents’ commands run too.")
+                Hint("The toolbar’s Open button opens a repository in the editor (⌥E), and Review’s opens a file there at its first change (⌘↓). ⌥O opens the repository in Finder and ⌥T in the terminal, where agents’ commands run too — Claude Code’s own link picks its terminal itself.")
             }
             SettingsRow(label: "Open menus:") {
                 list
@@ -100,8 +100,11 @@ struct OpenInPane: View {
         let agents = agentRows
         let hidden = hiddenSet
         let groups = (editors.isEmpty ? 0 : 1) + (agents.isEmpty ? 0 : 1)
-        // Tall enough for all of it up to about 15 rows (no scroller to make room for), then it scrolls.
+        // Tall enough for all of it up to about 15 rows (no scroller to make room for), then it scrolls; shorter on a
+        // small screen, where the window around it (some 450 pt more) would run past the screen's bottom.
         let height = CGFloat(editors.count + agents.count) * z(26) + CGFloat(groups) * z(28) + z(14)
+        let room = (NSScreen.main?.visibleFrame.height ?? 900) - z(450)
+        let tallest = max(z(180), min(z(470), room))
         return VStack(spacing: 0) {
             List(selection: $selection) {
                 if !editors.isEmpty {
@@ -123,14 +126,22 @@ struct OpenInPane: View {
             .alternatingRowBackgrounds()
             .environment(\.defaultMinListRowHeight, z(26))
             .contextMenu(forSelectionType: String.self) { ids in
-                if let id = ids.first, isAdded(id) {
-                    Button("Edit…") { edit(id) }
-                    Button("Remove") { remove(id) }
+                if let id = ids.first {
+                    if isAdded(id) {
+                        Button("Edit…") { edit(id) }
+                        Button("Remove") { remove(id) }
+                    } else {
+                        let isHidden = hidden.contains(id)
+                        Button(isHidden ? "Show in the Open Menus" : "Leave Out of the Open Menus") { setHidden(id, !isHidden) }
+                            .disabled(id == OpenIn.editor(chosen: editorID)?.id)
+                    }
                 }
             } primaryAction: { ids in
                 if let id = ids.first { edit(id) }
             }
-            .frame(height: min(height, z(470)))
+            // Delete takes away the added one selected, as in other lists.
+            .onDeleteCommand { if let selection, isAdded(selection) { remove(selection) } }
+            .frame(height: min(height, tallest))
             footer
         }
         .frame(width: z(470))
@@ -412,7 +423,11 @@ struct OpenItemSheet: View {
         switch agent.way {
         case .app: return agent.app != nil
         case .terminal: return !(agent.command ?? "").trimmingCharacters(in: .whitespaces).isEmpty
-        case .link: return (agent.link ?? "").contains("://")
+        case .link:
+            // A link that makes a URL once a place is in it (a space in it, for one, doesn't).
+            let template = agent.link?.trimmingCharacters(in: .whitespaces) ?? ""
+            return template.contains("://")
+                && OpenAgents.link(template, OpenAgents.Place(folder: "/folder", file: "/folder/file", path: "file", line: 1)) != nil
         }
     }
 

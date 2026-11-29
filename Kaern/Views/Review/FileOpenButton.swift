@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// A file's Open button (ScreenOpenIn: Review's header, All Files' file headers): the app the file opens in, shown by
-/// its icon, opens it at its first change; ▾ lists the other apps, Claude Code, Open Version at… and Finder. A file
+/// its icon, opens it at its first change; ▾ lists the other apps, the agents, Open Version at… and Finder. A file
 /// that isn't on disk opens the commit's version Review shows, or nothing.
 struct FileOpenButton: View {
     let repository: RepositoryModel
@@ -11,7 +11,7 @@ struct FileOpenButton: View {
     let subtitle: String
     /// The key that opens it too, for its tooltip (⌘↓ for the file Review shows on its own).
     var shortcut: String?
-    /// Settings › General's editor: the button follows it.
+    /// Settings › Open In's editor: the button follows it.
     @AppStorage(SettingsKey.openEditor, store: .kaern) private var editorID = ""
     @State private var hovering = false
     @State private var menuHovering = false

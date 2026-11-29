@@ -159,8 +159,11 @@ extension ContextMenus {
     /// The agents' rows (`OpenAgents`), each with how it opens after its name ("Claude app", "Terminal"): the
     /// repository, or `file` — which Claude Code and Codex find named in their prompt, waiting to be sent.
     static func agentItems(_ r: RepositoryModel, file: FileOpening? = nil) -> [NSMenuItem] {
-        OpenAgents.shown(forFiles: file != nil).map { agent in
-            let menuItem = noted(item(agent.name) { r.open(file, inAgent: agent) }, OpenAgents.note(agent))
+        // An app opens the file on disk or its commit's version: without either, it has nothing to open.
+        let reachable = file.map { r.existingFile($0.path) != nil || $0.version != nil } ?? true
+        return OpenAgents.shown(forFiles: file != nil).map { agent in
+            let menuItem = noted(item(agent.name, enabled: agent.way != .app || reachable) { r.open(file, inAgent: agent) },
+                                 OpenAgents.note(agent))
             return showIcon(menuItem, OpenAgents.icon(agent, 16))
         }
     }

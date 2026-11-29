@@ -228,10 +228,10 @@ private struct PullMenu: View {
 }
 
 /// Open (ScreenOpenIn): the repository in the default editor, which the button shows by its icon (Finder's when no
-/// editor is installed); ▾ for the other editors, Claude Code, Finder and the terminal.
+/// editor is installed); ▾ for the other editors, the agents, Finder and the terminal.
 private struct OpenInButton: View {
     let repository: RepositoryModel
-    /// Settings › General's editor: the button follows it.
+    /// Settings › Open In's editor: the button follows it.
     @AppStorage(SettingsKey.openEditor, store: .kaern) private var editorID = ""
     @Environment(\.toolbarShowsText) private var showsText
     @State private var hovering = false
