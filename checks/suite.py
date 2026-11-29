@@ -136,7 +136,7 @@ AREAS = [
     (r'RepositoryModel\+Worktrees', 'worktrees'),
     (r'RepositoryModel\+Undo|GitRepository\+Undo', 'undo'),
     (r'Views/Menus/|App/MainMenu', 'menus'),
-    (r'App/OpenIn|Menus/OpenMenus|Review/FileOpenButton|Common/DebugFrame', 'openin'),
+    (r'App/OpenIn|App/OpenAgents|Settings/OpenInPane|Menus/OpenMenus|Review/FileOpenButton|Common/DebugFrame', 'openin'),
     (r'Views/StatusBar/', 'statusbar'),
     (r'Views/CommandLog/|App/CommandLog|Git/GitCommandLog', 'commandlog'),
 ]
