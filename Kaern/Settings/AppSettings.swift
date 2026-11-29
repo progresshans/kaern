@@ -42,10 +42,14 @@ nonisolated enum SettingsKey {
     /// Settings › General › Updates › Get beta versions: Sparkle also offers the appcast's beta channel. A beta
     /// starts with it on (UpdateController).
     static let betaUpdates = "KaernBetaUpdates"
-    /// Settings › General › Open in: the editor (its bundle identifier) the toolbar's Open button, ⌥E and ⌘↓ use.
+    /// Settings › Open In: the editor (its bundle identifier) the toolbar's Open button, ⌥E and ⌘↓ use.
     static let openEditor = "KaernOpenEditor"
-    /// Settings › General › Open in: the terminal (its bundle identifier) ⌥T and Open in Terminal use.
+    /// Settings › Open In: the terminal (its bundle identifier) ⌥T, Open in Terminal and the agents' commands use.
     static let openTerminal = "KaernOpenTerminal"
+    /// Settings › Open In: what the Open menus leave out (editors' bundle identifiers, agents' ids), a JSON array.
+    static let openHidden = "KaernOpenHidden"
+    /// Settings › Open In: the agents, apps and links added there (`OpenAgent`s), a JSON array.
+    static let openCustom = "KaernOpenCustom"
     // Accounts
     static let accounts = "KaernAccounts"
     // Diff

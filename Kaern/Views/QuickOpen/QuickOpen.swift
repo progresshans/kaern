@@ -162,7 +162,7 @@ enum QuickOpenSource {
         ] + openCommands(r)
     }
 
-    /// The repository somewhere else (ScreenOpenIn): the editor, Finder, the terminal, Claude Code.
+    /// The repository somewhere else (ScreenOpenIn): the editor, Finder, the terminal, the agents.
     private static func openCommands(_ r: RepositoryModel) -> [Command] {
         var commands: [Command] = []
         if let editor = OpenIn.editor() {
@@ -170,11 +170,9 @@ enum QuickOpenSource {
         }
         commands.append(Command(title: "Open in Finder", shortcut: "⌥O") { OpenIn.open(folder: r.path, in: .finder) })
         commands.append(Command(title: "Open in \(OpenIn.terminal().name)", shortcut: "⌥T") { OpenIn.openInTerminal(r.path) })
-        if OpenIn.claudeApp != nil {
-            commands.append(Command(title: "Open in Claude Code", shortcut: "") { OpenIn.claudeCode(folder: r.path, inTerminal: false) })
-        }
-        if OpenIn.claudeTerminal != nil {
-            commands.append(Command(title: "Open Claude Code in Terminal", shortcut: "") { OpenIn.claudeCode(folder: r.path, inTerminal: true) })
+        for agent in OpenAgents.shown(forFiles: false) {
+            let note = OpenAgents.note(agent).map { " (\($0))" } ?? ""
+            commands.append(Command(title: "Open in \(agent.name)\(note)", shortcut: "") { r.open(nil, inAgent: agent) })
         }
         return commands
     }

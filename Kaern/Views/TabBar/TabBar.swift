@@ -384,11 +384,10 @@ struct OpenInButtons: View {
         }
         Button("Open in Finder") { OpenIn.open(folder: path, in: .finder) }
         Button("Open in \(OpenIn.terminal().name)") { OpenIn.openInTerminal(path) }
-        if OpenIn.claudeApp != nil {
-            Button("Open in Claude Code") { OpenIn.claudeCode(folder: path, inTerminal: false) }
-        }
-        if OpenIn.claudeTerminal != nil {
-            Button("Open Claude Code in Terminal") { OpenIn.claudeCode(folder: path, inTerminal: true) }
+        ForEach(OpenAgents.shown(forFiles: false)) { agent in
+            Button("Open in \(agent.name)" + (OpenAgents.note(agent).map { " (\($0))" } ?? "")) {
+                OpenAgents.open(agent, at: OpenAgents.Place(folder: path))
+            }
         }
         Button("Copy Path") {
             NSPasteboard.general.clearContents()

@@ -20,6 +20,7 @@ enum MainMenu {
         return key
     }
     private static let recentDelegate = RecentMenuDelegate()
+    private static let agentsDelegate = AgentsMenuDelegate()
 
     static func build(showSettings: @escaping () -> Void) -> NSMenu {
         let main = NSMenu()
@@ -154,12 +155,11 @@ enum MainMenu {
         menu.addItem(MenuAction.item("Open in Terminal", key: "t", modifiers: [.option], enabled: hasTab, title: { "Open in \(OpenIn.terminal().name)" }) {
             if let path = window?.activeTab?.path { OpenIn.openInTerminal(path) }
         })
-        menu.addItem(MenuAction.item("Open in Claude Code", enabled: { window?.activeTab != nil }, visible: { OpenIn.claudeApp != nil }) {
-            if let path = window?.activeTab?.path { OpenIn.claudeCode(folder: path, inTerminal: false) }
-        })
-        menu.addItem(MenuAction.item("Open Claude Code in Terminal", enabled: { window?.activeTab != nil }, visible: { OpenIn.claudeTerminal != nil }) {
-            if let path = window?.activeTab?.path { OpenIn.claudeCode(folder: path, inTerminal: true) }
-        })
+        // The agents the Open menus list (Settings › Open In), filled as it opens.
+        let agents = NSMenuItem(title: "Open in Agent", action: nil, keyEquivalent: "")
+        agents.submenu = NSMenu(title: "Open in Agent")
+        agents.submenu?.delegate = agentsDelegate
+        menu.addItem(agents)
         return menu
     }
 
@@ -627,6 +627,24 @@ final class MenuAction: NSObject, NSMenuItemValidation {
         if let currentTitle { menuItem.title = currentTitle() }
         if let isVisible { menuItem.isHidden = !isVisible() }
         return isAvailable()
+    }
+}
+
+/// Fills File › Open in Agent when it opens: the agents the Open menus list, for the repository in front, and
+/// Customize Menu… (Settings › Open In).
+final class AgentsMenuDelegate: NSObject, NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let path = AppModel.shared.activeWindow?.model.activeTab?.path
+        for agent in OpenAgents.shown(forFiles: false) {
+            let item = MenuAction.item(agent.name, enabled: { path != nil }) {
+                if let path { OpenAgents.open(agent, at: OpenAgents.Place(folder: path)) }
+            }
+            ContextMenus.noted(item, OpenAgents.note(agent))
+            menu.addItem(ContextMenus.showIcon(item, OpenAgents.icon(agent, 16)))
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(MenuAction.item("Customize Menu…") { SettingsWindowController.shared.show(.openIn) })
     }
 }
 

@@ -415,9 +415,12 @@ final class DebugDriver {
             snapshotComposite(to: args.first ?? "/tmp/kaern-all.png")
             return
         case "snapshotWindow":
-            // snapshotWindow <png> <title…>
-            let title = args.dropFirst().joined(separator: " ")
-            if args.count >= 2, let target = NSApp.windows.first(where: { $0.title == title && $0.isVisible }) {
+            // snapshotWindow <png> <title…> — or "sheet <title…>": the sheet open on that window.
+            var title = args.dropFirst().joined(separator: " ")
+            let ofSheet = title.hasPrefix("sheet ")
+            if ofSheet { title = String(title.dropFirst("sheet ".count)) }
+            if args.count >= 2, let found = NSApp.windows.first(where: { $0.title == title && $0.isVisible }),
+               let target = ofSheet ? found.attachedSheet : found {
                 render(target, to: args[0])
             }
             return
@@ -1235,8 +1238,11 @@ final class DebugDriver {
             // What this instance would have opened elsewhere (OpenIn: a test instance opens nothing), and where.
             "opened": OpenIn.debugLog,
             "openIn": [
-                "editor": OpenIn.editor()?.id ?? "", "editors": OpenIn.installedEditors.map(\.id), "terminal": OpenIn.terminal().id,
-                "repositoryApp": OpenIn.repositoryApp().id, "claudeApp": OpenIn.claudeApp != nil, "claudeTerminal": OpenIn.claudeTerminal != nil,
+                "editor": OpenIn.editor()?.id ?? "", "editors": OpenIn.installedEditors.map(\.id), "shownEditors": OpenIn.shownEditors.map(\.id),
+                "terminal": OpenIn.terminal().id, "repositoryApp": OpenIn.repositoryApp().id,
+                // The agents a repository's Open menu lists, and a file's (their ids).
+                "agents": OpenAgents.shown(forFiles: false).map { ["id": $0.id, "name": $0.name, "note": OpenAgents.note($0) ?? ""] },
+                "fileAgents": OpenAgents.shown(forFiles: true).map(\.id),
             ] as [String: Any],
             // Views that report where they are (`debugFrame`): [x, y, width, height] in window points from the top left.
             "frames": DebugFrames.shared.frames.mapValues { [$0.minX, $0.minY, $0.width, $0.height] },

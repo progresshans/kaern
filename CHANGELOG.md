@@ -7,12 +7,17 @@ What changed in each version of Kaern. A version's section is what its update wi
 ### New
 
 - An Open button in the toolbar opens the repository in your editor, VS Code for example, and shows that editor's
-  icon. Its ▾ opens it in another editor, in Claude Code (the Claude app or claude in a terminal), in Finder or in
-  the terminal. ⌥E, ⌥O and ⌥T do the same from the keyboard.
+  icon. Its ▾ opens it in another editor, in an agent, in Finder or in the terminal. ⌥E, ⌥O and ⌥T do the same from
+  the keyboard.
+- The agents you have show up in the Open menus by themselves: Claude Code and Codex (in their apps, the Claude app
+  and ChatGPT, or in a terminal), Kiro CLI, Gemini CLI, Cursor Agent and Copilot CLI. From a file's menu, Claude Code
+  and Codex start with the file named in their prompt.
 - Review has an Open button too: it opens the file you're looking at in your editor at its first change, and so does
   ⌘↓. For a commit's file, its ▾ also opens that commit's version as a read-only copy. The files' right-click menus
   have Open in and Open With.
-- Choose the editor and the terminal in Settings › General. Open in Terminal used to always open Terminal.
+- Settings › Open In: choose the editor and the terminal, leave out of the Open menus what you don't use, and add
+  any other app, a command to run in your terminal, or a link (Customize Menu… in the ▾ goes there). Open in
+  Terminal used to always open Terminal.
 
 ### Improved
 
