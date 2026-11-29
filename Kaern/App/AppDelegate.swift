@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         AppModel.shared.launch()
         QuickLookCopies.removeOld()
+        VersionCopies.removeOld()
         // Release builds only (UpdateController.isAvailable).
         UpdateController.shared.start()
     }

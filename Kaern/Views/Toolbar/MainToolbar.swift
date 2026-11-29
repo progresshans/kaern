@@ -5,7 +5,7 @@ import SwiftUI
 /// The compact toolbar (WindowBase, icon-only mode): 44 pt, icon buttons grouped in pills,
 /// text only where it's information (the branch name, push/pull counts).
 ///
-/// Sidebar · Branch · Undo Redo · Fetch Pull ▾ Push · New Branch Stash Pop — Review Focus ·
+/// Sidebar · Branch · Undo Redo · Fetch Pull ▾ Push · New Branch Stash Pop — Open ▾ · Review Focus ·
 /// Search Details.
 struct MainToolbar: View {
     let window: WindowModel
@@ -97,6 +97,13 @@ struct MainToolbar: View {
                 }
             }
             Spacer(minLength: z(6))
+            // With names under 1,000 pt, Open goes into » with New Branch, Stash and Pop.
+            if !foldsMake {
+                ToolbarCap {
+                    OpenInButton(repository: repository)
+                }
+                ToolbarGroupSeparator()
+            }
             ToolbarCap {
                 ToolbarButton(icon: Icons.review, name: "Review", shortcut: "⌥⌘R", isOn: repository.review != nil) {
                     repository.toggleReview()
@@ -220,7 +227,65 @@ private struct PullMenu: View {
     }
 }
 
-/// » (ScreenNarrow, Icon and Text under 1,000 pt): New Branch, Stash and Pop in a menu.
+/// Open (ScreenOpenIn): the repository in the default editor, which the button shows by its icon (Finder's when no
+/// editor is installed); ▾ for the other editors, Claude Code, Finder and the terminal.
+private struct OpenInButton: View {
+    let repository: RepositoryModel
+    /// Settings › General's editor: the button follows it.
+    @AppStorage(SettingsKey.openEditor, store: .kaern) private var editorID = ""
+    @Environment(\.toolbarShowsText) private var showsText
+    @State private var hovering = false
+    @State private var menuHovering = false
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        let app = OpenIn.repositoryApp(chosen: editorID)
+        HStack(spacing: 0) {
+            Button { OpenIn.open(folder: repository.path, in: app) } label: {
+                VStack(spacing: z(4)) {
+                    Image(nsImage: app.icon(18))
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: z(18), height: z(18))
+                    if showsText {
+                        Text("Open").font(.system(size: z(10))).foregroundStyle(K.label).lineLimit(1).fixedSize()
+                    }
+                }
+                .padding(.horizontal, showsText ? z(6) : z(8))
+                .frame(minWidth: showsText ? z(46) : z(34))
+                .frame(maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(hovering ? K.hover : .clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .toolbarTooltip(name: "Open in \(app.name)", shortcut: app == .finder ? "⌥O" : "⌥E", hovering: $hovering)
+            .accessibilityLabel("Open \(repository.name) in \(app.name)")
+            .debugFrame("openButton \(repository.path)")
+            Button { showMenu() } label: {
+                Icon(Icons.chevronDown, size: 9)
+                    .foregroundStyle(K.label2)
+                    .frame(width: z(14))
+                    .frame(maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(menuHovering ? K.hover : .clear))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .toolbarTooltip(name: "Open In", shortcut: nil, placement: .trailing, hovering: $menuHovering)
+            .accessibilityLabel("Open \(repository.name) in another app")
+            .debugFrame("openMenu \(repository.path)")
+        }
+        .background(MenuAnchorView(anchor: anchor))
+    }
+
+    /// Under the button, its right edge at the button's: the button is near the window's right edge.
+    private func showMenu() {
+        guard let view = anchor.view else { return }
+        let menu = ContextMenus.openInMenu(repository)
+        menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.width - menu.size.width, y: -4), in: view)
+    }
+}
+
+/// » (ScreenNarrow, Icon and Text under 1,000 pt): New Branch, Stash and Pop in a menu, then Open's.
 private struct MoreMenu: View {
     let repository: RepositoryModel
     let busy: Bool
@@ -236,6 +301,8 @@ private struct MoreMenu: View {
                 .disabled(!ready || busy || repository.status.isClean)
             Button("Pop Stash") { repository.from("Toolbar » menu") { repository.popStash() } }
                 .disabled(!ready || busy || repository.stashes.isEmpty)
+            Divider()
+            OpenInButtons(path: repository.path)
         } label: {
             VStack(spacing: z(4)) {
                 Image(systemName: "chevron.right.2").font(.system(size: z(14), weight: .medium))
@@ -255,7 +322,7 @@ private struct MoreMenu: View {
         .frame(height: z(46))
         .onHover { hovering = $0 }
         .toolbarTooltip(name: "More", shortcut: nil, placement: .trailing, hovering: $hovering)
-        .accessibilityLabel("More: New Branch, Stash, Pop")
+        .accessibilityLabel("More: New Branch, Stash, Pop, Open")
     }
 }
 

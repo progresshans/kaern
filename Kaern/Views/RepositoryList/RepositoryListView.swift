@@ -659,12 +659,7 @@ enum RepoListMenus {
         Button("Remove from Group") { window.removeFromGroup(tab.id) }
             .disabled(tab.group == nil)
         Divider()
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: tab.path)]) }
-        Button("Open in Terminal") { TabBar.openInTerminal(tab.path) }
-        Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(tab.path, forType: .string)
-        }
+        OpenInButtons(path: tab.path)
         Divider()
         Button("Move to New Window") { app.moveToNewWindow(tab.id, from: window) }
             .disabled(window.tabs.count < 2)

@@ -133,13 +133,40 @@ enum MainMenu {
                                     title: { repository?.quickLookFile.map { "Quick Look “\($0.name)”" } ?? "Quick Look" }) {
             if let file = repository?.quickLookFile { repository?.quickLook(file) }
         })
-        menu.addItem(MenuAction.item("Show in Finder", enabled: { window?.activeTab != nil }) {
-            if let path = window?.activeTab?.path { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)]) }
+        // The same file in the app it opens in, at its first change (Finder's Open is ⌘↓). Off while text is typed:
+        // ⌘↓ goes to the end of the text there.
+        menu.addItem(MenuAction.item("Open File", key: arrow(NSDownArrowFunctionKey), enabled: { textView == nil && openableFile != nil }, title: {
+            guard let file = openableFile, let url = repository?.existingFile(file.path) else { return "Open File" }
+            return "Open “\(file.name)” in \(OpenIn.app(forFile: url)?.name ?? "Default App")"
+        }) {
+            if let file = openableFile { repository?.open(file.opening) }
         })
-        menu.addItem(MenuAction.item("Open in Terminal", enabled: { window?.activeTab != nil }) {
-            if let path = window?.activeTab?.path { TabBar.openInTerminal(path) }
+        menu.addItem(.separator())
+        // The repository (ScreenOpenIn). ⌥E, ⌥O and ⌥T as in GitKraken; off while text is typed, so ⌥ still types é, ø, †.
+        let hasTab = { window?.activeTab != nil && textView == nil }
+        menu.addItem(MenuAction.item("Open in Editor", key: "e", modifiers: [.option], enabled: { hasTab() && OpenIn.editor() != nil },
+                                    title: { "Open in \(OpenIn.editor()?.name ?? "Editor")" }) {
+            if let path = window?.activeTab?.path, let editor = OpenIn.editor() { OpenIn.open(folder: path, in: editor) }
+        })
+        menu.addItem(MenuAction.item("Open in Finder", key: "o", modifiers: [.option], enabled: hasTab) {
+            if let path = window?.activeTab?.path { OpenIn.open(folder: path, in: .finder) }
+        })
+        menu.addItem(MenuAction.item("Open in Terminal", key: "t", modifiers: [.option], enabled: hasTab, title: { "Open in \(OpenIn.terminal().name)" }) {
+            if let path = window?.activeTab?.path { OpenIn.openInTerminal(path) }
+        })
+        menu.addItem(MenuAction.item("Open in Claude Code", enabled: { window?.activeTab != nil }, visible: { OpenIn.claudeApp != nil }) {
+            if let path = window?.activeTab?.path { OpenIn.claudeCode(folder: path, inTerminal: false) }
+        })
+        menu.addItem(MenuAction.item("Open Claude Code in Terminal", enabled: { window?.activeTab != nil }, visible: { OpenIn.claudeTerminal != nil }) {
+            if let path = window?.activeTab?.path { OpenIn.claudeCode(folder: path, inTerminal: true) }
         })
         return menu
+    }
+
+    /// The file Review shows on its own, if it can open: on disk, or a commit's version of it.
+    private static var openableFile: ReviewFile? {
+        guard let repository, let file = repository.quickLookFile, !file.isSubmodule else { return nil }
+        return repository.existingFile(file.path) != nil || file.opening.version != nil ? file : nil
     }
 
     /// The text view being typed in (a field's editor, the description), if any.
@@ -559,20 +586,24 @@ final class MenuAction: NSObject, NSMenuItemValidation {
     private let isAvailable: () -> Bool
     private let isChecked: (() -> Bool)?
     private let currentTitle: (() -> String)?
+    private let isVisible: (() -> Bool)?
 
-    private init(run: @escaping () -> Void, isAvailable: @escaping () -> Bool, isChecked: (() -> Bool)?, title: (() -> String)?) {
+    private init(run: @escaping () -> Void, isAvailable: @escaping () -> Bool, isChecked: (() -> Bool)?, title: (() -> String)?,
+                 visible: (() -> Bool)?) {
         self.run = run
         self.isAvailable = isAvailable
         self.isChecked = isChecked
         self.currentTitle = title
+        self.isVisible = visible
         super.init()
     }
 
     /// `title`: when set, the item's title is updated each time it's validated ("Undo Checkout develop").
+    /// `visible`: when set, the item is hidden while it's false (Open in Claude Code without the Claude app).
     static func item(_ title: String, key: String = "", modifiers: NSEvent.ModifierFlags = [.command],
                      enabled: @escaping () -> Bool = { true }, checked: (() -> Bool)? = nil, title currentTitle: (() -> String)? = nil,
-                     run: @escaping () -> Void) -> NSMenuItem {
-        let action = MenuAction(run: run, isAvailable: enabled, isChecked: checked, title: currentTitle)
+                     visible: (() -> Bool)? = nil, run: @escaping () -> Void) -> NSMenuItem {
+        let action = MenuAction(run: run, isAvailable: enabled, isChecked: checked, title: currentTitle, visible: visible)
         // AppKit spells Shift with a letter as the uppercase letter (⇧⌘T is "T" with ⌘).
         var key = key
         var modifiers = modifiers
@@ -594,6 +625,7 @@ final class MenuAction: NSObject, NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let isChecked { menuItem.state = isChecked() ? .on : .off }
         if let currentTitle { menuItem.title = currentTitle() }
+        if let isVisible { menuItem.isHidden = !isVisible() }
         return isAvailable()
     }
 }
