@@ -1,7 +1,8 @@
 """t_openin.py [light|dark] — Open (ScreenOpenIn). The toolbar's Open button opens the repository in the default editor
 (Finder when none is installed), and its ▾ lists the editors, the agents (Claude Code, Codex… as installed), Finder and
 the terminal; ⌥E ⌥O ⌥T do the same, but not while text is typed. Review's Open button opens a file at its first change
-(so does ⌘↓), and for a commit's file its ▾ has Open Version at…, a read-only copy of that version. Settings › Open In
+(so does ⌘↓), and for a commit's file its ▾ has Open Version at…, a read-only copy of that version (for a file the
+commit deleted, the version before, which its right-click menu also blames). Settings › Open In
 picks the editor, leaves editors and agents out of the menus, and adds apps, commands and links (Customize Menu…).
 
 A test instance opens nothing: it notes what it would have opened (the dump's `opened`). What is installed differs from
@@ -56,6 +57,16 @@ def opens(label, *command):
     k(*command)
     d = until(lambda d: len(opened(d)) > 0, label=label)
     return opened(d)
+
+
+def copied(done, commit, path):
+    """The read-only copy that Open Version at… opened: named after `commit`, with `path` as it is there."""
+    copy = done[0].split(' ', 1)[1]
+    if copy.rsplit(':', 1)[-1].isdigit(): copy = copy.rsplit(':', 1)[0]
+    name, ext = os.path.splitext(os.path.basename(path))
+    assert os.path.basename(copy) == '%s (%s)%s' % (name, commit[:7], ext), copy
+    assert os.stat(copy).st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH) == 0, 'the copy can be written to'
+    with open(copy) as f: assert f.read().strip() == git('show', '%s:%s' % (commit, path)), 'the copy is not that version'
 
 
 launch_prepared(mode)
@@ -210,14 +221,41 @@ menu_snap('openin-versionmenu', 'menu', 'openFile', path, str(sum(frame('openFil
           str(sum(frame('openFileMenu')[1:4:2]) + 4), 'right')
 done = opens('Open Version at ' + short, 'menuRun', 'openFile ' + path + ' | ' + version['title'])
 print('version:', done)
-copy = done[0].split(' ', 1)[1]
-if copy.rsplit(':', 1)[-1].isdigit(): copy = copy.rsplit(':', 1)[0]
-name, ext = os.path.splitext(os.path.basename(path))
-assert os.path.basename(copy) == '%s (%s)%s' % (name, short, ext), copy
-assert os.stat(copy).st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH) == 0, 'the copy can be written to'
-with open(copy) as f: assert f.read().strip() == git('show', '%s:%s' % (commit, path)), 'the copy is not that version'
+copied(done, commit, path)
 right = menu_items('commitFile', '1', path)
 assert any(i.get('title', '') == version['title'] for i in right), 'the commit file’s right-click menu has Open Version at…'
+
+# A file a commit deleted isn't in that commit: Review's ▾ and the file's right-click menu open it, and the menu blames
+# it, as it was before (the parent), also while Review shows something else (a compare with the working copy).
+GONE = 'CHANGELOG.md'
+assert git('ls-files', '--', GONE) == GONE and git('status', '--porcelain', '--', GONE) == '', 'CHANGELOG.md unchanged'
+git('rm', '-q', '--', GONE)
+git('-c', 'user.name=HH', '-c', 'user.email=hh@kaern.invalid', 'commit', '-q', '-m', 'Remove the changelog', '--', GONE)
+gone_at, before = git('rev-parse', '--short=7', 'HEAD'), git('rev-parse', '--short=7', 'HEAD^')
+settle(lambda d: d['active']['head'] == gone_at, label='the deletion committed')
+k('review', 'off'); k('pick', gone_at); k('review', 'all')
+settle(lambda d: d['active']['selection'].split()[2:] == [gone_at] and d['active']['reviewFiles'], label='the deletion in Review')
+k('review', 'one', GONE)
+settle(lambda d: (d['active']['review'] or {}).get('path') == GONE, label='Review › ' + GONE)
+assert next(i for i in menu_items('openFile', GONE) if i.get('title', '').startswith('Open Version at '))['title'] == \
+    'Open Version at ' + before, 'Review’s ▾ opens the version before'
+right = [i['title'] for i in menu_items('commitFile', gone_at, GONE) if 'title' in i]
+print('deleted file, right-click:', right)
+assert 'Blame at ' + before in right and 'Open Version at ' + before in right, right
+copied(opens('right-click › Open Version at ' + before, 'menuRun', 'commitFile %s %s | Open Version at %s' % (gone_at, GONE, before)),
+       before, GONE)
+first = next(t for t in right if t.startswith('Open in '))  # not on disk: the version before
+copied(opens('right-click › ' + first, 'menuRun', 'commitFile %s %s | %s' % (gone_at, GONE, first)), before, GONE)
+k('compareWorking', gone_at)
+settle(lambda d: d['active']['reviewFiles'] and GONE not in [f['path'] for f in d['active']['reviewFiles']],
+       label='Review on a compare with the working copy')
+right = [i['title'] for i in menu_items('commitFile', gone_at, GONE) if 'title' in i]
+assert 'Blame at ' + before in right and 'Open Version at ' + before in right, ('Review showing a compare', right)
+k('menuRun', 'commitFile %s %s | Blame at %s' % (gone_at, GONE, before))
+d = settle(lambda d: (d['active']['phase4'].get('explore') or {}).get('blameAt') == before
+           and d['active']['phase4']['explore']['chunks'], label='the blame before the deletion')
+print('deleted file, blame:', d['active']['phase4']['explore']['chunks'][:3])
+k('closeScreen'); k('review', 'off')
 
 # Settings › Open In: the editor, the terminal, and the list — Kaern's, then the added ones; + opens the sheet.
 k('settings', 'Open In')
