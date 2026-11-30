@@ -370,11 +370,11 @@ private struct CommandDetail: View {
                         .padding(.top, z(10))
                     HStack(spacing: z(6)) {
                         GhostButton(title: "Copy Command") { copy(record.commandLine, "Copied the command") }
-                        GhostButton(title: "Open in Terminal") {
+                        GhostButton(title: "Open in \(OpenIn.terminal().name)") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(record.commandLine, forType: .string)
-                            TabBar.openInTerminal(record.directory)
-                            flash("Opened Terminal in \(Formatters.abbreviatedPath(record.directory)) · the command is on the clipboard")
+                            OpenIn.openInTerminal(record.directory)
+                            flash("Opened \(OpenIn.terminal().name) in \(Formatters.abbreviatedPath(record.directory)) · the command is on the clipboard")
                         }
                         .disabled(record.directory.isEmpty)
                     }

@@ -298,12 +298,7 @@ struct TabBar: View {
         Button("Remove from Group") { withAnimation { window.removeFromGroup(tab.id) } }
             .disabled(tab.group == nil)
         Divider()
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: tab.path)]) }
-        Button("Open in Terminal") { Self.openInTerminal(tab.path) }
-        Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(tab.path, forType: .string)
-        }
+        OpenInButtons(path: tab.path)
         Divider()
         Button("Move Tab to New Window") { app.moveToNewWindow(tab.id, from: window) }
             .disabled(window.tabs.count < 2)
@@ -376,11 +371,28 @@ struct TabBar: View {
         }
         return tab.parentName
     }
+}
 
-    static func openInTerminal(_ path: String) {
-        let url = URL(filePath: path, directoryHint: .isDirectory)
-        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
-        NSWorkspace.shared.open([url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+/// A repository's Open items in a right-click menu (a tab, the repository list): the editor, Finder, the terminal,
+/// the agents the Open menus list, Copy Path.
+struct OpenInButtons: View {
+    let path: String
+
+    var body: some View {
+        if let editor = OpenIn.editor() {
+            Button("Open in \(editor.name)") { OpenIn.open(folder: path, in: editor) }
+        }
+        Button("Open in Finder") { OpenIn.open(folder: path, in: .finder) }
+        Button("Open in \(OpenIn.terminal().name)") { OpenIn.openInTerminal(path) }
+        ForEach(OpenAgents.shown(forFiles: false)) { agent in
+            Button("Open in \(agent.name)" + (OpenAgents.note(agent).map { " (\($0))" } ?? "")) {
+                OpenAgents.open(agent, at: OpenAgents.Place(folder: path))
+            }
+        }
+        Button("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+        }
     }
 }
 

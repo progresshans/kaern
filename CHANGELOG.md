@@ -4,6 +4,21 @@ What changed in each version of Kaern. A version's section is what its update wi
 
 ## [Unreleased]
 
+### New
+
+- An Open button in the toolbar opens the repository in your editor, VS Code for example, and shows that editor's
+  icon. Its ▾ opens it in another editor, in an agent, in Finder or in the terminal. ⌥E, ⌥O and ⌥T do the same from
+  the keyboard, as in GitKraken.
+- The agents you have show up in the Open menus by themselves: Claude Code and Codex (in their apps, the Claude app
+  and ChatGPT, or in a terminal), Kiro CLI, Gemini CLI, Cursor Agent and Copilot CLI. From a file's menu, Claude Code
+  and Codex start with the file named in their prompt.
+- Review has an Open button too: it opens the file you're looking at in your editor at its first change, and so does
+  ⌘↓. For a commit's file, its ▾ also opens that commit's version as a read-only copy. The files' right-click menus
+  have Open in and Open With.
+- Settings › Open In: choose the editor and the terminal, leave out of the Open menus what you don't use, and add
+  any other app, a command to run in your terminal, or a link (Customize Menu… in the ▾ goes there). Open in
+  Terminal used to always open Terminal.
+
 ### Improved
 
 - A branch or tag name that doesn't fit can be read whole: rest the pointer on it. In the history, a label that
@@ -24,6 +39,8 @@ What changed in each version of Kaern. A version's section is what its update wi
   the submodule out, as it does with `ignore = all`. It read "?" before.
 - Quick Look opened again right after closing it (Space twice in a row) stays open. Before, it closed again at
   once.
+- Blame on a file that a commit deleted, from that commit's right-click menu, shows the file as it was before the
+  commit. It showed an empty blame.
 
 ## [1.0.1] - 2026-11-19
 
