@@ -267,6 +267,12 @@ final class DebugDriver {
                 if rest.contains("option") { flags.insert(.option) }
                 click(at: CGPoint(x: x, y: y), count: rest.first.flatMap { Int($0) } ?? 1, flags: flags)
             }
+        case "mouseDown", "mouseUp":
+            // mouseDown x y | mouseUp x y — half a click each (window points, top-left origin): a button held down,
+            // then let go of somewhere else.
+            if args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) {
+                mouse(command == "mouseDown" ? .leftMouseDown : .leftMouseUp, at: CGPoint(x: x, y: y))
+            }
         case "drag":
             // drag x1 y1 x2 y2 [sequence reply-file]. A retry only acknowledges the same drag.
             guard args.count == 4 || args.count == 6 else { return }
