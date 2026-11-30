@@ -499,12 +499,11 @@ extension RepositoryModel {
     func discard(_ entries: [StatusEntry], keepingStaged: Bool) {
         guard !entries.isEmpty else { return }
         let paths = Array(Set(entries.flatMap { [$0.originalPath, $0.path].compactMap { $0 } })).sorted()
-        let untracked = entries.filter(\.isUntracked).map(\.path)
         let name = entries.count == 1 ? (entries[0].path as NSString).lastPathComponent : Formatters.count(entries.count, "file", "files")
         let label = entries.count == 1 ? "Discard ‘\(name)’" : "Discard \(name)"
         let message = "Before discarding " + (entries.count == 1 ? name : Formatters.count(entries.count, "file", "files"))
         perform(.working("Discarding \(name)…"), trigger: keepingStaged ? "Discard Unstaged Changes" : "Discard Changes") { [weak self] repository in
-            let record = try await repository.discard(paths: paths, untracked: untracked, keepingStaged: keepingStaged, message: message)
+            let record = try await repository.discard(paths: paths, keepingStaged: keepingStaged, message: message)
             self?.record(.discarded(label: label, record: record, message: message),
                          toast: "Discarded changes to \(name) · Kaern kept a copy in Stashes")
         }

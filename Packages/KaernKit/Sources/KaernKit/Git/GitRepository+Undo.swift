@@ -62,63 +62,78 @@ extension GitRepository {
     /// Keeps a copy of the changes of `paths` in the stash list without changing anything: the
     /// stash commit is built with a scratch index (`git stash store` adds it to the list), so the
     /// working tree and the index are never touched. Staged and unstaged changes of `paths` go
-    /// in like `git stash push -- <paths>` would put them; with `includeUntracked`, untracked
-    /// files among `paths` go in the stash's third parent. Returns the stash's object name,
-    /// `nil` when there was nothing to keep.
-    public func snapshotStash(paths: [String], message: String, includeUntracked: Bool, includeIgnored: Bool = false) async throws -> String? {
+    /// in like `git stash push -- <paths>` would put them; with `includeUntracked`, the untracked
+    /// and the ignored files among `paths` go in the stash's third parent. A file a staged deletion
+    /// left on disk (`git rm --cached`) is kept as a change to HEAD's file, in the working-tree part,
+    /// so the stash list shows the path once. Returns the stash's object name, `nil` when there was
+    /// nothing to keep.
+    public func snapshotStash(paths: [String], message: String, includeUntracked: Bool) async throws -> String? {
         // The Command Log shows the `git stash store` under the action; the plumbing that builds
         // the entry is filed as that action's background work.
         let action = GitCommandTrigger.current
         guard let commit = try await GitCommandTrigger.$current.withValue(
             GitCommandTrigger((action?.action ?? "Keeping a copy") + " › building the copy", background: true),
-            operation: { try await snapshotCommit(paths: paths, message: message, includeUntracked: includeUntracked, includeIgnored: includeIgnored) }
+            operation: { try await snapshotCommit(paths: paths, message: message, includeUntracked: includeUntracked) }
         ) else { return nil }
         try await git(["stash", "store", "-m", commit.title, commit.id])
         return commit.id
     }
 
     /// The stash commit `snapshotStash` stores.
-    private func snapshotCommit(paths: [String], message: String, includeUntracked: Bool, includeIgnored: Bool) async throws -> (id: String, title: String)? {
+    private func snapshotCommit(paths: [String], message: String, includeUntracked: Bool) async throws -> (id: String, title: String)? {
         guard !paths.isEmpty, let head = await resolve("HEAD") else { return nil }
         let literal = paths.map { ":(literal)" + $0 }
-        // Without the standard excludes, `--others` lists the ignored files too.
-        let untracked = includeUntracked
-            ? Records.splitNUL(try await git(["ls-files", "-z", "--others"] + (includeIgnored ? [] : ["--exclude-standard"]) + ["--"] + literal).stdout)
-            : []
-        let untrackedSet = Set(untracked)
-        let tracked = paths.filter { !untrackedSet.contains($0) }
         let branch = await currentBranchName() ?? "(no branch)"
         let subject = (try? await git(["log", "-1", "--format=%h %s", head, "--"]).text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
         let scratch = gitDirectory.appending(path: "kaern-snapshot-\(UUID().uuidString).index")
         defer { try? FileManager.default.removeItem(at: scratch) }
         let env = ["GIT_INDEX_FILE": scratch.path(percentEncoded: false)]
 
-        // The index part: HEAD with the real index's entries for the tracked paths.
         try await git(["read-tree", head], environment: env)
+        // The files neither the index nor HEAD has. Without the standard excludes, `--others` lists the ignored
+        // ones too; only the paths themselves count, since under one that is a folder on disk it lists what the
+        // folder holds. A file HEAD has stays with the tracked ones below.
+        var untracked: [String] = []
+        if includeUntracked {
+            let asked = Set(paths)
+            untracked = Records.splitNUL(try await git(["ls-files", "-z", "--others", "--"] + literal).stdout).filter { asked.contains($0) }
+        }
+        if !untracked.isEmpty {
+            // The scratch index is HEAD here.
+            let inHead = Set(Records.splitNUL(try await git(["ls-files", "-z", "--"] + untracked.map { ":(literal)" + $0 }, environment: env).stdout))
+            untracked.removeAll { inHead.contains($0) }
+        }
+        let untrackedSet = Set(untracked)
+
+        // The index part: HEAD with the real index's entries for the paths. One the index doesn't have leaves.
         var entries: [String] = []
         var inIndex = Set<String>()
-        if !tracked.isEmpty {
-            let staged = try await git(["ls-files", "-s", "-z", "--"] + tracked.map { ":(literal)" + $0 }).stdout
-            for record in Records.splitNUL(staged) {
-                // <mode> SP <object> SP <stage> TAB <path>
-                guard let tab = record.firstIndex(of: "\t") else { continue }
-                let fields = record[..<tab].split(separator: " ")
-                let path = String(record[record.index(after: tab)...])
-                guard fields.count == 3, fields[2] == "0" else { continue }
-                inIndex.insert(path)
-                entries.append("\(fields[0]) \(fields[1])\t\(path)")
-            }
+        let staged = try await git(["ls-files", "-s", "-z", "--"] + literal).stdout
+        for record in Records.splitNUL(staged) {
+            // <mode> SP <object> SP <stage> TAB <path>
+            guard let tab = record.firstIndex(of: "\t") else { continue }
+            let fields = record[..<tab].split(separator: " ")
+            let path = String(record[record.index(after: tab)...])
+            guard fields.count == 3, fields[2] == "0" else { continue }
+            inIndex.insert(path)
+            entries.append("\(fields[0]) \(fields[1])\t\(path)")
         }
         let zero = String(repeating: "0", count: 40)
-        for path in tracked where !inIndex.contains(path) { entries.append("0 \(zero)\t\(path)") }
-        if !entries.isEmpty {
-            try await git(["update-index", "-z", "--index-info"], input: Data((entries.joined(separator: "\0") + "\0").utf8), environment: env)
-        }
+        for path in paths where !inIndex.contains(path) { entries.append("0 \(zero)\t\(path)") }
+        try await git(["update-index", "-z", "--index-info"], input: Data((entries.joined(separator: "\0") + "\0").utf8), environment: env)
         let indexTree = try await git(["write-tree"], environment: env).text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The working-tree part: the files as they are on disk (deleted ones leave).
-        if !tracked.isEmpty {
+        // The working-tree part: the files as they are on disk (deleted ones leave), one a staged deletion left
+        // there too. A path that is a folder on disk has no file any more, and update-index stops at a folder's
+        // name.
+        let tracked = paths.filter { !untrackedSet.contains($0) }
+        let folders = Set(tracked.filter { Self.fileType(at: root.appending(path: $0)) == .typeDirectory })
+        let files = tracked.filter { !folders.contains($0) }
+        if !files.isEmpty {
             // update-index takes plain paths, not pathspecs.
-            try await git(["update-index", "--add", "--remove", "--"] + tracked, environment: env)
+            try await git(["update-index", "--add", "--remove", "--"] + files, environment: env)
+        }
+        if !folders.isEmpty {
+            try await git(["update-index", "--force-remove", "--"] + folders.sorted(), environment: env)
         }
         let workTree = try await git(["write-tree"], environment: env).text.trimmingCharacters(in: .whitespacesAndNewlines)
         let headTree = await treeID(of: head)
