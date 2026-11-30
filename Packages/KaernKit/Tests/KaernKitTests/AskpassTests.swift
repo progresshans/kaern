@@ -5,6 +5,51 @@ import Testing
 /// What ssh asks, read from its prompts; the failures that follow; and the variables ssh and the asker get.
 @Suite("SSH questions", .hangGuard)
 struct AskpassTests {
+    /// One ssh: the saved passphrase first; asked again, it was wrong, so it goes and the user is asked; asked a
+    /// third time, the user's answer was wrong too.
+    @Test func aSavedPassphraseThatIsTurnedDownGoes() {
+        var attempts = AskpassAttempts()
+        let start = Date()
+        #expect(attempts.next(key: "id", process: 7, saved: "old", at: start) == .give("old"))
+        #expect(attempts.next(key: "id", process: 7, saved: "old", at: start + 1) == .ask(again: true, forget: true))
+        attempts.answered("typo", key: "id", process: 7, at: start + 5)
+        // Saved with the window's checkbox before ssh could say it was wrong.
+        #expect(attempts.next(key: "id", process: 7, saved: "typo", at: start + 6) == .ask(again: true, forget: true))
+        // Nothing saved, nothing given: just asked.
+        #expect(attempts.next(key: "id", process: 8, saved: nil, at: start + 7) == .ask(again: false, forget: false))
+        // Long after, the same process number is another ssh.
+        #expect(attempts.next(key: "id", process: 7, saved: "new", at: start + 120) == .give("new"))
+    }
+
+    /// Two fetches at once with one key, whose saved passphrase no longer fits: each ssh's second question is its
+    /// own retry, whichever asks in between. (With one note per key, each read as the other's first, the saved one
+    /// went out six times and nobody was asked.)
+    @Test func twoAskersWithOneKeyEachGetTheirOwnRetry() {
+        var attempts = AskpassAttempts()
+        let start = Date()
+        #expect(attempts.next(key: "id", process: 1, saved: "old", at: start) == .give("old"))
+        #expect(attempts.next(key: "id", process: 2, saved: "old", at: start + 0.1) == .give("old"))
+        #expect(attempts.next(key: "id", process: 1, saved: "old", at: start + 0.2) == .ask(again: true, forget: true))
+        // The first one's retry took the saved passphrase away; the second is turned down too.
+        #expect(attempts.next(key: "id", process: 2, saved: nil, at: start + 0.3) == .ask(again: true, forget: false))
+        // Another key is another matter.
+        #expect(attempts.next(key: "other", process: 1, saved: "old", at: start + 0.4) == .give("old"))
+    }
+
+    /// An ssh turned down with the old saved passphrase gets the one saved since: it isn't asked, and the new one
+    /// isn't taken for the one that failed.
+    @Test func aNewerSavedPassphraseIsTriedNotForgotten() {
+        var attempts = AskpassAttempts()
+        let start = Date()
+        #expect(attempts.next(key: "id", process: 1, saved: "old", at: start) == .give("old"))
+        #expect(attempts.next(key: "id", process: 2, saved: "old", at: start + 0.1) == .give("old"))
+        #expect(attempts.next(key: "id", process: 1, saved: "old", at: start + 0.2) == .ask(again: true, forget: true))
+        attempts.answered("new", key: "id", process: 1, at: start + 4)
+        #expect(attempts.next(key: "id", process: 2, saved: "new", at: start + 4.1) == .give("new"))
+        // And if that one is wrong as well, it goes.
+        #expect(attempts.next(key: "id", process: 2, saved: "new", at: start + 4.2) == .ask(again: true, forget: true))
+    }
+
     @Test func readsWhatSSHAsks() {
         #expect(AskpassQuestion.read(prompt: "Enter passphrase for key '/Users/me/.ssh/id_ed25519': ", mode: nil)
                 == .passphrase(key: "/Users/me/.ssh/id_ed25519"))

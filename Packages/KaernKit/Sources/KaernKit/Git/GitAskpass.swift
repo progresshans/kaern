@@ -52,6 +52,65 @@ public struct GitAskpass: Sendable, Hashable {
     }
 }
 
+/// Which ssh was given which passphrase for which key, a moment ago, and from that what to do when one asks:
+/// ssh asks again when a passphrase didn't unlock the key (up to three times), so a second question from the same
+/// ssh for the same key means the answer it got was wrong.
+///
+/// Kept per ssh and per key. Two commands at once that use one key (a fetch in each of two tabs) ask in turn, and
+/// with one note per key each one's question read as the other's first: a saved passphrase that no longer fits went
+/// out again and again, and nobody was asked. And what an ssh was given is remembered (as a digest), so one that
+/// was turned down with an old saved passphrase gets the new one saved since, and doesn't take that away.
+public struct AskpassAttempts: Sendable {
+    public enum Step: Sendable, Equatable {
+        /// Answer with the saved passphrase.
+        case give(String)
+        /// Ask the user. `again`: this ssh was just given a passphrase that didn't unlock the key. `forget`: that
+        /// one is the saved one, which goes.
+        case ask(again: Bool, forget: Bool)
+    }
+
+    private struct Asker: Hashable {
+        var key: String
+        var process: Int32
+    }
+
+    private var given: [Asker: (digest: Int, at: Date)] = [:]
+    /// How long after an answer the same ssh's question for the same key counts as asked again (a process number
+    /// comes round again only much later).
+    public var window: TimeInterval = 30
+
+    public init() {}
+
+    /// What to do with `process` asking for `key`'s passphrase, `saved` being the one remembered for the key.
+    public mutating func next(key: String, process: Int32, saved: String?, at now: Date = Date()) -> Step {
+        let asker = Asker(key: key, process: process)
+        let last = given[asker].flatMap { now.timeIntervalSince($0.at) < window ? $0.digest : nil }
+        // A saved one this ssh hasn't just been turned down with: its first question, or another was saved since.
+        if let saved, last != Self.digest(saved) {
+            note(saved, asker, now)
+            return .give(saved)
+        }
+        return .ask(again: last != nil, forget: saved != nil)
+    }
+
+    /// The user's answer went to `process` for `key`.
+    public mutating func answered(_ passphrase: String, key: String, process: Int32, at now: Date = Date()) {
+        note(passphrase, Asker(key: key, process: process), now)
+    }
+
+    private mutating func note(_ passphrase: String, _ asker: Asker, _ now: Date) {
+        given = given.filter { now.timeIntervalSince($0.value.at) < window }
+        given[asker] = (Self.digest(passphrase), now)
+    }
+
+    /// Enough to tell one passphrase from another for half a minute, without keeping it.
+    private static func digest(_ passphrase: String) -> Int {
+        var hasher = Hasher()
+        hasher.combine(passphrase)
+        return hasher.finalize()
+    }
+}
+
 /// A question ssh asked, read from its prompt.
 public enum AskpassQuestion: Sendable, Hashable {
     /// "Enter passphrase for key '/Users/me/.ssh/id_ed25519': "
