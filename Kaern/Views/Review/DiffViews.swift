@@ -459,7 +459,8 @@ private struct HunkHeaderRow: View {
     }
 }
 
-/// `.hbtn`: Stage Hunk (outlined) or Unstage Hunk (filled, the hunk is staged).
+/// `.hbtn`: Stage Hunk (outlined) or Unstage Hunk (filled, the hunk is staged). Not a `Button`: a diff of many
+/// small hunks has one every few rows (`plainPress`).
 private struct HunkButton: View {
     let title: String
     let isOn: Bool
@@ -467,24 +468,33 @@ private struct HunkButton: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: z(11.5), weight: .semibold))
-                .foregroundStyle(isOn ? Color.white : K.accentText)
-                .padding(.horizontal, z(9))
-                .frame(height: z(22))
-                .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(isOn ? K.accent : K.content))
-                .overlay {
-                    if !isOn {
-                        RoundedRectangle(cornerRadius: z(6), style: .continuous).strokeBorder(K.sepStrong, lineWidth: 0.5)
-                    }
+        Text(title)
+            .font(.system(size: z(11.5), weight: .semibold))
+            .foregroundStyle(isOn ? Color.white : K.accentText)
+            .padding(.horizontal, z(9))
+            .frame(height: z(22))
+            .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(isOn ? K.accent : K.content))
+            .overlay {
+                if !isOn {
+                    RoundedRectangle(cornerRadius: z(6), style: .continuous).strokeBorder(K.sepStrong, lineWidth: 0.5)
                 }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.5)
-        .fixedSize()
+            }
+            .plainPress(size: Self.size(of: title), action: action)
+            .opacity(isEnabled ? 1 : 0.5)
+            .fixedSize()
     }
+
+    /// The label's size: its text in the label's font, and the room around it.
+    private static func size(of title: String) -> CGSize {
+        let key = "\(title) \(z(1))"
+        if let size = sizes[key] { return size }
+        let text = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: z(11.5), weight: .semibold)])
+        let size = CGSize(width: text.size().width.rounded(.up) + z(9) * 2, height: z(22))
+        sizes[key] = size
+        return size
+    }
+
+    private static var sizes: [String: CGSize] = [:]
 }
 
 /// Line text as shown: tabs as four spaces, no carriage return.
