@@ -98,6 +98,7 @@ CHECKS = [
     Check('t_restore', 'menus changes undo', seconds=8),
     Check('t_loginpath', 'changes launch openin', seconds=8),
     Check('t_sshprompts', 'ssh fetch activity', dark=True, seconds=12),
+    Check('t_syntax', 'review settings', dark=True, seconds=10),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
@@ -128,7 +129,7 @@ AREAS = [
     (r'Views/TabBar/', 'tabs layout'),
     (r'Views/History/|Git/CommitStream|GitRepository\+History|GitRepository\+Search|KaernKit/Graph/|Models/(BotFolding|Commit|CommitSearch|HistoryScope)\.swift'
      r'|RepositoryModel\+Scope|Parsing/LogParser', 'history'),
-    (r'Views/Review/(DiffSideScroll|DiffViews|FocusDrawer|ReviewView)|Parsing/DiffParser|Models/(Diff|InlineDiff)\.swift|GitRepository\+(Review|Lines|Content)',
+    (r'Views/Review/(DiffSideScroll|DiffViews|FocusDrawer|ReviewView)|Parsing/DiffParser|Models/(Diff|InlineDiff|Syntax)\.swift|GitRepository\+(Review|Lines|Content)',
      'review marks'),
     (r'RepositoryModel\+Marks|Review/MarkViews|Panel/MarksPanels|GitRepository\+LFS', 'marks'),
     (r'RepositoryModel\+(BigChanges|Changes)|Panel/(BigChangesPanel|DetailsPanel)|GitRepository\+Discard|Parsing/(StatusParser|ChangeListParser)|Models/Status',

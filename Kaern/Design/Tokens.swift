@@ -72,6 +72,15 @@ nonisolated enum K {
     static let addWord = dynamic(rgba(40, 167, 69, 0.28), rgba(48, 209, 88, 0.3))    // changed words
     static let delWord = dynamic(rgba(255, 59, 48, 0.22), rgba(255, 69, 58, 0.32))
     static let hunk = dynamic(0xf0f4fa, 0x222b37)
+    // Code in diffs (Settings › Diff › Highlight syntax), after Xcode's default themes.
+    static let synKeyword = dynamic(0x9b2393, 0xfc5fa3)
+    static let synString = dynamic(0xc41a16, 0xfc6a5d)
+    static let synComment = dynamic(0x5d6c79, 0x8b96a2)
+    static let synNumber = dynamic(0x1c00cf, 0xd0bf69)
+    static let synType = dynamic(0x3900a0, 0xd0a8ff)
+    static let synFunction = dynamic(0x326d74, 0x67b7a4)
+    static let synAttribute = dynamic(0x815f03, 0xbf8555)
+    static let synPreprocessor = dynamic(0x643820, 0xfd8f3f)
     // ScreenConflicts: the operation bar, open conflict blocks, the two sides.
     static let opBg = dynamic(0xfdecea, 0x3b2321)
     static let opText = dynamic(0x8a1f17, 0xffb4ab)
