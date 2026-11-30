@@ -28,21 +28,21 @@ final class AskpassCenter {
     var remember = true
     /// How many questions Kaern showed in its window (the checks count them).
     private(set) var shownCount = 0
-    /// The ssh each key's passphrase last went to, and when: a second question from it soon after is a retry (a
-    /// process number comes round again only much later).
-    @ObservationIgnored private var given: [String: (asker: Int32, at: Date)] = [:]
+    /// Which ssh was given which key's passphrase a moment ago: its next question for the key means that one
+    /// didn't unlock it (`AskpassAttempts`).
+    @ObservationIgnored private var attempts = AskpassAttempts()
 
     func answer(_ request: AskpassRequest, id: UUID) async -> AskpassReply {
         let kind = AskpassQuestion.read(prompt: request.prompt, mode: request.mode)
         var retry = false
         if case .passphrase(let key) = kind {
-            retry = given[key].map { $0.asker == request.asker && Date().timeIntervalSince($0.at) < 30 } ?? false
-            // The saved one, unless it was just turned down; then it goes, and you're asked.
-            if retry {
-                SSHPassphrases.forget(key)
-            } else if let saved = SSHPassphrases.saved(for: key) {
-                given[key] = (request.asker, Date())
+            // The saved one, unless this ssh was just turned down with it; then it goes, and you're asked.
+            switch attempts.next(key: key, process: request.asker, saved: SSHPassphrases.saved(for: key)) {
+            case .give(let saved):
                 return AskpassReply(ok: true, answer: saved)
+            case .ask(let again, let forget):
+                retry = again
+                if forget { SSHPassphrases.forget(key) }
             }
         }
         if request.action.isEmpty {
@@ -60,7 +60,9 @@ final class AskpassCenter {
             questions.append(Question(id: id, kind: kind, action: action, repository: name, retry: retry, reply: continuation))
             if questions.count == 1 { present() }
         }
-        if reply.ok, case .passphrase(let key) = kind { given[key] = (request.asker, Date()) }
+        if reply.ok, let passphrase = reply.answer, case .passphrase(let key) = kind {
+            attempts.answered(passphrase, key: key, process: request.asker)
+        }
         return reply
     }
 
@@ -71,7 +73,13 @@ final class AskpassCenter {
         case .passphrase(let key):
             guard let text else { return }
             if remember { SSHPassphrases.save(text, for: key) }
-            finish(AskpassReply(ok: true, answer: text))
+            let reply = AskpassReply(ok: true, answer: text)
+            // Another ssh waiting with the same question (two fetches at once with one key) has its answer too:
+            // one key, one passphrase.
+            let same = questions.dropFirst().filter { $0.kind == question.kind }
+            questions.removeAll { waiting in same.contains { $0.id == waiting.id } }
+            for waiting in same { waiting.reply.resume(returning: reply) }
+            finish(reply)
         case .newHost:
             finish(AskpassReply(ok: true, answer: "yes"))
         case .confirm:
