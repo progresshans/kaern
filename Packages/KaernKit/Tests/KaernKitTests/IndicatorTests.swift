@@ -33,6 +33,23 @@ struct IndicatorTests {
         #expect(change?.old?.size == 48_200_000)
         #expect(change?.new?.size == 51_000_000)
         #expect(FileDiff(path: "a.txt", hunks: []).lfsChange == nil)
+        // An ordinary file, and one that only mentions a pointer's first line inside a line.
+        let code = DiffHunk(id: 0, oldStart: 1, oldCount: 2, newStart: 1, newCount: 2, section: "", lines: [
+            line(.context, "let name = \"Kaern\"", 0),
+            line(.deletion, "// see version https://git-lfs.github.com/spec/v1", 1),
+            line(.addition, "let count = 2", 2),
+        ])
+        #expect(FileDiff(path: "a.swift", hunks: [code]).lfsChange == nil)
+        // A file that became a pointer: only its new side is one.
+        let moved = DiffHunk(id: 0, oldStart: 1, oldCount: 1, newStart: 1, newCount: 3, section: "", lines: [
+            line(.deletion, "plain text", 0),
+            line(.addition, "version https://git-lfs.github.com/spec/v1", 1),
+            line(.addition, "oid sha256:ccc", 2),
+            line(.addition, "size 12", 3),
+        ])
+        let became = FileDiff(path: "Assets/a.bin", hunks: [moved]).lfsChange
+        #expect(became?.old == nil)
+        #expect(became?.new?.size == 12)
     }
 
     @Test func listsWorktrees() async throws {

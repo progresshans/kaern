@@ -134,8 +134,11 @@ public struct LFSPointer: Sendable, Hashable {
     public var oid: String
     public var size: Int
 
+    /// How the line that makes a file a pointer starts.
+    static let versionPrefix = "version https://git-lfs.github.com/spec/"
+
     public static func parse(_ lines: [String]) -> LFSPointer? {
-        guard lines.contains(where: { $0.hasPrefix("version https://git-lfs.github.com/spec/") }) else { return nil }
+        guard lines.contains(where: { $0.hasPrefix(versionPrefix) }) else { return nil }
         let oid = lines.first { $0.hasPrefix("oid ") }.map { String($0.dropFirst(4)) } ?? ""
         let size = lines.first { $0.hasPrefix("size ") }.flatMap { Int($0.dropFirst(5)) } ?? 0
         return LFSPointer(oid: oid, size: size)
@@ -145,6 +148,9 @@ public struct LFSPointer: Sendable, Hashable {
 extension FileDiff {
     /// The old and new pointers when the diff is of a file stored in Git LFS.
     public var lfsChange: (old: LFSPointer?, new: LFSPointer?)? {
+        // Nearly every diff is of something else: its lines are looked through for a pointer's first line before
+        // any are copied. Review asks this of each file it lists, twice, every time what it shows changes.
+        guard hunks.contains(where: { hunk in hunk.lines.contains { $0.text.hasPrefix(LFSPointer.versionPrefix) } }) else { return nil }
         let lines = hunks.flatMap(\.lines)
         let old = LFSPointer.parse(lines.filter { $0.kind != .addition }.map(\.text))
         let new = LFSPointer.parse(lines.filter { $0.kind != .deletion }.map(\.text))
