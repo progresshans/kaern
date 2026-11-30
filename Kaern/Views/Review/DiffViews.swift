@@ -191,21 +191,22 @@ typealias WordMarks = [Range<Int>]
 /// One line of a rendered diff (flattened, so a long file scrolls lazily).
 enum DiffRowItem: Identifiable {
     case header(ReviewHunk)
-    case unified(String, DiffLine, ReviewHunk, marks: WordMarks?, syntax: [SyntaxSpan]?)
+    case unified(String, DiffLine, ReviewHunk, marks: WordMarks?, syntax: HunkSyntax?)
     case split(String, left: DiffLine?, right: DiffLine?, hunk: ReviewHunk, leftMarks: WordMarks?, rightMarks: WordMarks?,
-               leftSyntax: [SyntaxSpan]?, rightSyntax: [SyntaxSpan]?)
+               syntax: HunkSyntax?)
     case note(String, String)
     case more(String, hidden: Int)
 
     var id: String {
         switch self {
         case .header(let hunk): "h:" + hunk.id
-        case .unified(let id, _, _, _, _), .split(let id, _, _, _, _, _, _, _), .note(let id, _), .more(let id, _): id
+        case .unified(let id, _, _, _, _), .split(let id, _, _, _, _, _, _), .note(let id, _), .more(let id, _): id
         }
     }
 
     /// Rows of one file: at most `limit` rows of lines, and a "Show More" row for the rest.
-    /// `words`: mark the changed words of edited lines. `syntax`: color the code by its language.
+    /// `words`: mark the changed words of edited lines. `syntax`: color the code by its language (each row carries
+    /// where to ask for its colors, `HunkSyntax`: they're worked out when the row is drawn).
     static func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool = false, syntax: Bool = false) -> [DiffRowItem] {
         if let note = file.note { return [.note(file.path + ":note", note)] }
         var rows: [DiffRowItem] = []
@@ -218,12 +219,12 @@ enum DiffRowItem: Identifiable {
             rows.append(.header(hunk))
             let prefix = hunk.id + ":"
             let marks = words ? InlineDiff.highlights(for: hunk.hunk.lines.map { ($0.id, $0.kind, $0.text) }) : [:]
-            let code = language.map { Self.colors(of: hunk, in: $0) } ?? [:]
+            let code = language.map { HunkSyntax(hunk.hunk.lines, in: $0) }
             switch layout {
             case .unified:
                 for line in hunk.hunk.lines {
                     guard budget > 0 else { break hunks }
-                    rows.append(.unified(prefix + "\(line.id)", line, hunk, marks: marks[line.id], syntax: code[line.id]))
+                    rows.append(.unified(prefix + "\(line.id)", line, hunk, marks: marks[line.id], syntax: code))
                     budget -= 1
                     consumed += 1
                 }
@@ -238,7 +239,7 @@ enum DiffRowItem: Identifiable {
                         let right = row < additions.count ? additions[row] : nil
                         rows.append(.split(prefix + "p\(index)", left: left, right: right, hunk: hunk,
                                            leftMarks: left.flatMap { marks[$0.id] }, rightMarks: right.flatMap { marks[$0.id] },
-                                           leftSyntax: left.flatMap { code[$0.id] }, rightSyntax: right.flatMap { code[$0.id] }))
+                                           syntax: code))
                         index += 1
                         budget -= 1
                         consumed += (left == nil ? 0 : 1) + (right == nil ? 0 : 1)
@@ -254,7 +255,7 @@ enum DiffRowItem: Identifiable {
                         flush()
                         guard budget > 0 else { break hunks }
                         rows.append(.split(prefix + "p\(index)", left: line, right: line, hunk: hunk, leftMarks: nil, rightMarks: nil,
-                                           leftSyntax: code[line.id], rightSyntax: code[line.id]))
+                                           syntax: code))
                         index += 1
                         budget -= 1
                         consumed += 1
@@ -270,22 +271,82 @@ enum DiffRowItem: Identifiable {
         if hidden > 0 { rows.append(.more(file.path + ":more", hidden: hidden)) }
         return rows
     }
+}
 
-    /// The colored code of a hunk's lines, by line: the old side (unchanged and deleted lines) and the new side
-    /// (unchanged and added lines) each read in order, so a comment or string carries over lines removed or added
-    /// on the other side. Unchanged lines take the new side's.
-    static func colors(of hunk: ReviewHunk, in language: SyntaxLanguage) -> [Int: [SyntaxSpan]] {
-        let lines = hunk.hunk.lines
-        let old = lines.filter { $0.kind == .context || $0.kind == .deletion }
-        let new = lines.filter { $0.kind == .context || $0.kind == .addition }
-        var result: [Int: [SyntaxSpan]] = [:]
-        for (line, spans) in zip(old, SyntaxHighlighter.highlight(old.map(\.text), in: language)) where line.kind == .deletion {
-            result[line.id] = spans
+/// The colored code of a hunk's lines, worked out when a row of the hunk is drawn, and then only as far down the
+/// hunk as that row: the rows of a whole file are made to show the screenful that fits, and coloring all of them
+/// first is what kept a big file from showing at once.
+///
+/// The old side (unchanged and deleted lines) and the new side (unchanged and added lines) are each read in order,
+/// so a comment or string carries over lines removed or added on the other side. Unchanged lines take the new side's.
+final class HunkSyntax {
+    private let lines: [DiffLine]
+    private let language: SyntaxLanguage
+    /// The two sides, and where each line of the hunk is in the side it takes its colors from. Made at the first ask.
+    private var sides: (old: SyntaxLines, new: SyntaxLines, places: [Int])?
+
+    init(_ lines: [DiffLine], in language: SyntaxLanguage) {
+        self.lines = lines
+        self.language = language
+    }
+
+    /// The colored pieces of `line`, one of the hunk's.
+    func spans(of line: DiffLine) -> [SyntaxSpan]? {
+        guard line.kind != .noNewline, let index = index(of: line) else { return nil }
+        if sides == nil { sides = makeSides() }
+        let place = sides!.places[index]
+        return line.kind == .deletion ? sides!.old.spans(at: place) : sides!.new.spans(at: place)
+    }
+
+    /// A line's id is its position in its hunk (`DiffLine.id`); looked up only if it ever isn't.
+    private func index(of line: DiffLine) -> Int? {
+        lines.indices.contains(line.id) && lines[line.id].id == line.id ? line.id : lines.firstIndex { $0.id == line.id }
+    }
+
+    private func makeSides() -> (old: SyntaxLines, new: SyntaxLines, places: [Int]) {
+        var old: [String] = [], new: [String] = []
+        var places = [Int](repeating: 0, count: lines.count)
+        for (index, line) in lines.enumerated() {
+            switch line.kind {
+            case .context:
+                places[index] = new.count
+                old.append(line.text)
+                new.append(line.text)
+            case .addition:
+                places[index] = new.count
+                new.append(line.text)
+            case .deletion:
+                places[index] = old.count
+                old.append(line.text)
+            case .noNewline:
+                break
+            }
         }
-        for (line, spans) in zip(new, SyntaxHighlighter.highlight(new.map(\.text), in: language)) {
-            result[line.id] = spans
+        return (SyntaxLines(old, in: language), SyntaxLines(new, in: language), places)
+    }
+}
+
+/// The rows of the files a diff view shows, kept while the file, the layout and the limits stay the same: the diff
+/// of a file is cut into rows (its edited lines compared word by word) once, not on every pass of the view, and the
+/// colors a row has asked for (`HunkSyntax`) stay with it.
+final class DiffRowCache {
+    private var entries: [String: (file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool, rows: [DiffRowItem])] = [:]
+    /// How many files' rows it keeps: all of them are dropped when one more comes.
+    private let capacity: Int
+
+    init(capacity: Int = 400) {
+        self.capacity = capacity
+    }
+
+    func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool) -> [DiffRowItem] {
+        if let entry = entries[file.path], entry.layout == layout, entry.limit == limit, entry.words == words, entry.syntax == syntax,
+           entry.file == file {
+            return entry.rows
         }
-        return result
+        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limit, words: words, syntax: syntax)
+        if entries[file.path] == nil, entries.count >= capacity { entries.removeAll() }
+        entries[file.path] = (file, layout, limit, words, syntax, rows)
+        return rows
     }
 }
 
@@ -338,10 +399,10 @@ struct DiffRowView: View {
         case .header(let hunk):
             HunkHeaderRow(hunk: hunk, repository: repository)
         case .unified(_, let line, let hunk, let marks, let syntax):
-            UnifiedLineRow(line: line, hunk: hunk, picking: picking, marks: marks, syntax: syntax)
-        case .split(_, let left, let right, let hunk, let leftMarks, let rightMarks, let leftSyntax, let rightSyntax):
+            UnifiedLineRow(line: line, hunk: hunk, picking: picking, marks: marks, syntax: syntax?.spans(of: line))
+        case .split(_, let left, let right, let hunk, let leftMarks, let rightMarks, let syntax):
             SplitLineRow(left: left, right: right, hunk: hunk, picking: picking, leftMarks: leftMarks, rightMarks: rightMarks,
-                         leftSyntax: leftSyntax, rightSyntax: rightSyntax)
+                         leftSyntax: left.flatMap { syntax?.spans(of: $0) }, rightSyntax: right.flatMap { syntax?.spans(of: $0) })
         case .note(_, let text):
             Text(text)
                 .font(.system(size: z(12)))

@@ -104,6 +104,36 @@ struct SyntaxTests {
         ])
     }
 
+    /// Asked a line at a time, in any order, the lines come out as when they're all read at once, and only the
+    /// lines up to the one asked for (and the few after it) are read.
+    @Test func readsOnlyAsFarAsAsked() throws {
+        let language = try #require(SyntaxHighlighter.language(forPath: "a.swift"))
+        var lines: [String] = []
+        for index in 0..<1_000 {
+            // A comment and a string that go on over lines, so a line depends on the ones before it.
+            lines += ["let value\(index) = \"\"\"", "    text \(index)", "    \"\"\"", "/* note \(index)", "   goes on */ run(\(index))"]
+        }
+        let whole = SyntaxHighlighter.highlight(lines, in: language)
+
+        var reading = SyntaxLines(lines, in: language)
+        #expect(reading.readCount == 0)
+        #expect(reading.spans(at: 3) == whole[3])
+        #expect(reading.readCount == 4 + SyntaxLines.ahead)
+        // A line already read: nothing more is read for it.
+        #expect(reading.spans(at: 1) == whole[1])
+        #expect(reading.readCount == 4 + SyntaxLines.ahead)
+        // Further down, then back, then the last line.
+        #expect(reading.spans(at: 2_501) == whole[2_501])
+        #expect(reading.readCount == 2_502 + SyntaxLines.ahead)
+        #expect(reading.spans(at: 700) == whole[700])
+        #expect(reading.spans(at: lines.count - 1) == whole[lines.count - 1])
+        #expect(reading.readCount == lines.count)
+        for index in stride(from: 0, to: lines.count, by: 37) { #expect(reading.spans(at: index) == whole[index]) }
+        // Past the end: nothing.
+        #expect(reading.spans(at: lines.count) == [])
+        #expect(reading.spans(at: -1) == [])
+    }
+
     @Test func leavesLongLinesAloneAndStartsOverAfterThem() throws {
         let long = "\"" + String(repeating: "x", count: SyntaxHighlighter.longestLine) + "\""
         #expect(try colored(["/* open", long, "let x = 1"], "a.swift") == [

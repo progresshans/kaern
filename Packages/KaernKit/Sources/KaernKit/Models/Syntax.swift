@@ -99,16 +99,16 @@ public enum SyntaxHighlighter {
     /// The lines of one side of a hunk, in order; a comment or string that goes on carries to the next line.
     public static func highlight(_ lines: [String], in language: SyntaxLanguage) -> [[SyntaxSpan]] {
         var state = State.normal
-        return lines.map { line in
-            guard line.count <= longestLine else {
-                state = .normal
-                return []
-            }
-            return highlight(line: line, language, &state)
-        }
+        return lines.map { highlight(line: $0, language, &state) }
     }
 
+    /// One line, after the lines before it (`state`: what they left open). A line too long to color starts over.
     static func highlight(line text: String, _ language: SyntaxLanguage, _ state: inout State) -> [SyntaxSpan] {
+        // Bytes first: counting them costs nothing, and a line has no more Characters than bytes.
+        guard text.utf8.count <= longestLine || text.count <= longestLine else {
+            state = .normal
+            return []
+        }
         var reader = Reader(text: Array(text), language: language)
         switch language.structure {
         case .code: reader.code(&state)
@@ -116,6 +116,40 @@ public enum SyntaxHighlighter {
         case .markdown: reader.markdown(&state)
         }
         return reader.spans
+    }
+}
+
+/// The lines of one side of a hunk, colored as they're asked for. A diff shows a screenful of a file whose hunk may
+/// run to thousands of lines, so the reading stops a little past the line asked for and goes on from there the next
+/// time: what a line is depends on the lines before it (a comment or string that goes on), never on those after.
+public struct SyntaxLines: Sendable {
+    /// How many lines past the one asked for are read with it: the next ones to scroll into view.
+    public static let ahead = 100
+
+    private let lines: [String]
+    private let language: SyntaxLanguage
+    private var state = SyntaxHighlighter.State.normal
+    private var spans: [[SyntaxSpan]] = []
+
+    public init(_ lines: [String], in language: SyntaxLanguage) {
+        self.lines = lines
+        self.language = language
+    }
+
+    /// How many lines have been read so far.
+    public var readCount: Int { spans.count }
+
+    /// The colored pieces of line `index`, after reading the lines up to it that weren't read yet.
+    public mutating func spans(at index: Int) -> [SyntaxSpan] {
+        guard lines.indices.contains(index) else { return [] }
+        if index >= spans.count {
+            let end = min(lines.count, index + 1 + Self.ahead)
+            spans.reserveCapacity(end)
+            for line in lines[spans.count..<end] {
+                spans.append(SyntaxHighlighter.highlight(line: line, language, &state))
+            }
+        }
+        return spans[index]
     }
 }
 
