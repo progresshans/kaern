@@ -87,7 +87,7 @@ extension GitRepository {
     /// content (`git lfs fetch`), so a commit that isn't checked out can show them.
     public func downloadLFS(_ paths: [String], at commit: String? = nil, remote: String = "origin",
                             onProgress: (@Sendable (String) -> Void)? = nil) async throws {
-        guard runner.isLFSInstalled else { throw LFSNotInstalledError() }
+        guard runner.hasLFS else { throw LFSNotInstalledError() }
         // `--include` takes a comma-separated list; a comma in a name is escaped.
         let include = paths.map { $0.replacingOccurrences(of: ",", with: "\\,") }.joined(separator: ",")
         if let commit {
@@ -101,7 +101,7 @@ extension GitRepository {
 extension GitRepository {
     /// Repository › Fetch LFS Files: every LFS file of the checked-out commit (`git lfs pull`).
     public func downloadAllLFS(onProgress: (@Sendable (String) -> Void)? = nil) async throws {
-        guard runner.isLFSInstalled else { throw LFSNotInstalledError() }
+        guard runner.hasLFS else { throw LFSNotInstalledError() }
         try await git(["lfs", "pull"], onProgress: onProgress)
     }
 }

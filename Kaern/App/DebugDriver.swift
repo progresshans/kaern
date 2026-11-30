@@ -193,6 +193,9 @@ final class DebugDriver {
             window?.showsSidebar = args.first != "off"
         case "details":
             window?.showsDetails = args.first != "off"
+        case "loginPath":
+            // The login shell's PATH a check held back arrives (`-KaernLoginPathHeld YES`).
+            LoginPath.provideHeld()
         case "pane":
             // pane sidebar|panel|drawer|list <size> — keeps that size, as a drag does (0: the board's).
             let keys = ["sidebar": PaneSizes.sidebarKey, "panel": PaneSizes.panelKey, "drawer": PaneSizes.drawerKey, "list": PaneSizes.listKey]
@@ -1226,6 +1229,8 @@ final class DebugDriver {
             "lastCommand": entries.last?.id.uuidString ?? "",
             "commandCount": entries.count,
             "fetchingAll": AutoFetcher.shared.isFetchingAll,
+            // The login shell's PATH hasn't come yet (a check holds it back).
+            "loginPathHeld": LoginPath.isHeld,
             // Popovers, menus, Settings, the Command Log…: what is on screen besides the main windows.
             "visibleWindows": NSApp.windows.filter(\.isVisible).map { "\(type(of: $0)) \($0.title)" },
             "firstResponder": responder.map { String(describing: type(of: $0)) } ?? "",
