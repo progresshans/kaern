@@ -487,19 +487,19 @@ enum ContextMenus {
         return menu
     }
 
-    /// A file in a commit's details: its history from there, blame as of that commit.
+    /// A file in a commit's details: its history from there, blame as of that commit, and the ways to open it. A file
+    /// the commit deleted is blamed and opened as it was before, in the parent (`commitFileOpening`).
     static func commitFileMenu(_ path: String, commit: String, _ r: RepositoryModel) -> NSMenu? {
         let menu = NSMenu(title: path)
         menu.autoenablesItems = false
         let name = (path as NSString).lastPathComponent
         let directory = (path as NSString).deletingLastPathComponent
+        let opening = r.commitFileOpening(path, commit: commit)
+        let version = opening.version ?? (commit, path)
         menu.addItem(header(name, (directory.isEmpty ? "" : directory + "/ · ") + "in \(String(commit.prefix(7)))"))
         menu.addItem(item("Show File History") { r.showFileHistory(path, at: commit) })
-        menu.addItem(item("Blame at \(String(commit.prefix(7)))") { r.showBlame(path, at: commit) })
+        menu.addItem(item("Blame at \(String(version.commit.prefix(7)))") { r.showBlame(version.path, at: version.commit) })
         menu.addItem(.separator())
-        // Review's version of it when this commit is what Review shows; this commit's otherwise.
-        var opening = r.fileOpening(path)
-        if opening.version?.commit != commit { opening = FileOpening(path: path, version: (commit, path)) }
         openItems(opening, r).forEach(menu.addItem)
         let file = r.existingFile(path)
         menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })

@@ -288,6 +288,20 @@ extension RepositoryModel {
         reviewFiles?.first { $0.path == path }?.opening ?? FileOpening(path: path)
     }
 
+    /// A commit's file as its right-click menu opens and blames it (the commit's details, Review's chips and headers):
+    /// the way Review does while Review shows that commit — at the first change, and a file the commit deleted as it was
+    /// before — and otherwise at the commit's version, or for a file it deleted, at its parent's. Which commit Review
+    /// shows decides it, not the version: a deleted file's version is the parent's.
+    func commitFileOpening(_ path: String, commit: String) -> FileOpening {
+        let reviewShows = review?.compare.map { $0.target == commit } ?? (selectedCommitID == commit)
+        if reviewShows, let file = reviewFiles?.first(where: { $0.path == path }) { return file.opening }
+        if selectedCommitID == commit, selectedFiles.first(where: { $0.path == path })?.kind == .deleted,
+           let parent = self.commit(commit)?.parents.first {
+            return FileOpening(path: path, version: (parent, path))
+        }
+        return FileOpening(path: path, version: (commit, path))
+    }
+
     /// What a file's Open menu says Review shows of it: "uncommitted", "staged", "in e7b7dd2".
     func openSubtitle(_ file: ReviewFile?) -> String {
         if let compare = review?.compare {

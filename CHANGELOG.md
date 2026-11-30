@@ -39,6 +39,8 @@ What changed in each version of Kaern. A version's section is what its update wi
   the submodule out, as it does with `ignore = all`. It read "?" before.
 - Quick Look opened again right after closing it (Space twice in a row) stays open. Before, it closed again at
   once.
+- Blame on a file that a commit deleted, from that commit's right-click menu, shows the file as it was before the
+  commit. It showed an empty blame.
 
 ## [1.0.1] - 2026-11-19
 
