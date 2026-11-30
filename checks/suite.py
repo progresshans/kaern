@@ -94,6 +94,7 @@ CHECKS = [
     Check('t_firstload', 'launch history changes', seconds=8),
     Check('t_remotemore', 'sidebar', samples=('base', 'remotes-3000'), seconds=12),
     Check('t_openin', 'openin menus layout review changes settings', dark=True, seconds=14),
+    Check('t_tags', 'menus undo sidebar', seconds=8),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 

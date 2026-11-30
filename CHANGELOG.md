@@ -18,6 +18,8 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Settings › Open In: choose the editor and the terminal, leave out of the Open menus what you don't use, and add
   any other app, a command to run in your terminal, or a link (Customize Menu… in the ▾ goes there). Open in
   Terminal used to always open Terminal.
+- Delete a tag from its right-click menu, in the sidebar or the history. Delete takes it from your repository, and
+  ⌘Z brings it back. Delete Here and on origin… takes it from the remote too, after asking.
 
 ### Improved
 
