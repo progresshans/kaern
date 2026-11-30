@@ -441,6 +441,33 @@ extension RepositoryModel {
         }
     }
 
+    /// Delete: the tag goes here, and ⌘Z makes it again with the object it had (an annotated tag keeps its message
+    /// and signature). A remote keeps its copy: a fetch brings it back while the remote has it.
+    func deleteTag(_ name: String) {
+        perform(.working("Deleting \(name)…"), trigger: "Delete Tag \(name)") { [weak self] repository in
+            guard let object = await repository.resolve("refs/tags/\(name)") else { return }
+            try await repository.deleteTag(name)
+            self?.record(.deletedTag(name: name, object: object), toast: "Deleted \(name) · ⌘Z brings it back")
+        }
+    }
+
+    /// Delete Here and on origin…: asks first, a remote can't be undone. A tag the remote doesn't have goes here only.
+    func deleteTagEverywhere(_ name: String) {
+        guard let remote = defaultRemote else { return }
+        confirmation = Confirmation(
+            title: "Delete \(name) here and on \(remote)?",
+            message: "The tag is removed for everyone who uses \(remote). Kaern can’t undo changes on a remote.",
+            confirmTitle: "Delete",
+            confirm: { [weak self] in
+                self?.perform(.network("Deleting \(name)…"), trigger: "Delete Tag \(name)") { [weak self] repository in
+                    let wasThere = try await repository.deleteRemoteTag(name, on: remote)
+                    if await repository.resolve("refs/tags/\(name)") != nil { try await repository.deleteTag(name) }
+                    self?.showToast(wasThere ? "Deleted \(name) here and on \(remote)" : "Deleted \(name) · \(remote) didn’t have it")
+                }
+            }
+        )
+    }
+
     /// Records a branch move; when the uncommitted changes had to stay in the stash list, the
     /// toast says so and ⌘Z brings them back too.
     func recordMove(label: String, branch: String?, from: String, to: String, kept: String?, toast: String?) {

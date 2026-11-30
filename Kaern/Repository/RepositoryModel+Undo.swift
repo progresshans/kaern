@@ -238,6 +238,21 @@ nonisolated extension ReversibleStep {
         }
     }
 
+    /// Delete (a tag): ⌘Z makes it again with the object it had; ⌘⇧Z deletes it again while it's still that one.
+    static func deletedTag(name: String, object: String) -> ReversibleStep {
+        let label = "Delete Tag \(name)"
+        return ReversibleStep(label: label) { repository in
+            try await repository.restoreTag(name, object: object)
+            return ReversibleStep(label: label) { repository in
+                guard await repository.resolve("refs/tags/\(name)") == object else {
+                    throw UndoRefusal(message: "The tag \(name) changed since, so Kaern won’t delete it again.")
+                }
+                try await repository.deleteTag(name)
+                return deletedTag(name: name, object: object)
+            }
+        }
+    }
+
     /// Reset Branch to Here. Soft and Mixed keep the changes; Hard stashed them first, and Undo
     /// puts them back after moving the branch back.
     static func reset(label: String, branch: String?, from: String, to: String, mode: GitRepository.ResetMode,
