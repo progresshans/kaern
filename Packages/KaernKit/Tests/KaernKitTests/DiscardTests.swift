@@ -194,4 +194,72 @@ struct RestoreVersionTests {
 
         await #expect(throws: GitError.self) { _ = try await repository.restoreVersion(of: "missing.txt", at: first, message: "x") }
     }
+
+    /// A file git once tracked and now ignores (a config taken out of the repository) can be there with contents of
+    /// its own. `git status` doesn't list ignored files, so it has to be looked for: its contents are kept like any
+    /// file's changes, and ⌘Z brings them back.
+    @Test func keepsAnIgnoredFileThatIsInTheWay() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("shared settings\n", to: "config.local")
+        let first = try await repository.commitAll("add the config")
+        try await repository.git(["rm", "-q", "--cached", "config.local"])
+        try repository.write("config.local\n", to: ".gitignore")
+        try await repository.commitAll("the config is everyone's own")
+        try repository.write("my own settings\n", to: "config.local")
+        #expect(try await repository.status().entries.isEmpty)
+
+        let restore = try await repository.restoreVersion(of: "config.local", at: first, message: "Before restoring config.local")
+        #expect(repository.read("config.local") == "shared settings\n")
+        #expect(restore.record?.stash != nil)
+        #expect(try await repository.stashes().first?.message.hasSuffix("Before restoring config.local") == true)
+
+        try await repository.undoRestore(restore)
+        #expect(repository.read("config.local") == "my own settings\n")
+        #expect(try await repository.stashes().isEmpty)
+        #expect(try await repository.status().entries.isEmpty)
+    }
+
+    /// Where the file was, there is a folder now, with files git doesn't list one by one at that path: git would
+    /// put the file there and take the folder and all in it away. Kaern leaves it.
+    @Test func leavesAFolderThatIsInTheWay() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("one\n", to: "data")
+        let first = try await repository.commitAll("data is a file")
+        try await repository.git(["rm", "-q", "data"])
+        try await repository.commit(message: "no data", amend: false)
+        try FileManager.default.createDirectory(at: repository.root.appending(path: "data"), withIntermediateDirectories: true)
+        try repository.write("my notes\n", to: "data/notes.txt")
+
+        await #expect(throws: GitError.self) { _ = try await repository.restoreVersion(of: "data", at: first, message: "x") }
+        #expect(repository.read("data/notes.txt") == "my notes\n")
+        #expect(try await repository.stashes().isEmpty)
+    }
+
+    /// The same for the folders the file was in: a file of that name now, or a link, would go for the folder.
+    @Test func leavesAFileOrALinkWhereItsFolderWas() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("one\n", to: "docs/guide/a.md")
+        let first = try await repository.commitAll("a guide")
+        try await repository.git(["rm", "-rq", "docs"])
+        try await repository.commit(message: "no docs", amend: false)
+
+        try repository.write("my own file\n", to: "docs")
+        await #expect(throws: GitError.self) { _ = try await repository.restoreVersion(of: "docs/guide/a.md", at: first, message: "x") }
+        #expect(repository.read("docs") == "my own file\n")
+
+        let docs = repository.root.appending(path: "docs").path(percentEncoded: false)
+        try FileManager.default.removeItem(atPath: docs)
+        try FileManager.default.createDirectory(atPath: docs, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: docs + "/guide", withDestinationPath: "elsewhere")
+        await #expect(throws: GitError.self) { _ = try await repository.restoreVersion(of: "docs/guide/a.md", at: first, message: "x") }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: docs + "/guide") == "elsewhere")
+
+        // With the folders as folders, or not there at all, it goes through.
+        try FileManager.default.removeItem(atPath: docs)
+        _ = try await repository.restoreVersion(of: "docs/guide/a.md", at: first, message: "x")
+        #expect(repository.read("docs/guide/a.md") == "one\n")
+    }
 }

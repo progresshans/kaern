@@ -24,12 +24,14 @@ extension GitRepository {
     /// - Parameters:
     ///   - untracked: The paths among `paths` git doesn't track; they're deleted.
     ///   - keepingStaged: Only the unstaged changes go; what's staged stays.
-    public func discard(paths: [String], untracked: [String], keepingStaged: Bool, message: String) async throws -> DiscardRecord {
+    ///   - ignored: The untracked paths may be ignored ones: their contents are kept too.
+    public func discard(paths: [String], untracked: [String], keepingStaged: Bool, message: String,
+                        ignored: Bool = false) async throws -> DiscardRecord {
         let untrackedSet = Set(untracked)
         let tracked = paths.filter { !untrackedSet.contains($0) }
         let staged = keepingStaged || tracked.isEmpty ? Data() : try await patch(paths: tracked, staged: true)
         let unstaged = tracked.isEmpty ? Data() : try await patch(paths: tracked, staged: false)
-        let stash = try await snapshotStash(paths: paths, message: message, includeUntracked: !untracked.isEmpty)
+        let stash = try await snapshotStash(paths: paths, message: message, includeUntracked: !untracked.isEmpty, includeIgnored: ignored)
         if !tracked.isEmpty {
             if keepingStaged {
                 try await discardUnstaged(tracked)
@@ -109,6 +111,10 @@ extension GitRepository {
         guard let blob = await resolve("\(commit):\(path)") else {
             throw GitError(arguments: ["restore"], status: -1, message: "\(path) isn't in \(commit.prefix(7)).")
         }
+        if let obstacle = obstacle(toWriting: path) {
+            throw GitError(arguments: ["restore"], status: -1, message: obstacle)
+        }
+        let onDisk = Self.fileType(at: root.appending(path: path))
         let status = try await git(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", ":(literal)" + path])
         var record: DiscardRecord?
         if let entry = StatusParser.parse(status.stdout).entries.first(where: { $0.path == path }) {
@@ -118,6 +124,10 @@ extension GitRepository {
             let paths = Array(Set([entry.path, entry.originalPath].compactMap { $0 })).sorted()
             record = try await discard(paths: paths, untracked: entry.isUntracked ? [entry.path] : [], keepingStaged: false,
                                        message: message)
+        } else if onDisk != nil, try await git(["ls-files", "-z", "--", ":(literal)" + path]).stdout.isEmpty {
+            // A file git doesn't track and status didn't list: an ignored one (a config taken out of the repository,
+            // say). What's in it is the user's own, as an untracked file's is.
+            record = try await discard(paths: [path], untracked: [path], keepingStaged: false, message: message, ignored: true)
         }
         try await git(["restore", "--source=\(commit)", "--worktree", "--", ":(literal)" + path])
         return VersionRestore(path: path, commit: commit, record: record, blob: blob)
@@ -139,6 +149,26 @@ extension GitRepository {
             try FileManager.default.removeItem(at: root.appending(path: restore.path))
         }
         if let record = restore.record { try await self.restore(record) }
+    }
+
+    /// What is in the way of a file at `path`, as a sentence, `nil` when nothing is. `git restore` puts a file where
+    /// it's told whatever is there: a folder at the path goes with all that's in it, and a file or a link where one
+    /// of the path's folders has to be goes too, tracked or not, without a word.
+    private func obstacle(toWriting path: String) -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        var folder = ""
+        for part in parts.dropLast() {
+            folder += (folder.isEmpty ? "" : "/") + part
+            // Not there: git makes the folders.
+            guard let type = Self.fileType(at: root.appending(path: folder)) else { return nil }
+            if type != .typeDirectory { return "\(folder) isn't a folder any more, and \(path) needs it to be one. Move it away first." }
+        }
+        return Self.fileType(at: root.appending(path: path)) == .typeDirectory ? "\(path) is a folder now. Move it away first." : nil
+    }
+
+    /// What is at `url` itself (a link isn't followed), `nil` when nothing is.
+    private static func fileType(at url: URL) -> FileAttributeType? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.type] as? FileAttributeType
     }
 }
 

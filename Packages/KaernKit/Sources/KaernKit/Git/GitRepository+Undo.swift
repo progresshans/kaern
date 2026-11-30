@@ -65,24 +65,25 @@ extension GitRepository {
     /// in like `git stash push -- <paths>` would put them; with `includeUntracked`, untracked
     /// files among `paths` go in the stash's third parent. Returns the stash's object name,
     /// `nil` when there was nothing to keep.
-    public func snapshotStash(paths: [String], message: String, includeUntracked: Bool) async throws -> String? {
+    public func snapshotStash(paths: [String], message: String, includeUntracked: Bool, includeIgnored: Bool = false) async throws -> String? {
         // The Command Log shows the `git stash store` under the action; the plumbing that builds
         // the entry is filed as that action's background work.
         let action = GitCommandTrigger.current
         guard let commit = try await GitCommandTrigger.$current.withValue(
             GitCommandTrigger((action?.action ?? "Keeping a copy") + " › building the copy", background: true),
-            operation: { try await snapshotCommit(paths: paths, message: message, includeUntracked: includeUntracked) }
+            operation: { try await snapshotCommit(paths: paths, message: message, includeUntracked: includeUntracked, includeIgnored: includeIgnored) }
         ) else { return nil }
         try await git(["stash", "store", "-m", commit.title, commit.id])
         return commit.id
     }
 
     /// The stash commit `snapshotStash` stores.
-    private func snapshotCommit(paths: [String], message: String, includeUntracked: Bool) async throws -> (id: String, title: String)? {
+    private func snapshotCommit(paths: [String], message: String, includeUntracked: Bool, includeIgnored: Bool) async throws -> (id: String, title: String)? {
         guard !paths.isEmpty, let head = await resolve("HEAD") else { return nil }
         let literal = paths.map { ":(literal)" + $0 }
+        // Without the standard excludes, `--others` lists the ignored files too.
         let untracked = includeUntracked
-            ? Records.splitNUL(try await git(["ls-files", "-z", "--others", "--exclude-standard", "--"] + literal).stdout)
+            ? Records.splitNUL(try await git(["ls-files", "-z", "--others"] + (includeIgnored ? [] : ["--exclude-standard"]) + ["--"] + literal).stdout)
             : []
         let untrackedSet = Set(untracked)
         let tracked = paths.filter { !untrackedSet.contains($0) }
