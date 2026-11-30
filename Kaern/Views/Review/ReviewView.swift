@@ -474,22 +474,3 @@ struct LinePickBar: View {
         .fixedSize()
     }
 }
-
-/// The rows of the files Review shows, kept while the file, the layout and the limits stay the same:
-/// the diff of a file is cut into rows (its edited lines compared word by word, its code colored) once,
-/// not on every pass of the view.
-@MainActor
-private final class DiffRowCache {
-    private var entries: [String: (file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool, rows: [DiffRowItem])] = [:]
-
-    func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool) -> [DiffRowItem] {
-        if let entry = entries[file.path], entry.layout == layout, entry.limit == limit, entry.words == words, entry.syntax == syntax,
-           entry.file == file {
-            return entry.rows
-        }
-        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limit, words: words, syntax: syntax)
-        if entries.count >= 400 { entries.removeAll() }
-        entries[file.path] = (file, layout, limit, words, syntax, rows)
-        return rows
-    }
-}
