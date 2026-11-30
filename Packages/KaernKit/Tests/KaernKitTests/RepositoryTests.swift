@@ -332,6 +332,31 @@ struct SearchPathTests {
         #expect(merged == "/a:/b:/c")
     }
 
+    /// Reading a repository waits for nothing: its worktrees are listed on every first load, while the app may
+    /// still be reading the login shell's PATH.
+    @Test func onlyCommandsThatStartHooksWait() async throws {
+        #expect(GitSearchPath.waits(for: ["commit", "-m", "x"]))
+        #expect(GitSearchPath.waits(for: ["-c", "core.hooksPath=/dev/null", "switch", "main"]))
+        #expect(GitSearchPath.waits(for: ["worktree", "add", "--detach", "/tmp/a", "HEAD"]))
+        #expect(!GitSearchPath.waits(for: ["worktree", "list", "--porcelain"]))
+        #expect(!GitSearchPath.waits(for: ["worktree", "remove", "/tmp/a"]))
+        #expect(!GitSearchPath.waits(for: ["status", "--porcelain=v2"]))
+        #expect(!GitSearchPath.waits(for: ["log", "--format=%H", "worktree"]))
+        #expect(!GitSearchPath.waits(for: []))
+
+        // The login shell hasn't answered: a repository's worktrees are listed all the same.
+        let searchPath = GitSearchPath()
+        searchPath.expect()
+        var runner = RepositoryTests.runner
+        runner.searchPath = searchPath
+        let url = FileManager.default.temporaryDirectory.appending(path: "kaern-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let repository = try await GitRepository.initialize(at: url, defaultBranch: "main", runner: runner)
+        defer { TestRepositories.remove(repository) }
+        #expect(await repository.worktrees().count == 1)
+        searchPath.provide(nil)
+    }
+
     @Test func nothingChangesWhenTheLoginShellCantBeRead() async throws {
         let searchPath = GitSearchPath()
         searchPath.expect()

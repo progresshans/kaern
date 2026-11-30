@@ -78,4 +78,14 @@ public final class GitSearchPath: Sendable {
     /// the app reads it, so one started in Kaern's first moments doesn't fail where Terminal wouldn't.
     static let hookCommands: Set<String> = ["commit", "merge", "rebase", "cherry-pick", "revert", "am", "push", "pull",
                                             "checkout", "switch", "worktree", "clone"]
+
+    /// Whether a command waits for the login shell's PATH: one of ``hookCommands``, and of `git worktree` only
+    /// `add`, which checks out. `git worktree list` is part of every repository's first load: waiting there kept
+    /// each tab from showing its history until the login shell had answered, at every launch.
+    static func waits(for arguments: [String]) -> Bool {
+        guard let index = GitRunner.subcommandIndex(of: arguments) else { return false }
+        let command = arguments[index]
+        if command == "worktree" { return arguments.dropFirst(index + 1).first == "add" }
+        return hookCommands.contains(command)
+    }
 }

@@ -291,15 +291,21 @@ enum LoginPath {
 
     /// Asks the login shell for its PATH, once a launch: git and its hooks get it (a command that can start a hook
     /// waits for the answer), and the agents are looked for again. A test instance goes by the usual places, or by
-    /// the PATH a check gives it (`-KaernLoginPath`).
+    /// the PATH a check gives it (`-KaernLoginPath`): at once, or, with `-KaernLoginPathHeld YES`, when the check
+    /// says so (`loginPath`), as a login shell that takes its time.
     static func load() {
         guard !asked else { return }
         asked = true
         #if DEBUG
         if SessionStore.testSessionPath != nil {
             if let given = UserDefaults.standard.string(forKey: "KaernLoginPath") {
-                folders = given.split(separator: ":").map(String.init).filter { !$0.isEmpty }
-                searchPath.provide(given)
+                if UserDefaults.standard.bool(forKey: "KaernLoginPathHeld") {
+                    held = given
+                    searchPath.expect()
+                } else {
+                    folders = given.split(separator: ":").map(String.init).filter { !$0.isEmpty }
+                    searchPath.provide(given)
+                }
             }
             return
         }
@@ -316,6 +322,20 @@ enum LoginPath {
             }
         }
     }
+
+    #if DEBUG
+    /// The PATH a check holds back until it says `loginPath` (`-KaernLoginPathHeld YES`).
+    private static var held: String?
+    static var isHeld: Bool { held != nil }
+
+    /// The held PATH arrives, as the login shell's answer does.
+    static func provideHeld() {
+        guard let given = held else { return }
+        held = nil
+        folders = given.split(separator: ":").map(String.init).filter { !$0.isEmpty }
+        searchPath.provide(given)
+    }
+    #endif
 
     /// The shell's PATH, written to a file so what its setup prints doesn't matter; nothing after 6 s.
     nonisolated private static func readPath(_ shell: String) -> String? {

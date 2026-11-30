@@ -220,7 +220,7 @@ public struct GitRunner: Sendable {
         let subcommand = GitRunner.subcommand(of: arguments)
         // The login shell's PATH first, as in Terminal; a command that can start a hook waits while it's being read.
         var usedLoginPath = false
-        if let searchPath, let login = await searchPath.folders(waiting: subcommand.map(GitSearchPath.hookCommands.contains) ?? false) {
+        if let searchPath, let login = await searchPath.folders(waiting: GitSearchPath.waits(for: arguments)) {
             environment["PATH"] = GitSearchPath.merged(login, before: environment["PATH"])
             usedLoginPath = true
         }
