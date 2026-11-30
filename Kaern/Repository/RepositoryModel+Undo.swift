@@ -331,6 +331,18 @@ nonisolated extension ReversibleStep {
         }
     }
 
+    /// Restore Version at…: ⌘Z takes the version back while the file is still it, then puts its own changes back;
+    /// ⇧⌘Z restores the version again (keeping whatever the file has by then).
+    static func restoredVersion(label: String, restore: VersionRestore, message: String) -> ReversibleStep {
+        ReversibleStep(label: label) { repository in
+            try await repository.undoRestore(restore)
+            return ReversibleStep(label: label) { repository in
+                let again = try await repository.restoreVersion(of: restore.path, at: restore.commit, message: message)
+                return restoredVersion(label: label, restore: again, message: message)
+            }
+        }
+    }
+
     static func discardedLines(label: String, path: String, patch: String, stash: String?, message: String) -> ReversibleStep {
         ReversibleStep(label: label) { repository in
             try await repository.restoreDiscardedLines(patch)

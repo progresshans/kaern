@@ -506,6 +506,9 @@ enum ContextMenus {
         menu.addItem(item("Blame at \(String(version.commit.prefix(7)))") { r.showBlame(version.path, at: version.commit) })
         menu.addItem(.separator())
         openItems(opening, r).forEach(menu.addItem)
+        menu.addItem(item("Restore Version at \(String(version.commit.prefix(7)))", enabled: r.activity == nil) {
+            r.from("Commit file menu") { r.restoreVersion(version) }
+        })
         let file = r.existingFile(path)
         menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
         menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })

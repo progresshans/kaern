@@ -510,6 +510,20 @@ extension RepositoryModel {
         }
     }
 
+    /// Restore Version at…: the file as that version has it, in the working copy and unstaged (what's staged is
+    /// HEAD's). Its own changes go to Stashes first, as Discard keeps them, and ⌘Z puts the file back as it was.
+    func restoreVersion(_ version: (commit: String, path: String)) {
+        let name = (version.path as NSString).lastPathComponent
+        let short = String(version.commit.prefix(7))
+        let label = "Restore ‘\(name)’"
+        let message = "Before restoring \(name) from \(short)"
+        perform(.working("Restoring \(name)…"), trigger: "Restore Version at \(short)") { [weak self] repository in
+            let restore = try await repository.restoreVersion(of: version.path, at: version.commit, message: message)
+            self?.record(.restoredVersion(label: label, restore: restore, message: message),
+                         toast: "Restored \(name) from \(short)" + (restore.record == nil ? "" : " · Kaern kept your changes in Stashes"))
+        }
+    }
+
     /// Adds a pattern to `.gitignore`; ⌘Z puts the file back.
     func ignore(pattern: String) {
         let before = Set(status.entries.map(\.path))

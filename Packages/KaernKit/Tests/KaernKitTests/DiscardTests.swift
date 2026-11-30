@@ -127,3 +127,71 @@ struct IgnoreTests {
         #expect(repository.read(".gitignore") == nil)
     }
 }
+
+/// Restore Version: a file as a commit has it, unstaged, after keeping the file's own changes; ⌘Z puts it back.
+@Suite("Restore a file's version (integration)", .hangGuard)
+struct RestoreVersionTests {
+    @Test func restoresAVersionUnstagedAndTakesItBack() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("one\n", to: "a.txt")
+        let first = try await repository.commitAll("one")
+        try repository.write("two\n", to: "a.txt")
+        try await repository.commitAll("two")
+
+        let restore = try await repository.restoreVersion(of: "a.txt", at: first, message: "Before restoring a.txt")
+        #expect(restore.record == nil)
+        #expect(repository.read("a.txt") == "one\n")
+        let status = try await repository.status()
+        #expect(status.entries.map { "\($0.indexStatus)\($0.worktreeStatus) \($0.path)" } == [".M a.txt"])
+
+        try await repository.undoRestore(restore)
+        #expect(repository.read("a.txt") == "two\n")
+        #expect(try await repository.status().entries.isEmpty)
+    }
+
+    @Test func keepsTheFilesOwnChangesAndBringsThemBack() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("one\n", to: "a.txt")
+        let first = try await repository.commitAll("one")
+        try repository.write("two\n", to: "a.txt")
+        try await repository.commitAll("two")
+        try repository.write("staged\n", to: "a.txt")
+        try await repository.stage(["a.txt"])
+        try repository.write("local\n", to: "a.txt")
+
+        let restore = try await repository.restoreVersion(of: "a.txt", at: first, message: "Before restoring a.txt")
+        #expect(restore.record?.stash != nil)
+        #expect(repository.read("a.txt") == "one\n")
+        #expect(try await repository.git(["show", ":a.txt"]).text == "two\n")
+        #expect(try await repository.stashes().first?.message.hasSuffix("Before restoring a.txt") == true)
+
+        try await repository.undoRestore(restore)
+        #expect(repository.read("a.txt") == "local\n")
+        #expect(try await repository.git(["show", ":a.txt"]).text == "staged\n")
+        #expect(try await repository.stashes().isEmpty)
+    }
+
+    @Test func bringsBackAFileHeadDeletedAndRefusesOnceItChanged() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("keep\n", to: "k.txt")
+        try repository.write("gee\n", to: "g.txt")
+        let first = try await repository.commitAll("add g")
+        try await repository.git(["rm", "-q", "g.txt"])
+        try await repository.commit(message: "remove g", amend: false)
+
+        let restore = try await repository.restoreVersion(of: "g.txt", at: first, message: "Before restoring g.txt")
+        #expect(repository.read("g.txt") == "gee\n")
+        #expect(try await repository.status().entries.map(\.isUntracked) == [true])
+        try repository.write("edited\n", to: "g.txt")
+        await #expect(throws: GitError.self) { try await repository.undoRestore(restore) }
+        try repository.write("gee\n", to: "g.txt")
+        try await repository.undoRestore(restore)
+        #expect(repository.read("g.txt") == nil)
+        #expect(try await repository.status().entries.isEmpty)
+
+        await #expect(throws: GitError.self) { _ = try await repository.restoreVersion(of: "missing.txt", at: first, message: "x") }
+    }
+}

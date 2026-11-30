@@ -20,6 +20,9 @@ What changed in each version of Kaern. A version's section is what its update wi
   Terminal used to always open Terminal.
 - Delete a tag from its right-click menu, in the sidebar or the history. Delete takes it from your repository, and
   ⌘Z brings it back. Delete Here and on origin… takes it from the remote too, after asking.
+- Put a file back the way a commit has it: right-click the file in that commit and choose Restore Version at….
+  It lands in your changes, unstaged. The file's own changes go to Stashes first, and ⌘Z puts everything back. A
+  file the commit deleted comes back as it was just before.
 
 ### Improved
 
