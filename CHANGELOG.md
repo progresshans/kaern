@@ -41,6 +41,9 @@ What changed in each version of Kaern. A version's section is what its update wi
   its sections scrolls on its own, and so do the panel's Unstaged Files and Staged Files. While everything fits,
   nothing changes. When it doesn't, drag the line between two of them to give one more room; Kaern keeps the
   heights for next time, and a double-click on the line shares the room out again.
+- Diffs scroll with less work: a file's lines take about a third less to bring into view, a file of many small
+  hunks about 40 % less, and All Files over many files about half. It shows most where scrolling a long diff
+  stuttered.
 
 ### Fixed
 
@@ -60,6 +63,10 @@ What changed in each version of Kaern. A version's section is what its update wi
   without an error.
 - Blame on a file that a commit deleted, from that commit's right-click menu, shows the file as it was before the
   commit. It showed an empty blame.
+- A line number of five digits (from line 10,000 on, or a shorter one with a big diff font) no longer wraps onto a
+  second line and makes its row twice as tall: it is drawn a little narrower.
+- In Split, when the diff's width leaves half a pixel over, the line between the two sides is straight. It stepped
+  a pixel left and right from row to row.
 
 ## [1.0.1] - 2026-11-19
 

@@ -61,6 +61,7 @@ CHECKS = [
     Check('t_narrow760', 'layout statusbar settings', dark=True, seconds=10),
     Check('t_bigrepo', 'history', dark=True, samples=('base', 'big-3000'), seconds=38),
     Check('t_sidescroll', 'review'),
+    Check('t_linepick', 'review changes', dark=True, seconds=40),
     Check('t_marks', 'marks review changes sidebar', dark=True, seconds=26),
     Check('t_small', 'history review menus tabs', samples=('base', 'big-600'), seconds=14),
     Check('t_shallow', 'history fetch'),
@@ -126,6 +127,7 @@ AREAS = [
     (r'Views/Repositories/', 'repositories'),
     (r'Views/RepositoryList/|Sidebar/SidebarRail|Views/Toolbar/|Common/ToolbarControls|Common/PaneResize|Models/PaneLayout', 'layout'),
     (r'Common/ArrowKeySteps', 'review changes history explore'),
+    (r'Common/PlainPress', 'review openin'),
     (r'Views/TabBar/', 'tabs layout'),
     (r'Views/History/|Git/CommitStream|GitRepository\+History|GitRepository\+Search|KaernKit/Graph/|Models/(BotFolding|Commit|CommitSearch|HistoryScope)\.swift'
      r'|RepositoryModel\+Scope|Parsing/LogParser', 'history'),

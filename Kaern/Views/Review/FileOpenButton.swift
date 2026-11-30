@@ -22,34 +22,29 @@ struct FileOpenButton: View {
         let enabled = file != nil || opening.version != nil
         let app = enabled ? OpenIn.app(forFile: file ?? URL(filePath: opening.path), chosen: editorID) : nil
         HStack(spacing: 0) {
-            Button { repository.open(opening, in: app) } label: {
-                Group {
-                    if let app {
-                        Image(nsImage: app.icon(16)).resizable().interpolation(.high)
-                    } else {
-                        Icon(Icons.file, size: 13).foregroundStyle(K.label3)
-                    }
+            // Labels that act as plain buttons, not `Button`s: every file header of All Files has the two (`plainPress`).
+            Group {
+                if let app {
+                    Image(nsImage: app.icon(16)).resizable().interpolation(.high)
+                } else {
+                    Icon(Icons.file, size: 13).foregroundStyle(K.label3)
                 }
-                .frame(width: z(15), height: z(15))
-                .frame(width: z(26), height: z(24))
-                .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(hovering && enabled ? K.hover : .clear))
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .frame(width: z(15), height: z(15))
+            .frame(width: z(26), height: z(24))
+            .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(hovering && enabled ? K.hover : .clear))
+            .plainPress(size: CGSize(width: z(26), height: z(24))) { repository.open(opening, in: app) }
             .disabled(!enabled)
             .onHover { hovering = $0 }
             .help(app.map { "Open in \($0.name)" + (shortcut.map { " (\($0))" } ?? "") } ?? "\(opening.name) isn’t on disk")
             .accessibilityLabel(app.map { "Open \(opening.name) in \($0.name)" } ?? "\(opening.name) isn’t on disk")
             .debugFrame("openFile \(repository.path) \(opening.path)")
-            Button { showMenu() } label: {
-                Icon(Icons.chevronDown, size: 8)
-                    .foregroundStyle(K.label2)
-                    .frame(width: z(14), height: z(24))
-                    .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(menuHovering ? K.hover : .clear))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { menuHovering = $0 }
+            Icon(Icons.chevronDown, size: 8)
+                .foregroundStyle(K.label2)
+                .frame(width: z(14), height: z(24))
+                .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(menuHovering ? K.hover : .clear))
+                .plainPress(size: CGSize(width: z(14), height: z(24))) { showMenu() }
+                .onHover { menuHovering = $0 }
             .help("Open In")
             .accessibilityLabel("Open \(opening.name) in another app")
             .debugFrame("openFileMenu \(repository.path) \(opening.path)")
