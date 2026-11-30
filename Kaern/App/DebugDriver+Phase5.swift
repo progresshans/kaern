@@ -353,6 +353,19 @@ extension DebugDriver {
             func sizes(_ value: [String: LFSSizes]) -> [String: String] {
                 value.mapValues { "\($0.old.map(String.init) ?? "-")→\($0.new.map(String.init) ?? "-")" }
             }
+            // The code of the file Review shows, colored: its language and each line's pieces (Settings › Diff).
+            if let path = repository.review?.path, let file = repository.reviewFiles?.first(where: { $0.path == path }) {
+                let rows = DiffRowItem.rows(for: file, layout: .unified, limit: 60, words: false, syntax: AppSettings.diffSyntax)
+                result["syntax"] = [
+                    "language": SyntaxHighlighter.language(forPath: path)?.name ?? "",
+                    "lines": rows.compactMap { row -> String? in
+                        guard case .unified(_, let line, _, _, let syntax) = row else { return nil }
+                        let characters = Array(line.text)
+                        return (syntax?.spans(of: line) ?? []).map { "\($0.kind):" + String(characters[$0.range.clamped(to: 0..<characters.count)]) }
+                            .joined(separator: " | ")
+                    },
+                ] as [String: Any]
+            }
             result["marks"] = [
                 "lfs": sizes(repository.workingMarks.lfsSizes),
                 "pointers": repository.workingMarks.lfsPointers.sorted(),

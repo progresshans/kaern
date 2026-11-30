@@ -27,6 +27,10 @@ What changed in each version of Kaern. A version's section is what its update wi
   it hasn't seen (with its key's fingerprint), or a security key's PIN. Kaern can remember the passphrase in your
   Keychain; Settings › Advanced lists the keys and forgets them. Auto-fetch never asks: a locked key pauses it, and
   the status bar says why.
+- Diffs color the code by its language: keywords, strings, comments, numbers, types and functions, in Review, Focus,
+  file history and stashes, with the colors of Xcode's default themes. Swift, Objective-C, C and C++, C#, Java,
+  Kotlin, Go, Rust, JavaScript and TypeScript, Python, Ruby, PHP, shell scripts, SQL, HTML and XML, CSS, JSON, YAML,
+  TOML, Markdown, Dockerfiles, Makefiles and more. Settings › Diff turns it off.
 
 ### Improved
 
