@@ -410,6 +410,11 @@ enum ContextMenus {
             if let release { NSWorkspace.shared.open(release) }
         })
         menu.addItem(.separator())
+        menu.addItem(item("Delete", key: "\u{8}", enabled: idle) { r.from("Tag menu") { r.deleteTag(name) } })
+        menu.addItem(item("Delete Here and on \(remote ?? "origin")…", hint: remote == nil ? "No remote" : nil, enabled: idle && remote != nil) {
+            r.from("Tag menu") { r.deleteTagEverywhere(name) }
+        })
+        menu.addItem(.separator())
         menu.addItem(item("Copy Tag Name") { r.copy(name, toast: "Copied \(name)") })
         return menu
     }
