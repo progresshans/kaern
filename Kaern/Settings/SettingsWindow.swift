@@ -2,14 +2,14 @@ import AppKit
 import KaernKit
 import SwiftUI
 
-/// Kaern › Settings… (⌘,): General, Accounts, Git, Diff and Advanced as toolbar tabs, like
+/// Kaern › Settings… (⌘,): General, Accounts, Git, Diff, Open In and Advanced as toolbar tabs, like
 /// every Mac app's settings. The window title follows the pane.
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     enum Pane: String, CaseIterable {
-        case general = "General", accounts = "Accounts", git = "Git", diff = "Diff", advanced = "Advanced"
+        case general = "General", accounts = "Accounts", git = "Git", diff = "Diff", openIn = "Open In", advanced = "Advanced"
 
         var symbol: String {
             switch self {
@@ -17,6 +17,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case .accounts: "person.crop.circle"
             case .git: "arrow.triangle.branch"
             case .diff: "rectangle.split.2x1"
+            case .openIn: "arrow.up.forward.app"
             case .advanced: "slider.horizontal.3"
             }
         }
@@ -63,13 +64,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         show(.accounts)
         SettingsRouter.shared.signInHost = host
     }
+
+    /// Open In with its + sheet open (the debug driver's pictures).
+    func showAddOpenItem() {
+        show(.openIn)
+        SettingsRouter.shared.addsOpenItem = true
+    }
 }
 
-/// Asks a pane to do something when the window opens on it (the sign-in sheet).
+/// Asks a pane to do something when the window opens on it (the sign-in sheet, the Open In + sheet).
 @MainActor @Observable
 final class SettingsRouter {
     static let shared = SettingsRouter()
     var signInHost: String?
+    var addsOpenItem = false
 }
 
 // MARK: - Layout
@@ -86,6 +94,7 @@ private struct SettingsPaneView: View {
                 case .accounts: AccountsPane()
                 case .git: GitPane()
                 case .diff: DiffPane()
+                case .openIn: OpenInPane()
                 case .advanced: AdvancedPane()
                 }
             }
@@ -106,7 +115,7 @@ private struct SettingsPaneView: View {
 }
 
 /// `.grid2`: right-aligned labels in a 170 pt column, controls on the right.
-private struct SettingsGrid<Content: View>: View {
+struct SettingsGrid<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -116,7 +125,7 @@ private struct SettingsGrid<Content: View>: View {
     }
 }
 
-private struct SettingsRow<Content: View>: View {
+struct SettingsRow<Content: View>: View {
     let label: String
     @ViewBuilder let content: Content
 
@@ -135,7 +144,7 @@ private struct SettingsRow<Content: View>: View {
 }
 
 /// `.chk`: a checkbox row, 26 pt tall so its text lines up with the row's label.
-private struct Checkbox: View {
+struct Checkbox: View {
     let title: String
     @Binding var isOn: Bool
 
@@ -153,7 +162,7 @@ private struct Checkbox: View {
 }
 
 /// `.hint`: gray help text under a control.
-private struct Hint: View {
+struct Hint: View {
     let text: String
     var strong = false
 

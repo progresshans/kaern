@@ -93,6 +93,7 @@ CHECKS = [
     Check('t_deepselect', 'history', samples=('base', 'big-60000'), seconds=20),
     Check('t_firstload', 'launch history changes', seconds=8),
     Check('t_remotemore', 'sidebar', samples=('base', 'remotes-3000'), seconds=12),
+    Check('t_openin', 'openin menus layout review changes settings', dark=True, seconds=14),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
@@ -135,6 +136,7 @@ AREAS = [
     (r'RepositoryModel\+Worktrees', 'worktrees'),
     (r'RepositoryModel\+Undo|GitRepository\+Undo', 'undo'),
     (r'Views/Menus/|App/MainMenu', 'menus'),
+    (r'App/OpenIn|App/OpenAgents|Settings/OpenInPane|Menus/OpenMenus|Review/FileOpenButton|Common/DebugFrame', 'openin'),
     (r'Views/StatusBar/', 'statusbar'),
     (r'Views/CommandLog/|App/CommandLog|Git/GitCommandLog', 'commandlog'),
 ]
