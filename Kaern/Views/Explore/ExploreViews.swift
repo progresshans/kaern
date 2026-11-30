@@ -8,6 +8,7 @@ struct ExploreView: View {
     @Bindable var repository: RepositoryModel
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -166,7 +167,7 @@ struct ExploreView: View {
             if let file = repository.historyReviewFile, repository.fileHistoryDiff?.key.hasPrefix((state.selected ?? "") + ":") == true {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(DiffRowItem.rows(for: file, layout: layout, limit: 4_000, words: words)) { item in
+                        ForEach(DiffRowItem.rows(for: file, layout: layout, limit: 4_000, words: words, syntax: syntax)) { item in
                             DiffRowView(item: item, repository: repository)
                         }
                     }

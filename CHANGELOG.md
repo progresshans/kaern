@@ -18,6 +18,10 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Settings › Open In: choose the editor and the terminal, leave out of the Open menus what you don't use, and add
   any other app, a command to run in your terminal, or a link (Customize Menu… in the ▾ goes there). Open in
   Terminal used to always open Terminal.
+- Diffs color the code by its language: keywords, strings, comments, numbers, types and functions, in Review, Focus,
+  file history and stashes, with the colors of Xcode's default themes. Swift, Objective-C, C and C++, C#, Java,
+  Kotlin, Go, Rust, JavaScript and TypeScript, Python, Ruby, PHP, shell scripts, SQL, HTML and XML, CSS, JSON, YAML,
+  TOML, Markdown, Dockerfiles, Makefiles and more. Settings › Diff turns it off.
 
 ### Improved
 

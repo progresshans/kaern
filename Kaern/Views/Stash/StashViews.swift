@@ -8,6 +8,7 @@ struct StashView: View {
     @Bindable var repository: RepositoryModel
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
     @State private var limits: [String: Int] = [:]
 
     var body: some View {
@@ -20,7 +21,7 @@ struct StashView: View {
                             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                                 ForEach(files) { file in
                                     Section {
-                                        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limits[file.path] ?? 2_000, words: words)
+                                        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limits[file.path] ?? 2_000, words: words, syntax: syntax)
                                         ForEach(rows) { item in
                                             DiffRowView(item: item, repository: repository) { limits[file.path] = Int.max }
                                         }

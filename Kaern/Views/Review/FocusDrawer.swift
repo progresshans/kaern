@@ -11,6 +11,7 @@ struct FocusDrawer: View {
     let close: () -> Void
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
     @State private var expanded: Set<String> = []
     /// The file list has keyboard focus: ↑ ↓ show the file above or below.
     @FocusState private var filesFocused: Bool
@@ -46,7 +47,7 @@ struct FocusDrawer: View {
                         ScrollView {
                             LazyVStack(spacing: 0) {
                                 let limit = expanded.contains(current.path) ? Int.max : 2_000
-                                ForEach(DiffRowItem.rows(for: current, layout: layout, limit: limit, words: words)) { item in
+                                ForEach(DiffRowItem.rows(for: current, layout: layout, limit: limit, words: words, syntax: syntax)) { item in
                                     DiffRowView(item: item, repository: repository) { expanded.insert(current.path) }
                                 }
                             }
