@@ -31,6 +31,37 @@ struct FailureHelp {
                 fixTitle: "How to Add an SSH Key",
                 fix: { NSWorkspace.shared.open(URL(string: "https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account")!) },
                 short: "SSH key not accepted")
+        case .sshKeyLocked(let host):
+            let name = host ?? repository?.remoteHost ?? "the server"
+            return FailureHelp(
+                message: "Your SSH key for \(name) is locked, and Kaern asks for its passphrase only for what you start yourself"
+                    + (auto ? ", so auto-fetch for \(repositoryName) is paused. Fetch once to unlock it; Kaern can remember the passphrase in your Keychain."
+                            : ". Fetch to unlock it."),
+                fixTitle: repository == nil ? nil : "Fetch",
+                fix: repository.map { model in { model.from("Command Log") { model.fetch() } } },
+                short: "SSH key locked")
+        case .hostKeyUnknown(let host):
+            let name = host ?? repository?.remoteHost ?? "the server"
+            return FailureHelp(
+                message: "ssh hasn’t seen \(name)’s host key before, and nobody confirmed it"
+                    + (auto ? ", so auto-fetch for \(repositoryName) is paused." : ".") + " Fetch to see the key and connect.",
+                fixTitle: repository == nil ? nil : "Fetch",
+                fix: repository.map { model in { model.from("Command Log") { model.fetch() } } },
+                short: "new SSH host")
+        case .hostKeyChanged(let host):
+            let name = host ?? repository?.remoteHost ?? "the server"
+            return FailureHelp(
+                message: "\(name)’s host key isn’t the one ssh knows for it. If \(name) announced a new key, remove the old one "
+                    + "(ssh-keygen -R \(name)) and connect again. If it didn’t, someone may be in between: don’t connect.",
+                fixTitle: "Copy the Command",
+                fix: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("ssh-keygen -R \(name)", forType: .string)
+                },
+                short: "SSH host key changed")
+        case .promptCancelled:
+            return FailureHelp(message: "You cancelled what ssh asked, so \(repositoryName) didn’t connect.", fixTitle: nil, fix: nil,
+                               short: "cancelled")
         case .network(let host):
             return FailureHelp(
                 message: "Kaern couldn’t reach \(host ?? "the server"). Check the connection or VPN, then try again.",
@@ -84,6 +115,10 @@ struct FailureHelp {
             "\(host ?? "The server") didn’t accept your SSH key. Add it to your account there, or clone with the HTTPS URL."
         case .network(let host)?:
             "Kaern couldn’t reach \(host ?? "the server"). Check the connection or VPN, then try again."
+        case .hostKeyChanged(let host)?:
+            "\(host ?? "The server")’s host key isn’t the one ssh knows for it. If it announced a new key, remove the old one (ssh-keygen -R \(host ?? "host")) and clone again."
+        case .promptCancelled?:
+            "You cancelled what ssh asked, so nothing was cloned."
         default:
             nil
         }

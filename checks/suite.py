@@ -97,6 +97,7 @@ CHECKS = [
     Check('t_tags', 'menus undo sidebar', seconds=8),
     Check('t_restore', 'menus changes undo', seconds=8),
     Check('t_loginpath', 'changes launch openin', seconds=8),
+    Check('t_sshprompts', 'ssh fetch activity', dark=True, seconds=12),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
@@ -141,6 +142,7 @@ AREAS = [
     (r'Views/Menus/|App/MainMenu', 'menus'),
     (r'App/OpenIn|App/OpenAgents|Settings/OpenInPane|Menus/OpenMenus|Review/FileOpenButton|Common/DebugFrame', 'openin'),
     (r'Views/StatusBar/', 'statusbar'),
+    (r'Kaern/Askpass/|Git/GitAskpass', 'ssh fetch'),
     (r'Views/CommandLog/|App/CommandLog|Git/GitCommandLog', 'commandlog'),
 ]
 

@@ -7,6 +7,14 @@ public enum GitFailure: Sendable, Hashable {
     case signIn(host: String?)
     /// The server didn't accept the SSH key.
     case sshKey(host: String?)
+    /// The SSH key needs its passphrase, and the command ran in the background, where Kaern doesn't ask.
+    case sshKeyLocked(host: String?)
+    /// ssh hasn't seen the server's host key yet, and nobody confirmed it (a background command).
+    case hostKeyUnknown(host: String?)
+    /// The server's host key isn't the one ssh knows for it.
+    case hostKeyChanged(host: String?)
+    /// You cancelled what Kaern asked for ssh (a passphrase, a new host): nothing went wrong.
+    case promptCancelled
     /// The server couldn't be reached (DNS, connection, timeout).
     case network(host: String?)
     /// Push refused: the remote has commits the branch doesn't.
@@ -36,7 +44,19 @@ public enum GitFailure: Sendable, Hashable {
             || lower.contains("support for password authentication was removed") {
             return .signIn(host: host)
         }
-        if lower.contains("permission denied (publickey") || lower.contains("host key verification failed") {
+        if text.contains(GitAskpass.Note.cancelled) {
+            return .promptCancelled
+        }
+        if text.contains(GitAskpass.Note.locked) {
+            return .sshKeyLocked(host: host ?? Self.sshHost(in: text))
+        }
+        if lower.contains("remote host identification has changed") || lower.contains("host key for ") && lower.contains(" has changed") {
+            return .hostKeyChanged(host: Self.changedHost(in: text) ?? host ?? Self.sshHost(in: text))
+        }
+        if lower.contains("host key verification failed") || text.contains(GitAskpass.Note.newHost) {
+            return .hostKeyUnknown(host: host ?? Self.sshHost(in: text))
+        }
+        if lower.contains("permission denied (publickey") {
             return .sshKey(host: host ?? Self.sshHost(in: text))
         }
         if lower.contains("could not resolve host") || lower.contains("failed to connect to") || lower.contains("connection timed out")
@@ -75,6 +95,11 @@ public enum GitFailure: Sendable, Hashable {
     static func host(in text: String) -> String? {
         guard let match = text.firstMatch(of: /https?:\/\/(?:[^@\/\s']*@)?([A-Za-z0-9.\-]+)/) else { return nil }
         return String(match.output.1)
+    }
+
+    /// "github.com" in ssh's "Host key for github.com has changed and you have requested strict checking."
+    static func changedHost(in text: String) -> String? {
+        text.firstMatch(of: /Host key for \[?([A-Za-z0-9.\-]+)\]?(?::\d+)? has changed/).map { String($0.output.1) }
     }
 
     /// "github.com" in "git@github.com: Permission denied" or "ssh: connect to host github.com port 22".

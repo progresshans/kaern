@@ -58,6 +58,8 @@ public struct GitError: Error, LocalizedError, Sendable, Equatable {
                     && !line.hasPrefix("remote: Compressing")
                     && !line.hasPrefix("remote: Enumerating")
                     && !line.hasPrefix("remote: Total")
+                    // git asked Kaern's asker for HTTPS credentials and it said no (Kaern signs in its own way).
+                    && !line.hasPrefix("unable to read askpass response from ")
             }
         return settingAdviceApart(lines).joined(separator: "\n")
     }
@@ -95,6 +97,9 @@ public struct GitRunner: Sendable {
 
     /// Whether `git-lfs` is on the PATH git runs with now: Kaern's own, or the login shell's.
     public var hasLFS: Bool { isLFSInstalled || searchPath?.providesLFS == true }
+    /// Who answers what ssh asks (a key's passphrase, a new host): Kaern, through ``GitAskpass``. `nil`: nobody, and
+    /// ssh fails where it would ask.
+    public var askpass: GitAskpass?
     /// How long a stopped git and what it started get to end by themselves, before they are ended by force.
     /// Long enough for a busy Mac and for a hook that tidies up; short enough for a command that will never end.
     var stopGrace: Duration = .seconds(10)
@@ -161,11 +166,13 @@ public struct GitRunner: Sendable {
         extraEnvironment: [String: String] = [:],
         removedEnvironment: [String] = [],
         searchPath: GitSearchPath? = nil,
+        askpass: GitAskpass? = nil,
         onCommand: (@Sendable (GitCommandEvent) -> Void)? = nil
     ) {
         _ = GitRunner.ignoreSIGPIPE
         self.executableURL = executableURL
         self.searchPath = searchPath
+        self.askpass = askpass
         self.onCommand = onCommand
 
         var env = ProcessInfo.processInfo.environment
@@ -223,6 +230,9 @@ public struct GitRunner: Sendable {
         if let searchPath, let login = await searchPath.folders(waiting: GitSearchPath.waits(for: arguments)) {
             environment["PATH"] = GitSearchPath.merged(login, before: environment["PATH"])
             usedLoginPath = true
+        }
+        if let askpass {
+            environment.merge(askpass.environment(trigger: GitCommandTrigger.current, directory: directory)) { _, new in new }
         }
         let start = ContinuousClock.now
         let lfsArguments = hasLFS || subcommand == "add" ? [] : GitRunner.lfsFiltersOff
