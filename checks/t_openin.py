@@ -15,10 +15,14 @@ mode = sys.argv[1] if len(sys.argv) > 1 else 'light'
 AT_LINE = {'com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders', 'com.todesktop.230313mzl4w4u92', 'com.exafunction.windsurf',
            'com.apple.dt.Xcode'}
 ITEMS = os.path.join(RUN_DIR, 'openin-items.json')
-# Added in Settings › Open In: a command for the terminal, a link no app takes, and an app only for files.
+OWN = '&token=YWJjZA==&mode='  # what Check Link's query writes itself
+# Added in Settings › Open In: a command for the terminal, a link no app takes, and an app only for files. The link
+# writes a value ending in "=" (Base64 padding) and an empty item itself: those stay, while the items its names leave
+# empty go.
 CUSTOM = [
     {'id': 'check-command', 'name': 'Check Agent', 'way': 'terminal', 'command': 'check-agent --in {folder} {file}'},
-    {'id': 'check-link', 'name': 'Check Link', 'way': 'link', 'link': 'kaerncheck://open?folder={folder}&file={file}&line={line}&q={prompt}'},
+    {'id': 'check-link', 'name': 'Check Link', 'way': 'link',
+     'link': 'kaerncheck://open?folder={folder}&file={file}&line={line}&q={prompt}&token=YWJjZA==&mode='},
     {'id': 'check-app', 'name': 'Check App', 'way': 'app', 'app': 'com.apple.TextEdit', 'forRepositories': False},
 ]
 
@@ -130,7 +134,7 @@ items = menu_items('openIn')
 assert agent_rows(items)[-2:] == [('Check Agent', 'Terminal'), ('Check Link', 'Link')], agent_rows(items)
 assert opens('▾ › Check Agent', 'menuRun', 'openIn | Check Agent — Terminal') == \
     ['terminal %s %s check-agent --in %s ' % (terminal, repo, sh(repo))]
-assert opens('▾ › Check Link', 'menuRun', 'openIn | Check Link — Link') == ['link kaerncheck://open?folder=' + quoted]
+assert opens('▾ › Check Link', 'menuRun', 'openIn | Check Link — Link') == ['link kaerncheck://open?folder=' + quoted + OWN]
 # What Settings leaves out goes from the menu, but never the default editor.
 hide = ['check-link'] + editors[1:2] + editors[:1]
 set_setting('KaernOpenHidden', json.dumps(hide, separators=(',', ':')))
@@ -191,8 +195,8 @@ full = os.path.join(repo, CI)
 assert opens('file ▾ › Check Agent', 'menuRun', 'openFile ' + CI + ' | Check Agent — Terminal') == \
     ['terminal %s %s check-agent --in %s %s' % (terminal, repo, sh(repo), sh(full))]
 link = opens('file ▾ › Check Link', 'menuRun', 'openFile ' + CI + ' | Check Link — Link')
-assert link == ['link kaerncheck://open?folder=%s&file=%s&line=16&q=%s' % (quoted, urllib.parse.quote(full, safe='/'),
-                                                                           urllib.parse.quote('@' + CI + ' ', safe='/'))], link
+assert link == ['link kaerncheck://open?folder=%s&file=%s&line=16&q=%s%s' % (quoted, urllib.parse.quote(full, safe='/'),
+                                                                             urllib.parse.quote('@' + CI + ' ', safe='/'), OWN)], link
 assert opens('file ▾ › Check App', 'menuRun', 'openFile ' + CI + ' | Check App') == ['com.apple.TextEdit ' + full]
 # Its row's right-click menu: Open in <that app> (⌘↓) and Open With ▸ the others and the agents.
 row = menu_items('file', CI)
