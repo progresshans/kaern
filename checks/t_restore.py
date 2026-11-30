@@ -1,7 +1,8 @@
 """t_restore.py [light|dark] — a commit's file has Restore Version at… in its right-click menu: the file as that commit
 has it goes into the working copy, unstaged (the index keeps HEAD's). Its own changes go to Stashes first, and ⌘Z puts
-them back (⇧⌘Z restores again). A file the commit deleted restores the version before, from the parent. Menus are read
-and chosen through `menuItems` and `menuRun`."""
+them back (⇧⌘Z restores again). A file the commit deleted restores the version before, from the parent. A file that a
+staged deletion left on disk (`git rm --cached`) is a file of its own: Restore Version and Discard keep it too, and ⌘Z
+brings it back. Menus are read and chosen through `menuItems` and `menuRun`."""
 import json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from k5 import *
@@ -87,5 +88,27 @@ assert git('status', '--porcelain', '--', G) == '?? ' + G
 k('undo')
 settle(lambda d: read(G) is None, label='⌘Z: %s gone again' % G)
 print('a deleted file: restored from %s, ⌘Z took it back' % b)
+
+# `git rm --cached` takes F out of the index and leaves it on disk: git lists the path twice from then on, as a staged
+# deletion and as an untracked file. Restore Version and Discard put another file there; the one on disk is kept.
+git('rm', '-q', '--cached', '--', F)
+LEFT = 'D  %s\n?? %s' % (F, F)
+settle(label='the staged deletion')
+assert git('status', '--porcelain', '--', F) == LEFT, git('status', '--porcelain', '--', F)
+pick(a)
+k('menuRun', 'commitFile %s %s | Restore Version at %s' % (a, F, a))
+d = settle(lambda d: read(F) == 'one\n', label='%s as %s has it, over the file left on disk' % (F, a))
+assert toast(d) == 'Restored %s from %s · Kaern kept your changes in Stashes' % (F, a), toast(d)
+k('undo')
+settle(lambda d: read(F) == 'local\n', label='⌘Z: the file left on disk is back')
+assert git('status', '--porcelain', '--', F) == LEFT, git('status', '--porcelain', '--', F)
+k('discard', F)
+d = settle(lambda d: read(F) == 'two\n', label='Discard: HEAD’s file')
+assert git('status', '--porcelain', '--', F) == '', git('status', '--porcelain', '--', F)
+k('undo')
+settle(lambda d: read(F) == 'local\n', label='⌘Z: the file left on disk is back again')
+assert git('status', '--porcelain', '--', F) == LEFT, git('status', '--porcelain', '--', F)
+assert 'Before ' not in git('stash', 'list', '--format=%s'), 'the kept copies are dropped'
+print('a file a staged deletion left on disk: kept through Restore Version and Discard, ⌘Z brought it back')
 quit_app()
 print('RESTORE OK')

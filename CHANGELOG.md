@@ -58,6 +58,16 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Hooks find what your login shell finds. Kaern runs git with your login shell's PATH, as Terminal does, so a
   pre-commit hook that calls npx, lint-staged or a tool from nvm, mise or `~/.local/bin` no longer fails with
   "command not found" in Kaern only. The Command Log says when a command ran with it.
+- Discard keeps a file that `git rm --cached` left on disk. Git lists such a file twice, as a staged deletion and
+  as a new file. Discarding the deletion put the committed file over it, and ⌘Z then deleted it. Now what was in
+  the file goes to Stashes with the rest, and ⌘Z brings it back. The same goes for a new file at a renamed file's
+  old name.
+- Discard leaves what has taken a deleted file's place: a folder there with files of its own, or a file where the
+  deleted file's folder was. Git removes those to put the file back, so Kaern stops and names what is in the way.
+- Before a repository's first commit, Discard deleted a new file without a copy, since git can't make a stash yet.
+  It discards nothing there now and says why.
+- Discarding a file that became a folder of files, or a folder that became a file, works. It stopped with an error
+  before.
 - An SSH failure says what happened. A key with a passphrase, or a server ssh hadn't seen, used to read as "SSH
   key not accepted". A server whose host key changed now says how to check it, and a question you cancel ends
   without an error.
