@@ -8,6 +8,7 @@ struct ReviewView: View {
     @Bindable var repository: RepositoryModel
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
     /// Files whose "Show More Lines" was clicked: how many lines they show.
     @State private var limits: [String: Int] = [:]
     /// How many files All Files has rows for: the first ones, and more as the list is scrolled to
@@ -124,7 +125,7 @@ struct ReviewView: View {
                                 if let special = file.special {
                                     SpecialFileView(file: file, special: special, repository: repository, inList: true)
                                 } else {
-                                    let rows = rowCache.rows(for: file, layout: layout, limit: limits[file.path] ?? Self.lineLimit, words: words)
+                                    let rows = rowCache.rows(for: file, layout: layout, limit: limits[file.path] ?? Self.lineLimit, words: words, syntax: syntax)
                                     let picking = picking(for: file)
                                     ForEach(rows) { item in
                                         DiffRowView(item: item, repository: repository, picking: picking) {
@@ -475,19 +476,20 @@ struct LinePickBar: View {
 }
 
 /// The rows of the files Review shows, kept while the file, the layout and the limits stay the same:
-/// the diff of a file is cut into rows (and its edited lines compared word by word) once, not on
-/// every pass of the view.
+/// the diff of a file is cut into rows (its edited lines compared word by word, its code colored) once,
+/// not on every pass of the view.
 @MainActor
 private final class DiffRowCache {
-    private var entries: [String: (file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, rows: [DiffRowItem])] = [:]
+    private var entries: [String: (file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool, rows: [DiffRowItem])] = [:]
 
-    func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool) -> [DiffRowItem] {
-        if let entry = entries[file.path], entry.layout == layout, entry.limit == limit, entry.words == words, entry.file == file {
+    func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool) -> [DiffRowItem] {
+        if let entry = entries[file.path], entry.layout == layout, entry.limit == limit, entry.words == words, entry.syntax == syntax,
+           entry.file == file {
             return entry.rows
         }
-        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limit, words: words)
+        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limit, words: words, syntax: syntax)
         if entries.count >= 400 { entries.removeAll() }
-        entries[file.path] = (file, layout, limit, words, rows)
+        entries[file.path] = (file, layout, limit, words, syntax, rows)
         return rows
     }
 }

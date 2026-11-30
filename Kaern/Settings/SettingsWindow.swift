@@ -960,6 +960,7 @@ private struct DiffPane: View {
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffContext, store: .kaern) private var context = 3
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
     @AppStorage(SettingsKey.diffWrap, store: .kaern) private var wraps = true
     @AppStorage(DiffPreferences.ignoreWhitespaceKey, store: .kaern) private var ignoresWhitespace = false
     @AppStorage(SettingsKey.diffFontName, store: .kaern) private var fontName = ""
@@ -988,6 +989,7 @@ private struct DiffPane: View {
                 SettingsRow(label: "Display:") {
                     VStack(alignment: .leading, spacing: 0) {
                         Checkbox("Highlight the changed words in a line", isOn: $words)
+                        Checkbox("Color the code: keywords, strings, comments", isOn: $syntax)
                         Checkbox("Wrap long lines", isOn: $wraps)
                         Checkbox("Ignore whitespace-only changes", isOn: $ignoresWhitespace)
                     }
