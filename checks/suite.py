@@ -94,6 +94,7 @@ CHECKS = [
     Check('t_firstload', 'launch history changes', seconds=8),
     Check('t_remotemore', 'sidebar', samples=('base', 'remotes-3000'), seconds=12),
     Check('t_openin', 'openin menus layout review changes settings', dark=True, seconds=14),
+    Check('t_sshprompts', 'ssh fetch activity', dark=True, seconds=12),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
@@ -138,6 +139,7 @@ AREAS = [
     (r'Views/Menus/|App/MainMenu', 'menus'),
     (r'App/OpenIn|App/OpenAgents|Settings/OpenInPane|Menus/OpenMenus|Review/FileOpenButton|Common/DebugFrame', 'openin'),
     (r'Views/StatusBar/', 'statusbar'),
+    (r'Kaern/Askpass/|Git/GitAskpass', 'ssh fetch'),
     (r'Views/CommandLog/|App/CommandLog|Git/GitCommandLog', 'commandlog'),
 ]
 
