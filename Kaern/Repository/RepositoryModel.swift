@@ -289,7 +289,9 @@ final class RepositoryModel: Identifiable {
     /// Review mode: the center shows the selection's diff instead of the graph (`nil`: graph).
     var review: ReviewState? {
         didSet {
-            reviewInputs += 1
+            // Of Review's state the files are made from the compare alone: showing another file, or one file
+            // instead of all, makes no new ones.
+            if review?.compare != oldValue?.compare { reviewInputs += 1 }
             if review != nil, screen != nil { screen = nil }
             if review?.compare != oldValue?.compare {
                 diffsAreStale = true
