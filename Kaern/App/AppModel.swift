@@ -91,6 +91,7 @@ final class AppModel {
             runner = GitRunner(executableURL: resolution.url,
                                extraEnvironment: testEnvironment,
                                removedEnvironment: launchUsesSSHAgent ? [] : ["SSH_AUTH_SOCK"],
+                               askpass: AskpassServer.shared.start(),
                                onCommand: { CommandLog.receive($0) })
             Self.log.info("Using git at \(resolution.url.path(percentEncoded: false), privacy: .public) (\(resolution.source.rawValue, privacy: .public)), version \(resolution.version ?? "unknown", privacy: .public)")
             startRepositories()

@@ -1520,6 +1520,10 @@ final class RepositoryModel: Identifiable {
             } catch is CancellationError {
                 // Stopped on purpose.
                 center.finish(taskID, result: "Stopped")
+            } catch let error as GitError where GitFailure.explain(arguments: error.arguments, errorOutput: error.message,
+                                                                    status: error.status) == .promptCancelled {
+                // You cancelled what Kaern asked for ssh (a passphrase, a new host).
+                center.finish(taskID, result: "Cancelled")
             } catch {
                 let failure = (error as? GitError).flatMap { GitFailure.explain(arguments: $0.arguments, errorOutput: $0.message, status: $0.status) }
                 center.finish(taskID, result: error.localizedDescription, failure: failure, failed: true)

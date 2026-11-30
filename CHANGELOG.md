@@ -18,6 +18,10 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Settings › Open In: choose the editor and the terminal, leave out of the Open menus what you don't use, and add
   any other app, a command to run in your terminal, or a link (Customize Menu… in the ▾ goes there). Open in
   Terminal used to always open Terminal.
+- When ssh needs to ask something, Kaern asks you in a window: your SSH key's passphrase, whether to trust a server
+  it hasn't seen (with its key's fingerprint), or a security key's PIN. Kaern can remember the passphrase in your
+  Keychain; Settings › Advanced lists the keys and forgets them. Auto-fetch never asks: a locked key pauses it, and
+  the status bar says why.
 
 ### Improved
 
@@ -39,6 +43,9 @@ What changed in each version of Kaern. A version's section is what its update wi
   the submodule out, as it does with `ignore = all`. It read "?" before.
 - Quick Look opened again right after closing it (Space twice in a row) stays open. Before, it closed again at
   once.
+- An SSH failure says what happened. A key with a passphrase, or a server ssh hadn't seen, used to read as "SSH
+  key not accepted". A server whose host key changed now says how to check it, and a question you cancel ends
+  without an error.
 - Blame on a file that a commit deleted, from that commit's right-click menu, shows the file as it was before the
   commit. It showed an empty blame.
 
