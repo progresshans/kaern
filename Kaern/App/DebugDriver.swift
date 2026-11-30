@@ -189,6 +189,8 @@ final class DebugDriver {
             holds(command, args)
         case _ where DebugDriver.frameCommands.contains(command):
             frames(command, args)
+        case _ where DebugDriver.askpassCommands.contains(command):
+            askpassCommand(command, args)
         case "sidebar":
             window?.showsSidebar = args.first != "off"
         case "details":
@@ -1191,6 +1193,7 @@ final class DebugDriver {
             "recent": app.recent.map(\.name),
             "phase5": phase5Dump(window),
             "phase6": phase6Dump(window),
+            "askpass": askpassDump(),
             // The global git config and credential helpers git sees (TestSession).
             "gitConfigEnvironment": (app.runner?.environment ?? [:]).filter { $0.key.hasPrefix("GIT_CONFIG") },
             // Kaern's settings as this instance reads them: launch arguments over its own store.

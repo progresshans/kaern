@@ -23,6 +23,10 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Put a file back the way a commit has it: right-click the file in that commit and choose Restore Version at….
   It lands in your changes, unstaged. The file's own changes go to Stashes first, and ⌘Z puts everything back. A
   file the commit deleted comes back as it was just before.
+- When ssh needs to ask something, Kaern asks you in a window: your SSH key's passphrase, whether to trust a server
+  it hasn't seen (with its key's fingerprint), or a security key's PIN. Kaern can remember the passphrase in your
+  Keychain; Settings › Advanced lists the keys and forgets them. Auto-fetch never asks: a locked key pauses it, and
+  the status bar says why.
 
 ### Improved
 
@@ -47,6 +51,9 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Hooks find what your login shell finds. Kaern runs git with your login shell's PATH, as Terminal does, so a
   pre-commit hook that calls npx, lint-staged or a tool from nvm, mise or `~/.local/bin` no longer fails with
   "command not found" in Kaern only. The Command Log says when a command ran with it.
+- An SSH failure says what happened. A key with a passphrase, or a server ssh hadn't seen, used to read as "SSH
+  key not accepted". A server whose host key changed now says how to check it, and a question you cancel ends
+  without an error.
 - Blame on a file that a commit deleted, from that commit's right-click menu, shows the file as it was before the
   commit. It showed an empty blame.
 
