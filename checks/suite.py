@@ -94,13 +94,14 @@ CHECKS = [
     Check('t_firstload', 'launch history changes', seconds=8),
     Check('t_remotemore', 'sidebar', samples=('base', 'remotes-3000'), seconds=12),
     Check('t_openin', 'openin menus layout review changes settings', dark=True, seconds=14),
+    Check('t_loginpath', 'changes launch openin', seconds=8),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
 # Source paths → areas. A path that matches CORE, or a Swift file that matches nothing, runs every check.
 CORE = r'''(?x) ^Kaern/App/(AppModel|AppDelegate|main|DebugDriver.*)\.swift$ | ^Kaern/Repository/RepositoryModel(\+Actions)?\.swift$
     | ^Kaern/Window/(MainWindowController|WindowModel)\.swift$ | ^Kaern/Views/WindowRootView\.swift$ | ^Kaern/Design/ | ^Kaern/Session/
-    | KaernKit/Git/(GitRunner|GitRepository|GitRepository\+Indicators)\.swift$ | KaernKit/Parsing/RecordParsing | KaernKit/Watch/
+    | KaernKit/Git/(GitRunner|GitSearchPath|GitRepository|GitRepository\+Indicators)\.swift$ | KaernKit/Parsing/RecordParsing | KaernKit/Watch/
     | \.xcodeproj/ | Package\.swift$ | \.entitlements$ | Info\.plist$'''
 NONE = r'(?x) /Tests/ | \.md$ | ^script/ | ^\.gitignore$ | ^\.github/ | ^Kaern/Resources/Licenses/'
 # A check's own file runs that check; any other file of the checks (a helper, a sample) runs them all.

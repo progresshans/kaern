@@ -264,6 +264,8 @@ extension RepositoryModel {
 enum LoginPath {
     private static var folders: [String] = []
     private static var asked = false
+    /// What git and its hooks run with: this PATH, once read, ahead of Kaern's own (`GitRunner.searchPath`).
+    nonisolated static let searchPath = GitSearchPath()
 
     /// Your login shell (the one Terminal starts).
     static let shell: String = {
@@ -287,17 +289,27 @@ enum LoginPath {
         return nil
     }
 
-    /// Asks the login shell for its PATH, once a launch; the agents are looked for again when it answers. A test
-    /// instance goes by the usual places.
+    /// Asks the login shell for its PATH, once a launch: git and its hooks get it (a command that can start a hook
+    /// waits for the answer), and the agents are looked for again. A test instance goes by the usual places, or by
+    /// the PATH a check gives it (`-KaernLoginPath`).
     static func load() {
         guard !asked else { return }
         asked = true
         #if DEBUG
-        if SessionStore.testSessionPath != nil { return }
+        if SessionStore.testSessionPath != nil {
+            if let given = UserDefaults.standard.string(forKey: "KaernLoginPath") {
+                folders = given.split(separator: ":").map(String.init).filter { !$0.isEmpty }
+                searchPath.provide(given)
+            }
+            return
+        }
         #endif
+        searchPath.expect()
         let shell = shell
         Task.detached(priority: .utility) {
-            guard let path = readPath(shell) else { return }
+            let path = readPath(shell)
+            searchPath.provide(path)
+            guard let path else { return }
             await MainActor.run {
                 folders = path.split(separator: ":").map(String.init).filter { !$0.isEmpty }
                 OpenAgents.refresh()
