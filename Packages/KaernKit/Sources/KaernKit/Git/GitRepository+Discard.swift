@@ -136,9 +136,7 @@ extension GitRepository {
     /// ⌘Z of Restore Version: the file as HEAD has it again (gone when HEAD hasn't it), then its own changes back.
     /// Refused once the file isn't that version any more.
     public func undoRestore(_ restore: VersionRestore) async throws {
-        let now = try? await git(["hash-object", "--path=\(restore.path)", "--", restore.path]).text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard now == restore.blob else {
+        guard await workingBlob(of: restore.path) == restore.blob else {
             throw GitError(arguments: ["restore"], status: -1,
                            message: "\(restore.path) changed since, so Kaern won't take that version back.")
         }
@@ -169,6 +167,19 @@ extension GitRepository {
     /// What is at `url` itself (a link isn't followed), `nil` when nothing is.
     private static func fileType(at url: URL) -> FileAttributeType? {
         (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.type] as? FileAttributeType
+    }
+
+    /// The blob the file in the working tree would be stored as, `nil` without one. A symbolic link's blob is where
+    /// it points, not what is there (which `git hash-object <path>` would read, or fail to for a link to nowhere).
+    private func workingBlob(of path: String) async -> String? {
+        let file = root.appending(path: path).path(percentEncoded: false)
+        let output: GitOutput?
+        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: file) {
+            output = try? await git(["hash-object", "--stdin"], input: Data(target.utf8))
+        } else {
+            output = try? await git(["hash-object", "--path=\(path)", "--", path])
+        }
+        return output?.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
