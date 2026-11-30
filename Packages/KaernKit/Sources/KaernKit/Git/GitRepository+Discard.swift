@@ -89,6 +89,59 @@ extension GitRepository {
     }
 }
 
+// MARK: - Restore a file as a commit has it
+
+/// What Restore Version did to one file: what it took away first (`record`, nil when the file had no changes) and
+/// the version it wrote, for ⌘Z.
+public struct VersionRestore: Sendable, Hashable {
+    public var path: String
+    public var commit: String
+    /// The file's own changes, kept in the stash list as Discard keeps them.
+    public var record: DiscardRecord?
+    /// The version's blob: ⌘Z takes the file back only while it's still that.
+    public var blob: String
+}
+
+extension GitRepository {
+    /// Puts the version `commit` has of `path` in the working tree, unstaged: the index keeps HEAD's. The file's own
+    /// changes go to the stash list first (`message`), as Discard keeps them.
+    public func restoreVersion(of path: String, at commit: String, message: String) async throws -> VersionRestore {
+        guard let blob = await resolve("\(commit):\(path)") else {
+            throw GitError(arguments: ["restore"], status: -1, message: "\(path) isn't in \(commit.prefix(7)).")
+        }
+        let status = try await git(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", ":(literal)" + path])
+        var record: DiscardRecord?
+        if let entry = StatusParser.parse(status.stdout).entries.first(where: { $0.path == path }) {
+            guard !entry.isConflicted else {
+                throw GitError(arguments: ["restore"], status: -1, message: "\(path) has conflicts. Resolve them first.")
+            }
+            let paths = Array(Set([entry.path, entry.originalPath].compactMap { $0 })).sorted()
+            record = try await discard(paths: paths, untracked: entry.isUntracked ? [entry.path] : [], keepingStaged: false,
+                                       message: message)
+        }
+        try await git(["restore", "--source=\(commit)", "--worktree", "--", ":(literal)" + path])
+        return VersionRestore(path: path, commit: commit, record: record, blob: blob)
+    }
+
+    /// ⌘Z of Restore Version: the file as HEAD has it again (gone when HEAD hasn't it), then its own changes back.
+    /// Refused once the file isn't that version any more.
+    public func undoRestore(_ restore: VersionRestore) async throws {
+        let now = try? await git(["hash-object", "--path=\(restore.path)", "--", restore.path]).text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard now == restore.blob else {
+            throw GitError(arguments: ["restore"], status: -1,
+                           message: "\(restore.path) changed since, so Kaern won't take that version back.")
+        }
+        if await resolve("HEAD:\(restore.path)") != nil {
+            try await git(["restore", "--source=HEAD", "--staged", "--worktree", "--", ":(literal)" + restore.path])
+        } else {
+            try await git(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ":(literal)" + restore.path])
+            try FileManager.default.removeItem(at: root.appending(path: restore.path))
+        }
+        if let record = restore.record { try await self.restore(record) }
+    }
+}
+
 // MARK: - .gitignore
 
 /// A line added to the repository's `.gitignore`, with what the file held before (for ⌘Z).
