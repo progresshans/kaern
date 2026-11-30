@@ -75,14 +75,23 @@ k('clearLines')
 k('diff', 'split')
 settle(lambda d: not picks(d), label='split again')
 
-# The hunk's button: held down and let go away from it, nothing; clicked, the hunk is unstaged.
-staged = settle(label='before the button')['active']['staged']
-assert SWIFT in staged
-BUTTON = (1108, 174)
-k('mouseDown', *BUTTON); sync()
-k('mouseUp', 800, 520); sync()
-assert SWIFT in settle(label='let go away from the button')['active']['staged'], 'letting go away from the button does nothing'
-k('click', *BUTTON)
-settle(lambda d: SWIFT not in d['active']['staged'], label='Unstage Hunk clicked: the file is unstaged')
+# The hunk's button: held down and let go away from it, nothing; clicked, the hunk is unstaged. The button ends 12 pt
+# before the diff's right edge, and where that edge is depends on the scroll bar: with a mouse attached (and on the CI
+# runners) it always shows and takes 17 pt. So the button is looked for from the right, starting clear of the bar.
+d = settle(label='before the button')
+assert SWIFT in d['active']['staged']
+edge = int(d['phase5']['layout']['panes']['frames']['panel'][0])
+found = None
+for x in range(edge - 22, edge - 70, -8):
+    k('mouseDown', x, 174); sync()
+    k('mouseUp', 800, 520); sync()
+    assert SWIFT in settle(label='let go away from %d' % x)['active']['staged'], 'letting go away from the button does nothing'
+    k('click', x, 174)
+    time.sleep(0.3)
+    if SWIFT not in settle(label='after a click at %d' % x)['active']['staged']:
+        found = x
+        break
+assert found, 'a click on Unstage Hunk unstages the hunk'
+print('Unstage Hunk at x = %d (the diff ends at %d)' % (found, edge))
 quit_app()
 print('LINE PICK OK')
