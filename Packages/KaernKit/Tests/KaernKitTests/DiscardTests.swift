@@ -262,4 +262,28 @@ struct RestoreVersionTests {
         _ = try await repository.restoreVersion(of: "docs/guide/a.md", at: first, message: "x")
         #expect(repository.read("docs/guide/a.md") == "one\n")
     }
+
+    /// A symbolic link's blob is where it points, not what is there: ⌘Z still knows the link it restored, a link
+    /// that points nowhere too.
+    @Test func takesBackARestoredSymbolicLink() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("the target\n", to: "target.txt")
+        try FileManager.default.createSymbolicLink(atPath: repository.root.appending(path: "link").path(percentEncoded: false),
+                                                   withDestinationPath: "target.txt")
+        try FileManager.default.createSymbolicLink(atPath: repository.root.appending(path: "nowhere").path(percentEncoded: false),
+                                                   withDestinationPath: "missing.txt")
+        let first = try await repository.commitAll("links")
+        try await repository.git(["rm", "-q", "link", "nowhere"])
+        try await repository.commit(message: "no links", amend: false)
+
+        for name in ["link", "nowhere"] {
+            let restore = try await repository.restoreVersion(of: name, at: first, message: "Before restoring \(name)")
+            let path = repository.root.appending(path: name).path(percentEncoded: false)
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path) == (name == "link" ? "target.txt" : "missing.txt"))
+            try await repository.undoRestore(restore)
+            #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil)
+        }
+        #expect(try await repository.status().entries.isEmpty)
+    }
 }
