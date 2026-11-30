@@ -189,7 +189,7 @@ public final class CommitStream: @unchecked Sendable {
         let process = Process()
         process.executableURL = runner.executableURL
         process.arguments = GitRunner.baseArguments + arguments
-        process.environment = runner.environment
+        process.environment = runner.searchPath?.applied(to: runner.environment) ?? runner.environment
         process.currentDirectoryURL = directory
         let output = Pipe()
         let errors = Pipe()
