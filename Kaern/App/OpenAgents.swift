@@ -19,7 +19,7 @@ struct OpenAgent: Codable, Hashable, Identifiable {
     /// repository's folder, a file's path and its first changed line, quoted for the shell.
     var command: String?
     /// `.link`: what's opened. `{folder}`, `{file}`, `{line}` and `{prompt}` (“@path” for a file) are percent-encoded
-    /// into it, and a query item left empty goes. One of Kaern's agents in the terminal can have one too: its own
+    /// into it, and a query item they leave empty goes. One of Kaern's agents in the terminal can have one too: its own
     /// handler's link, used while that's installed (Claude Code's opens the terminal itself and fills in the prompt).
     var link: String?
     var forRepositories = true
@@ -199,17 +199,22 @@ enum OpenAgents {
         }
     }
 
-    /// A link with the place in it: each value percent-encoded, and a query item left empty dropped ("q=" without a
-    /// prompt).
+    /// A link with the place in it, each value percent-encoded. A query item goes when its value was only names that
+    /// came out empty ("q={prompt}" without a prompt); what the link writes itself stays, a value ending in "=" (Base64
+    /// padding) and an empty item too. So it's decided item by item on the link as written, not on the filled-in text.
     static func link(_ template: String, _ place: Place) -> URL? {
         let values = ["folder": place.folder, "file": place.file ?? "", "line": place.line.map(String.init) ?? "",
                       "prompt": place.path.map(OpenIn.mention) ?? ""]
-        var text = substitute(template, values.mapValues { $0.addingPercentEncoding(withAllowedCharacters: .linkValue) ?? "" })
-        if let mark = text.firstIndex(of: "?") {
-            let items = text[text.index(after: mark)...].split(separator: "&").filter { !$0.isEmpty && !$0.hasSuffix("=") }
-            text = String(text[..<mark]) + (items.isEmpty ? "" : "?" + items.joined(separator: "&"))
+            .mapValues { $0.addingPercentEncoding(withAllowedCharacters: .linkValue) ?? "" }
+        guard let mark = template.firstIndex(of: "?") else { return URL(string: substitute(template, values)) }
+        let items = template[template.index(after: mark)...].split(separator: "&").compactMap { item -> String? in
+            guard let equals = item.firstIndex(of: "=") else { return substitute(String(item), values) }
+            let value = item[item.index(after: equals)...]
+            let filled = substitute(String(value), values)
+            if filled.isEmpty, !value.isEmpty { return nil }
+            return substitute(String(item[..<equals]), values) + "=" + filled
         }
-        return URL(string: text)
+        return URL(string: substitute(String(template[..<mark]), values) + (items.isEmpty ? "" : "?" + items.joined(separator: "&")))
     }
 
     /// A command with the place in it, each value quoted for the shell (nothing for a file in a repository's menu).
