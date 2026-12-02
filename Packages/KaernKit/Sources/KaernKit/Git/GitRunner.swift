@@ -58,6 +58,8 @@ public struct GitError: Error, LocalizedError, Sendable, Equatable {
                     && !line.hasPrefix("remote: Compressing")
                     && !line.hasPrefix("remote: Enumerating")
                     && !line.hasPrefix("remote: Total")
+                    // git asked Kaern's asker for HTTPS credentials and it said no (Kaern signs in its own way).
+                    && !line.hasPrefix("unable to read askpass response from ")
             }
         return settingAdviceApart(lines).joined(separator: "\n")
     }
@@ -89,6 +91,15 @@ public struct GitRunner: Sendable {
     /// pointers, and git compares them as they are. `git add` keeps the filters, so staging a
     /// real file at an LFS path fails rather than putting the file into git itself.
     public let isLFSInstalled: Bool
+    /// The login shell's PATH once the app has read it, shared by every copy of this runner (see ``GitSearchPath``).
+    /// `nil`: git runs with the PATH the runner was made with.
+    public var searchPath: GitSearchPath?
+
+    /// Whether `git-lfs` is on the PATH git runs with now: Kaern's own, or the login shell's.
+    public var hasLFS: Bool { isLFSInstalled || searchPath?.providesLFS == true }
+    /// Who answers what ssh asks (a key's passphrase, a new host): Kaern, through ``GitAskpass``. `nil`: nobody, and
+    /// ssh fails where it would ask.
+    public var askpass: GitAskpass?
     /// How long a stopped git and what it started get to end by themselves, before they are ended by force.
     /// Long enough for a busy Mac and for a hook that tidies up; short enough for a command that will never end.
     var stopGrace: Duration = .seconds(10)
@@ -154,10 +165,14 @@ public struct GitRunner: Sendable {
         executableURL: URL = GitRunner.defaultExecutableURL,
         extraEnvironment: [String: String] = [:],
         removedEnvironment: [String] = [],
+        searchPath: GitSearchPath? = nil,
+        askpass: GitAskpass? = nil,
         onCommand: (@Sendable (GitCommandEvent) -> Void)? = nil
     ) {
         _ = GitRunner.ignoreSIGPIPE
         self.executableURL = executableURL
+        self.searchPath = searchPath
+        self.askpass = askpass
         self.onCommand = onCommand
 
         var env = ProcessInfo.processInfo.environment
@@ -208,8 +223,19 @@ public struct GitRunner: Sendable {
         environment extra: [String: String] = [:],
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> GitOutput {
+        var environment = extra.isEmpty ? self.environment : self.environment.merging(extra) { _, new in new }
+        let subcommand = GitRunner.subcommand(of: arguments)
+        // The login shell's PATH first, as in Terminal; a command that can start a hook waits while it's being read.
+        var usedLoginPath = false
+        if let searchPath, let login = await searchPath.folders(waiting: GitSearchPath.waits(for: arguments)) {
+            environment["PATH"] = GitSearchPath.merged(login, before: environment["PATH"])
+            usedLoginPath = true
+        }
+        if let askpass {
+            environment.merge(askpass.environment(trigger: GitCommandTrigger.current, directory: directory)) { _, new in new }
+        }
         let start = ContinuousClock.now
-        let lfsArguments = isLFSInstalled || GitRunner.subcommand(of: arguments) == "add" ? [] : GitRunner.lfsFiltersOff
+        let lfsArguments = hasLFS || subcommand == "add" ? [] : GitRunner.lfsFiltersOff
         let onCommand = onCommand
         var record = onCommand.map { _ in
             GitCommandRecord(
@@ -217,7 +243,8 @@ public struct GitRunner: Sendable {
                 directory: directory?.path(percentEncoded: false) ?? "",
                 trigger: GitCommandTrigger.current,
                 started: Date(),
-                hasInput: input != nil
+                hasInput: input != nil,
+                usedLoginPath: usedLoginPath
             )
         }
         // A task that asked for progress (Activity's bars) hears every progress line too.
@@ -244,7 +271,7 @@ public struct GitRunner: Sendable {
             executableURL: executableURL,
             arguments: GitRunner.baseArguments + lfsArguments + arguments,
             directory: directory,
-            environment: extra.isEmpty ? environment : environment.merging(extra) { _, new in new },
+            environment: environment,
             input: input,
             stopGrace: stopGrace,
             onProgress: progress,

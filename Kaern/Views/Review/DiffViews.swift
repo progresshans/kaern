@@ -191,36 +191,40 @@ typealias WordMarks = [Range<Int>]
 /// One line of a rendered diff (flattened, so a long file scrolls lazily).
 enum DiffRowItem: Identifiable {
     case header(ReviewHunk)
-    case unified(String, DiffLine, ReviewHunk, marks: WordMarks?)
-    case split(String, left: DiffLine?, right: DiffLine?, hunk: ReviewHunk, leftMarks: WordMarks?, rightMarks: WordMarks?)
+    case unified(String, DiffLine, ReviewHunk, marks: WordMarks?, syntax: HunkSyntax?)
+    case split(String, left: DiffLine?, right: DiffLine?, hunk: ReviewHunk, leftMarks: WordMarks?, rightMarks: WordMarks?,
+               syntax: HunkSyntax?)
     case note(String, String)
     case more(String, hidden: Int)
 
     var id: String {
         switch self {
         case .header(let hunk): "h:" + hunk.id
-        case .unified(let id, _, _, _), .split(let id, _, _, _, _, _), .note(let id, _), .more(let id, _): id
+        case .unified(let id, _, _, _, _), .split(let id, _, _, _, _, _, _), .note(let id, _), .more(let id, _): id
         }
     }
 
     /// Rows of one file: at most `limit` rows of lines, and a "Show More" row for the rest.
-    /// `words`: mark the changed words of edited lines.
-    static func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool = false) -> [DiffRowItem] {
+    /// `words`: mark the changed words of edited lines. `syntax`: color the code by its language (each row carries
+    /// where to ask for its colors, `HunkSyntax`: they're worked out when the row is drawn).
+    static func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool = false, syntax: Bool = false) -> [DiffRowItem] {
         if let note = file.note { return [.note(file.path + ":note", note)] }
         var rows: [DiffRowItem] = []
         var budget = limit
         var consumed = 0
         let total = file.hunks.reduce(0) { $0 + $1.hunk.lines.count }
+        let language = syntax && file.special == nil ? SyntaxHighlighter.language(forPath: file.path) : nil
         hunks: for hunk in file.hunks {
             guard budget > 0 else { break }
             rows.append(.header(hunk))
             let prefix = hunk.id + ":"
             let marks = words ? InlineDiff.highlights(for: hunk.hunk.lines.map { ($0.id, $0.kind, $0.text) }) : [:]
+            let code = language.map { HunkSyntax(hunk.hunk.lines, in: $0) }
             switch layout {
             case .unified:
                 for line in hunk.hunk.lines {
                     guard budget > 0 else { break hunks }
-                    rows.append(.unified(prefix + "\(line.id)", line, hunk, marks: marks[line.id]))
+                    rows.append(.unified(prefix + "\(line.id)", line, hunk, marks: marks[line.id], syntax: code))
                     budget -= 1
                     consumed += 1
                 }
@@ -234,7 +238,8 @@ enum DiffRowItem: Identifiable {
                         let left = row < deletions.count ? deletions[row] : nil
                         let right = row < additions.count ? additions[row] : nil
                         rows.append(.split(prefix + "p\(index)", left: left, right: right, hunk: hunk,
-                                           leftMarks: left.flatMap { marks[$0.id] }, rightMarks: right.flatMap { marks[$0.id] }))
+                                           leftMarks: left.flatMap { marks[$0.id] }, rightMarks: right.flatMap { marks[$0.id] },
+                                           syntax: code))
                         index += 1
                         budget -= 1
                         consumed += (left == nil ? 0 : 1) + (right == nil ? 0 : 1)
@@ -249,7 +254,8 @@ enum DiffRowItem: Identifiable {
                     case .context:
                         flush()
                         guard budget > 0 else { break hunks }
-                        rows.append(.split(prefix + "p\(index)", left: line, right: line, hunk: hunk, leftMarks: nil, rightMarks: nil))
+                        rows.append(.split(prefix + "p\(index)", left: line, right: line, hunk: hunk, leftMarks: nil, rightMarks: nil,
+                                           syntax: code))
                         index += 1
                         budget -= 1
                         consumed += 1
@@ -264,6 +270,99 @@ enum DiffRowItem: Identifiable {
         let hidden = total - consumed
         if hidden > 0 { rows.append(.more(file.path + ":more", hidden: hidden)) }
         return rows
+    }
+}
+
+/// The colored code of a hunk's lines, worked out when a row of the hunk is drawn, and then only as far down the
+/// hunk as that row: the rows of a whole file are made to show the screenful that fits, and coloring all of them
+/// first is what kept a big file from showing at once.
+///
+/// The old side (unchanged and deleted lines) and the new side (unchanged and added lines) are each read in order,
+/// so a comment or string carries over lines removed or added on the other side. Unchanged lines take the new side's.
+final class HunkSyntax {
+    private let lines: [DiffLine]
+    private let language: SyntaxLanguage
+    /// The two sides, and where each line of the hunk is in the side it takes its colors from. Made at the first ask.
+    private var sides: (old: SyntaxLines, new: SyntaxLines, places: [Int])?
+
+    init(_ lines: [DiffLine], in language: SyntaxLanguage) {
+        self.lines = lines
+        self.language = language
+    }
+
+    /// The colored pieces of `line`, one of the hunk's.
+    func spans(of line: DiffLine) -> [SyntaxSpan]? {
+        guard line.kind != .noNewline, let index = index(of: line) else { return nil }
+        if sides == nil { sides = makeSides() }
+        let place = sides!.places[index]
+        return line.kind == .deletion ? sides!.old.spans(at: place) : sides!.new.spans(at: place)
+    }
+
+    /// A line's id is its position in its hunk (`DiffLine.id`); looked up only if it ever isn't.
+    private func index(of line: DiffLine) -> Int? {
+        lines.indices.contains(line.id) && lines[line.id].id == line.id ? line.id : lines.firstIndex { $0.id == line.id }
+    }
+
+    private func makeSides() -> (old: SyntaxLines, new: SyntaxLines, places: [Int]) {
+        var old: [String] = [], new: [String] = []
+        var places = [Int](repeating: 0, count: lines.count)
+        for (index, line) in lines.enumerated() {
+            switch line.kind {
+            case .context:
+                places[index] = new.count
+                old.append(line.text)
+                new.append(line.text)
+            case .addition:
+                places[index] = new.count
+                new.append(line.text)
+            case .deletion:
+                places[index] = old.count
+                old.append(line.text)
+            case .noNewline:
+                break
+            }
+        }
+        return (SyntaxLines(old, in: language), SyntaxLines(new, in: language), places)
+    }
+}
+
+/// The rows of the files a diff view shows, kept while the file, the layout and the limits stay the same: the diff
+/// of a file is cut into rows (its edited lines compared word by word) once, not on every pass of the view, and the
+/// colors a row has asked for (`HunkSyntax`) stay with it.
+final class DiffRowCache {
+    private var entries: [String: (file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool, rows: [DiffRowItem])] = [:]
+    /// How many files' rows it keeps: all of them are dropped when one more comes.
+    private let capacity: Int
+
+    init(capacity: Int = 400) {
+        self.capacity = capacity
+    }
+
+    func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool) -> [DiffRowItem] {
+        if let entry = entries[file.path], entry.layout == layout, entry.limit == limit, entry.words == words, entry.syntax == syntax,
+           entry.file == file {
+            return entry.rows
+        }
+        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limit, words: words, syntax: syntax)
+        if entries[file.path] == nil, entries.count >= capacity { entries.removeAll() }
+        entries[file.path] = (file, layout, limit, words, syntax, rows)
+        return rows
+    }
+}
+
+extension SyntaxKind {
+    /// Its color in a diff (`K.syn…`).
+    var color: Color {
+        switch self {
+        case .keyword, .constant: K.synKeyword
+        case .string: K.synString
+        case .comment: K.synComment
+        case .number: K.synNumber
+        case .type, .tag: K.synType
+        case .function, .property: K.synFunction
+        case .attribute, .variable: K.synAttribute
+        case .preprocessor: K.synPreprocessor
+        }
     }
 }
 
@@ -299,10 +398,11 @@ struct DiffRowView: View {
         switch item {
         case .header(let hunk):
             HunkHeaderRow(hunk: hunk, repository: repository)
-        case .unified(_, let line, let hunk, let marks):
-            UnifiedLineRow(line: line, hunk: hunk, picking: picking, marks: marks)
-        case .split(_, let left, let right, let hunk, let leftMarks, let rightMarks):
-            SplitLineRow(left: left, right: right, hunk: hunk, picking: picking, leftMarks: leftMarks, rightMarks: rightMarks)
+        case .unified(_, let line, let hunk, let marks, let syntax):
+            UnifiedLineRow(line: line, hunk: hunk, picking: picking, marks: marks, syntax: syntax?.spans(of: line))
+        case .split(_, let left, let right, let hunk, let leftMarks, let rightMarks, let syntax):
+            SplitLineRow(left: left, right: right, hunk: hunk, picking: picking, leftMarks: leftMarks, rightMarks: rightMarks,
+                         leftSyntax: left.flatMap { syntax?.spans(of: $0) }, rightSyntax: right.flatMap { syntax?.spans(of: $0) })
         case .note(_, let text):
             Text(text)
                 .font(.system(size: z(12)))
@@ -359,7 +459,8 @@ private struct HunkHeaderRow: View {
     }
 }
 
-/// `.hbtn`: Stage Hunk (outlined) or Unstage Hunk (filled, the hunk is staged).
+/// `.hbtn`: Stage Hunk (outlined) or Unstage Hunk (filled, the hunk is staged). Not a `Button`: a diff of many
+/// small hunks has one every few rows (`plainPress`).
 private struct HunkButton: View {
     let title: String
     let isOn: Bool
@@ -367,24 +468,33 @@ private struct HunkButton: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: z(11.5), weight: .semibold))
-                .foregroundStyle(isOn ? Color.white : K.accentText)
-                .padding(.horizontal, z(9))
-                .frame(height: z(22))
-                .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(isOn ? K.accent : K.content))
-                .overlay {
-                    if !isOn {
-                        RoundedRectangle(cornerRadius: z(6), style: .continuous).strokeBorder(K.sepStrong, lineWidth: 0.5)
-                    }
+        Text(title)
+            .font(.system(size: z(11.5), weight: .semibold))
+            .foregroundStyle(isOn ? Color.white : K.accentText)
+            .padding(.horizontal, z(9))
+            .frame(height: z(22))
+            .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(isOn ? K.accent : K.content))
+            .overlay {
+                if !isOn {
+                    RoundedRectangle(cornerRadius: z(6), style: .continuous).strokeBorder(K.sepStrong, lineWidth: 0.5)
                 }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.5)
-        .fixedSize()
+            }
+            .plainPress(size: Self.size(of: title), action: action)
+            .opacity(isEnabled ? 1 : 0.5)
+            .fixedSize()
     }
+
+    /// The label's size: its text in the label's font, and the room around it.
+    private static func size(of title: String) -> CGSize {
+        let key = "\(title) \(z(1))"
+        if let size = sizes[key] { return size }
+        let text = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: z(11.5), weight: .semibold)])
+        let size = CGSize(width: text.size().width.rounded(.up) + z(9) * 2, height: z(22))
+        sizes[key] = size
+        return size
+    }
+
+    private static var sizes: [String: CGSize] = [:]
 }
 
 /// Line text as shown: tabs as four spaces, no carriage return.
@@ -397,45 +507,45 @@ nonisolated func displayText(_ text: String) -> String {
 
 /// `.dl`: old number, new number, (✓ staged), marker, text. A picked line gets the accent
 /// edge and tint (`.dl.lsel`).
+///
+/// A line row is its text over one drawing (`DiffRowDrawing`). As views (numbers, marks, gutters and fills in nested
+/// stacks, some forty a row) making and measuring the rows was most of what scrolling a diff cost.
 private struct UnifiedLineRow: View {
     let line: DiffLine
     let hunk: ReviewHunk
     let picking: LinePicking?
     var marks: WordMarks?
+    var syntax: [SyntaxSpan]?
     @Environment(\.diffStyle) private var style
 
     var body: some View {
-        let colors = DiffColors(kind: line.kind)
         let pick = picking?.pick(for: line, in: hunk)
         let picked = picking?.isPicked(pick) ?? false
-        HStack(alignment: .top, spacing: 0) {
-            LineNumber(number: line.oldNumber, width: 36, trailing: 10, gutter: colors.gutter, picked: picked)
-            LineNumber(number: line.newNumber, width: 36, trailing: 10, gutter: colors.gutter, picked: picked)
-            if picking != nil {
-                StagedMark(shows: hunk.stage == .staged && line.isChange)
-            }
-            Text(line.kind == .addition ? "+" : line.kind == .deletion ? "−" : "")
-                .foregroundStyle(line.kind == .addition ? K.add : K.del)
-                .frame(width: z(18))
+        let metrics = DiffRowMetrics(split: false, marksColumn: picking != nil)
+        DiffRowLayout(metrics: metrics) {
             DiffLineText(text: line.kind == .noNewline ? "No newline at end of file" : line.text, kind: line.kind,
-                         marks: marks, color: line.kind == .noNewline ? K.label2 : K.code)
-                .padding(.trailing, z(16))
+                         marks: marks, syntax: line.kind == .noNewline ? nil : syntax, color: line.kind == .noNewline ? K.label2 : K.code)
         }
         .font(style.font)
         .lineSpacing(style.lineSpacing)
-        .frame(minHeight: z(20))
-        .background(picked ? K.accentSoft : colors.line)
-        .overlay(alignment: .leading) { if picked { K.accent.frame(width: z(3)) } }
+        .background {
+            DiffRowDrawing(metrics: metrics, font: style.font,
+                           left: DiffRowDrawing.Side(kind: line.kind, old: line.oldNumber, new: line.newNumber, picked: picked,
+                                                     staged: hunk.stage == .staged && line.isChange),
+                           right: nil)
+                .equatable()
+        }
         .pickable(pick, picking: picking)
     }
 }
 
-/// A line's text: wrapped or on one line (Settings › Diff › Wrap long lines), with its changed
-/// words marked. On one line, the text scrolls sideways with the rest of the diff.
+/// A line's text: wrapped or on one line (Settings › Diff › Wrap long lines), with its code colored and
+/// its changed words marked. On one line, the text scrolls sideways with the rest of the diff.
 struct DiffLineText: View {
     let text: String
     let kind: DiffLine.Kind
     var marks: WordMarks?
+    var syntax: [SyntaxSpan]?
     var color: Color = K.code
     @Environment(\.diffStyle) private var style
     @Environment(\.diffSideScroll) private var side
@@ -452,31 +562,42 @@ struct DiffLineText: View {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .clipped()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { side.noteColumn(width: $0) }
+        } else if style.wraps {
+            // The row's layout gives the text its column's width, and takes the height it wraps to.
+            content
+                .foregroundStyle(color)
         } else {
             content
                 .foregroundStyle(color)
-                .lineLimit(style.wraps ? nil : 1)
+                .lineLimit(1)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .help(style.wraps ? "" : text)
+                .help(text)
         }
     }
 
     private var content: Text {
         let shown = displayText(text)
-        guard let marks, !marks.isEmpty, kind == .addition || kind == .deletion else { return Text(shown) }
+        let words = kind == .addition || kind == .deletion ? marks ?? [] : []
+        let code = syntax ?? []
+        guard !words.isEmpty || !code.isEmpty else { return Text(shown) }
         var attributed = AttributedString(shown)
-        let characters = Array(shown)
+        let length = shown.count
         // Ranges count Characters of the raw text; tabs became four spaces.
         let offsets = Self.displayOffsets(text)
-        for range in marks {
+        func shownRange(_ range: Range<Int>) -> Range<AttributedString.Index>? {
             let lower = offsets[min(range.lowerBound, offsets.count - 1)]
             let upper = offsets[min(range.upperBound, offsets.count - 1)]
-            guard lower < upper, upper <= characters.count else { continue }
+            guard lower < upper, upper <= length else { return nil }
             let start = attributed.index(attributed.startIndex, offsetByCharacters: lower)
-            let end = attributed.index(attributed.startIndex, offsetByCharacters: upper)
-            attributed[start..<end].backgroundColor = kind == .addition ? K.addWord : K.delWord
+            return start..<attributed.index(start, offsetByCharacters: upper - lower)
+        }
+        for span in code {
+            if let range = shownRange(span.range) { attributed[range].foregroundColor = span.kind.color }
+        }
+        for mark in words {
+            if let range = shownRange(mark) { attributed[range].backgroundColor = kind == .addition ? K.addWord : K.delWord }
         }
         return Text(attributed)
     }
@@ -503,73 +624,277 @@ private struct SplitLineRow: View {
     let picking: LinePicking?
     var leftMarks: WordMarks?
     var rightMarks: WordMarks?
+    var leftSyntax: [SyntaxSpan]?
+    var rightSyntax: [SyntaxSpan]?
     @Environment(\.diffStyle) private var style
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            side(left, number: left?.oldNumber, changed: left?.kind == .deletion, marks: leftMarks)
-            K.sep.frame(width: 1)
-            side(right, number: right?.newNumber, changed: right?.kind == .addition, marks: rightMarks)
+        let metrics = DiffRowMetrics(split: true, marksColumn: picking != nil)
+        // A side is changed (its colors, its ✓, a click picks it) when it's the deleted or the added line.
+        let leftChanged = left?.kind == .deletion, rightChanged = right?.kind == .addition
+        let leftPick = leftChanged ? picking?.pick(for: left, in: hunk) : nil
+        let rightPick = rightChanged ? picking?.pick(for: right, in: hunk) : nil
+        DiffRowLayout(metrics: metrics) {
+            if let left {
+                DiffLineText(text: left.text, kind: leftChanged ? left.kind : .context, marks: leftChanged ? leftMarks : nil, syntax: leftSyntax)
+                    .layoutValue(key: DiffRowPartKey.self, value: .text(0))
+            }
+            if let right {
+                DiffLineText(text: right.text, kind: rightChanged ? right.kind : .context, marks: rightChanged ? rightMarks : nil, syntax: rightSyntax)
+                    .layoutValue(key: DiffRowPartKey.self, value: .text(1))
+            }
+            if let leftPick, let picking {
+                PickArea(pick: leftPick, picking: picking).layoutValue(key: DiffRowPartKey.self, value: .area(0))
+            }
+            if let rightPick, let picking {
+                PickArea(pick: rightPick, picking: picking).layoutValue(key: DiffRowPartKey.self, value: .area(1))
+            }
         }
         .font(style.font)
         .lineSpacing(style.lineSpacing)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder
-    private func side(_ line: DiffLine?, number: Int?, changed: Bool, marks: WordMarks?) -> some View {
-        if let line {
-            let colors = DiffColors(kind: changed ? line.kind : .context)
-            let pick = changed ? picking?.pick(for: line, in: hunk) : nil
-            let picked = picking?.isPicked(pick) ?? false
-            HStack(alignment: .top, spacing: 0) {
-                LineNumber(number: number, width: 35, trailing: 9, gutter: colors.gutter, picked: picked)
-                if picking != nil {
-                    StagedMark(shows: changed && hunk.stage == .staged)
-                }
-                DiffLineText(text: line.text, kind: changed ? line.kind : .context, marks: changed ? marks : nil)
-                    .padding(.leading, picking == nil ? z(8) : z(2))
-                    .padding(.trailing, z(12))
-            }
-            .frame(maxWidth: .infinity, minHeight: z(20), maxHeight: .infinity, alignment: .topLeading)
-            .background(picked ? K.accentSoft : colors.line)
-            .overlay(alignment: .leading) { if picked { K.accent.frame(width: z(3)) } }
-            .pickable(pick, picking: picking)
-        } else {
-            StripeFill()
-                .frame(maxWidth: .infinity, minHeight: z(20), maxHeight: .infinity)
+        .background {
+            DiffRowDrawing(metrics: metrics, font: style.font,
+                           left: left.map { DiffRowDrawing.Side(kind: leftChanged ? $0.kind : .context, old: $0.oldNumber, new: nil,
+                                                                picked: picking?.isPicked(leftPick) ?? false,
+                                                                staged: leftChanged && hunk.stage == .staged) },
+                           right: right.map { DiffRowDrawing.Side(kind: rightChanged ? $0.kind : .context, old: $0.newNumber, new: nil,
+                                                                  picked: picking?.isPicked(rightPick) ?? false,
+                                                                  staged: rightChanged && hunk.stage == .staged) })
+                .equatable()
         }
     }
 }
 
-/// A line number in its gutter; bold accent on the accent tint when the line is picked.
-struct LineNumber: View {
-    let number: Int?
-    let width: CGFloat
-    let trailing: CGFloat
-    let gutter: Color
-    let picked: Bool
+/// Where the pieces of a line row are: the design's sizes, at the zoom.
+nonisolated private struct DiffRowMetrics: Equatable {
+    /// The old side and the new side next to each other (`false`: one line with both numbers).
+    let split: Bool
+    /// The row has the column of ✓ marks: a working-copy file whose lines can be picked.
+    let marksColumn: Bool
+    let numberWidth: CGFloat
+    let numberTrailing: CGFloat
+    let markWidth: CGFloat
+    /// Unified: the "+" or "−" before the text.
+    let markerWidth: CGFloat
+    let textLeading: CGFloat
+    let textTrailing: CGFloat
+    let minHeight: CGFloat
+    /// The accent edge of a picked line.
+    let pickedEdge: CGFloat
 
-    var body: some View {
-        Text(number.map(String.init) ?? "")
-            .fontWeight(picked ? .bold : .regular)
-            .foregroundStyle(picked ? K.accentText : K.label2)
-            .frame(width: z(width), alignment: .trailing)
-            .padding(.trailing, z(trailing))
-            .frame(maxHeight: .infinity, alignment: .top)
-            .background(picked ? K.accentSoft : gutter)
+    init(split: Bool, marksColumn: Bool) {
+        self.split = split
+        self.marksColumn = marksColumn
+        numberWidth = z(split ? 35 : 36)
+        numberTrailing = z(split ? 9 : 10)
+        markWidth = marksColumn ? z(14) : 0
+        markerWidth = split ? 0 : z(18)
+        textLeading = split ? (marksColumn ? z(2) : z(8)) : 0
+        textTrailing = z(split ? 12 : 16)
+        minHeight = z(20)
+        pickedEdge = z(3)
+    }
+
+    /// A split side has its own number, a unified line the old and the new one.
+    var numbers: Int { split ? 1 : 2 }
+    var numberCell: CGFloat { numberWidth + numberTrailing }
+    var textStart: CGFloat { CGFloat(numbers) * numberCell + markWidth + markerWidth + textLeading }
+
+    /// A split row's sides share what the line between them leaves, half each, and each piece goes to the whole pixel
+    /// nearest to where that puts it, as the views did. On a width that leaves half a pixel over, the drawing gives
+    /// that pixel to the old side in every row, so the line between the sides is straight. (As a stack of two views,
+    /// the side whose text could stretch less took it: the line stepped a pixel left and right from row to row.)
+    func sideWidth(in width: CGFloat) -> CGFloat { split ? (width - 1) / 2 : width }
+    func sideX(_ side: Int, in width: CGFloat) -> CGFloat { side == 0 ? 0 : sideWidth(in: width) + 1 }
+    /// The room a side's text has.
+    func column(in width: CGFloat) -> CGFloat { max(0, sideWidth(in: width) - textStart - textTrailing) }
+}
+
+/// What a view in a line row is: a side's text, or the area of a side that a click picks.
+nonisolated private enum DiffRowPart: Equatable {
+    case text(Int)
+    case area(Int)
+}
+
+nonisolated private struct DiffRowPartKey: LayoutValueKey {
+    static let defaultValue = DiffRowPart.text(0)
+}
+
+/// Puts a line row's texts in their columns, from the top, and makes the row as tall as the taller one (20 pt of the
+/// design at least). The texts are measured once each, at their column's width.
+private struct DiffRowLayout: Layout {
+    let metrics: DiffRowMetrics
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // A list gives the row its width; asked for its own, the row is as wide as its texts need.
+        let width = proposal.width ?? ownWidth(subviews)
+        let column = ProposedViewSize(width: metrics.column(in: width), height: nil)
+        var height = metrics.minHeight
+        for subview in subviews {
+            if case .text = subview[DiffRowPartKey.self] { height = max(height, subview.sizeThatFits(column).height) }
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let column = ProposedViewSize(width: metrics.column(in: bounds.width), height: nil)
+        for subview in subviews {
+            switch subview[DiffRowPartKey.self] {
+            case .text(let side):
+                subview.place(at: CGPoint(x: bounds.minX + metrics.sideX(side, in: bounds.width) + metrics.textStart, y: bounds.minY),
+                              anchor: .topLeading, proposal: column)
+            case .area(let side):
+                subview.place(at: CGPoint(x: bounds.minX + metrics.sideX(side, in: bounds.width), y: bounds.minY), anchor: .topLeading,
+                              proposal: ProposedViewSize(width: metrics.sideWidth(in: bounds.width), height: bounds.height))
+            }
+        }
+    }
+
+    private func ownWidth(_ subviews: Subviews) -> CGFloat {
+        var widest: CGFloat = 0
+        for subview in subviews {
+            if case .text = subview[DiffRowPartKey.self] { widest = max(widest, subview.sizeThatFits(.unspecified).width) }
+        }
+        let side = metrics.textStart + widest + metrics.textTrailing
+        return metrics.split ? side * 2 + 1 : side
     }
 }
 
-/// `.lmk`: a ✓ on lines that are staged.
-private struct StagedMark: View {
-    let shows: Bool
+/// The side of a split row that a click picks (the caller reads ⇧ and ⌘).
+private struct PickArea: View {
+    let pick: LinePick
+    let picking: LinePicking
 
     var body: some View {
-        Text(shows ? "✓" : "")
-            .font(.system(size: z(10), weight: .heavy))
-            .foregroundStyle(K.add)
-            .frame(width: z(14))
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { picking.pick(pick) }
+            .pointerStyle(.link)
+    }
+}
+
+/// What a line row shows besides its text, in one drawing: the fill of each side, its gutter with the line number,
+/// the ✓ of a staged line, a unified line's "+" or "−", the stripes of a side that has no line, the accent edge and
+/// tint of a picked line, and the line between the two sides. Every piece is where the views it replaced were, to
+/// the pixel (compared row by row when it was written: in each state, at several widths, light and dark).
+private struct DiffRowDrawing: View, Equatable {
+    struct Side: Equatable {
+        /// Decides the colors: a split side that isn't the changed one is drawn as an unchanged line.
+        var kind: DiffLine.Kind
+        /// A split side's own number, or a unified line's old one.
+        var old: Int?
+        /// A unified line's new number.
+        var new: Int?
+        var picked: Bool
+        /// Shows the ✓.
+        var staged: Bool
+    }
+
+    let metrics: DiffRowMetrics
+    let font: Font
+    let left: Side?
+    /// The new side of a split row.
+    let right: Side?
+
+    var body: some View {
+        Canvas { context, size in
+            draw(in: &context, size: size)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(spoken)
+    }
+
+    /// The numbers and the ✓, which were texts of their own: "Old line 14, new line 14, staged".
+    private var spoken: String {
+        var parts: [String] = []
+        if let number = left?.old { parts.append("Old line \(number)") }
+        if let number = metrics.split ? right?.old : left?.new { parts.append("New line \(number)") }
+        if left?.staged == true || right?.staged == true { parts.append("staged") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize) {
+        // Views are placed on whole pixels: so is every piece here.
+        let scale = context.environment.displayScale
+        func snapped(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        let sideWidth = metrics.sideWidth(in: size.width)
+        for (index, side) in [left, right].enumerated() where index == 0 || metrics.split {
+            let origin = metrics.sideX(index, in: size.width)
+            let minX = snapped(origin), maxX = snapped(origin + sideWidth)
+            let rect = CGRect(x: minX, y: 0, width: maxX - minX, height: size.height)
+            guard let side else {
+                stripes(in: &context, rect)
+                continue
+            }
+            let colors = DiffColors(kind: side.kind)
+            let isColored = side.picked || side.kind == .addition || side.kind == .deletion
+            if isColored { context.fill(Path(rect), with: .color(side.picked ? K.accentSoft : colors.line)) }
+            var x = origin
+            for number in metrics.split ? [side.old] : [side.old, side.new] {
+                if isColored {
+                    let cell = CGRect(x: snapped(x), y: 0, width: snapped(x + metrics.numberCell) - snapped(x), height: size.height)
+                    context.fill(Path(cell), with: .color(side.picked ? K.accentSoft : colors.gutter))
+                }
+                if let number {
+                    let text = context.resolve(Text(String(number)).font(font).fontWeight(side.picked ? .bold : .regular)
+                        .foregroundStyle(side.picked ? K.accentText : K.label2))
+                    let width = text.measure(in: CGSize(width: CGFloat.infinity, height: .infinity)).width
+                    if width <= metrics.numberWidth {
+                        context.draw(text, at: CGPoint(x: snapped(x + metrics.numberWidth - width), y: 0), anchor: .topLeading)
+                    } else {
+                        // A number wider than its column (line 10,000 on, or a big font) is drawn narrower, clear of
+                        // a picked line's edge. As a view it wrapped, and its row was two lines tall.
+                        var narrow = context
+                        narrow.translateBy(x: snapped(x + metrics.numberWidth), y: 0)
+                        narrow.scaleBy(x: (metrics.numberWidth - metrics.pickedEdge - 1) / width, y: 1)
+                        narrow.draw(text, at: .zero, anchor: .topTrailing)
+                    }
+                }
+                x += metrics.numberCell
+            }
+            if metrics.marksColumn {
+                if side.staged {
+                    centered(Text("✓").font(.system(size: z(10), weight: .heavy)).foregroundStyle(K.add), in: &context,
+                             from: x, width: metrics.markWidth, snapped: snapped)
+                }
+                x += metrics.markWidth
+            }
+            if !metrics.split, side.kind == .addition || side.kind == .deletion {
+                centered(Text(side.kind == .addition ? "+" : "−").font(font).foregroundStyle(side.kind == .addition ? K.add : K.del),
+                         in: &context, from: x, width: metrics.markerWidth, snapped: snapped)
+            }
+            if side.picked {
+                context.fill(Path(CGRect(x: minX, y: 0, width: snapped(origin + metrics.pickedEdge) - minX, height: size.height)), with: .color(K.accent))
+            }
+        }
+        if metrics.split {
+            let x = snapped(sideWidth)
+            context.fill(Path(CGRect(x: x, y: 0, width: snapped(sideWidth + 1) - x, height: size.height)), with: .color(K.sep))
+        }
+    }
+
+    /// A short text in the middle of its column, at the top.
+    private func centered(_ text: Text, in context: inout GraphicsContext, from x: CGFloat, width: CGFloat, snapped: (CGFloat) -> CGFloat) {
+        let resolved = context.resolve(text)
+        let size = resolved.measure(in: CGSize(width: CGFloat.infinity, height: .infinity))
+        context.draw(resolved, at: CGPoint(x: snapped(x + (width - size.width) / 2), y: 0), anchor: .topLeading)
+    }
+
+    /// The side without a line: 5 pt diagonal stripes every 10 pt (`.sd.empty`).
+    private func stripes(in context: inout GraphicsContext, _ rect: CGRect) {
+        context.drawLayer { layer in
+            layer.clip(to: Path(rect))
+            layer.translateBy(x: rect.minX, y: rect.minY)
+            let step: CGFloat = z(10) * 2.0.squareRoot()
+            var offset: CGFloat = -rect.height
+            var path = Path()
+            while offset < rect.width + rect.height {
+                path.move(to: CGPoint(x: offset, y: rect.height))
+                path.addLine(to: CGPoint(x: offset + rect.height, y: 0))
+                offset += step
+            }
+            layer.stroke(path, with: .color(K.emptyA), lineWidth: 5)
+        }
     }
 }
 

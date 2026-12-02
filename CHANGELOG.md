@@ -18,6 +18,19 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Settings › Open In: choose the editor and the terminal, leave out of the Open menus what you don't use, and add
   any other app, a command to run in your terminal, or a link (Customize Menu… in the ▾ goes there). Open in
   Terminal used to always open Terminal.
+- Delete a tag from its right-click menu, in the sidebar or the history. Delete takes it from your repository, and
+  ⌘Z brings it back. Delete Here and on origin… takes it from the remote too, after asking.
+- Put a file back the way a commit has it: right-click the file in that commit and choose Restore Version at….
+  It lands in your changes, unstaged. The file's own changes go to Stashes first, and ⌘Z puts everything back. A
+  file the commit deleted comes back as it was just before.
+- When ssh needs to ask something, Kaern asks you in a window: your SSH key's passphrase, whether to trust a server
+  it hasn't seen (with its key's fingerprint), or a security key's PIN. Kaern can remember the passphrase in your
+  Keychain; Settings › Advanced lists the keys and forgets them. Auto-fetch never asks: a locked key pauses it, and
+  the status bar says why.
+- Diffs color the code by its language: keywords, strings, comments, numbers, types and functions, in Review, Focus,
+  file history and stashes, with the colors of Xcode's default themes. Swift, Objective-C, C and C++, C#, Java,
+  Kotlin, Go, Rust, JavaScript and TypeScript, Python, Ruby, PHP, shell scripts, SQL, HTML and XML, CSS, JSON, YAML,
+  TOML, Markdown, Dockerfiles, Makefiles and more. Settings › Diff turns it off.
 
 ### Improved
 
@@ -28,6 +41,9 @@ What changed in each version of Kaern. A version's section is what its update wi
   its sections scrolls on its own, and so do the panel's Unstaged Files and Staged Files. While everything fits,
   nothing changes. When it doesn't, drag the line between two of them to give one more room; Kaern keeps the
   heights for next time, and a double-click on the line shares the room out again.
+- Diffs scroll with less work: a file's lines take about a third less to bring into view, a file of many small
+  hunks about 40 % less, and All Files over many files about half. It shows most where scrolling a long diff
+  stuttered.
 
 ### Fixed
 
@@ -39,8 +55,28 @@ What changed in each version of Kaern. A version's section is what its update wi
   the submodule out, as it does with `ignore = all`. It read "?" before.
 - Quick Look opened again right after closing it (Space twice in a row) stays open. Before, it closed again at
   once.
+- Hooks find what your login shell finds. Kaern runs git with your login shell's PATH, as Terminal does, so a
+  pre-commit hook that calls npx, lint-staged or a tool from nvm, mise or `~/.local/bin` no longer fails with
+  "command not found" in Kaern only. The Command Log says when a command ran with it.
+- Discard keeps a file that `git rm --cached` left on disk. Git lists such a file twice, as a staged deletion and
+  as a new file. Discarding the deletion put the committed file over it, and ⌘Z then deleted it. Now what was in
+  the file goes to Stashes with the rest, and ⌘Z brings it back. The same goes for a new file at a renamed file's
+  old name.
+- Discard leaves what has taken a deleted file's place: a folder there with files of its own, or a file where the
+  deleted file's folder was. Git removes those to put the file back, so Kaern stops and names what is in the way.
+- Before a repository's first commit, Discard deleted a new file without a copy, since git can't make a stash yet.
+  It discards nothing there now and says why.
+- Discarding a file that became a folder of files, or a folder that became a file, works. It stopped with an error
+  before.
+- An SSH failure says what happened. A key with a passphrase, or a server ssh hadn't seen, used to read as "SSH
+  key not accepted". A server whose host key changed now says how to check it, and a question you cancel ends
+  without an error.
 - Blame on a file that a commit deleted, from that commit's right-click menu, shows the file as it was before the
   commit. It showed an empty blame.
+- A line number of five digits (from line 10,000 on, or a shorter one with a big diff font) no longer wraps onto a
+  second line and makes its row twice as tall: it is drawn a little narrower.
+- In Split, when the diff's width leaves half a pixel over, the line between the two sides is straight. It stepped
+  a pixel left and right from row to row.
 
 ## [1.0.1] - 2026-11-19
 

@@ -61,6 +61,7 @@ CHECKS = [
     Check('t_narrow760', 'layout statusbar settings', dark=True, seconds=10),
     Check('t_bigrepo', 'history', dark=True, samples=('base', 'big-3000'), seconds=38),
     Check('t_sidescroll', 'review'),
+    Check('t_linepick', 'review changes', dark=True, seconds=40),
     Check('t_marks', 'marks review changes sidebar', dark=True, seconds=26),
     Check('t_small', 'history review menus tabs', samples=('base', 'big-600'), seconds=14),
     Check('t_shallow', 'history fetch'),
@@ -94,13 +95,18 @@ CHECKS = [
     Check('t_firstload', 'launch history changes', seconds=8),
     Check('t_remotemore', 'sidebar', samples=('base', 'remotes-3000'), seconds=12),
     Check('t_openin', 'openin menus layout review changes settings', dark=True, seconds=14),
+    Check('t_tags', 'menus undo sidebar', seconds=8),
+    Check('t_restore', 'menus changes undo', seconds=8),
+    Check('t_loginpath', 'changes launch openin', seconds=8),
+    Check('t_sshprompts', 'ssh fetch activity', dark=True, seconds=12),
+    Check('t_syntax', 'review settings', dark=True, seconds=10),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
 # Source paths → areas. A path that matches CORE, or a Swift file that matches nothing, runs every check.
 CORE = r'''(?x) ^Kaern/App/(AppModel|AppDelegate|main|DebugDriver.*)\.swift$ | ^Kaern/Repository/RepositoryModel(\+Actions)?\.swift$
     | ^Kaern/Window/(MainWindowController|WindowModel)\.swift$ | ^Kaern/Views/WindowRootView\.swift$ | ^Kaern/Design/ | ^Kaern/Session/
-    | KaernKit/Git/(GitRunner|GitRepository|GitRepository\+Indicators)\.swift$ | KaernKit/Parsing/RecordParsing | KaernKit/Watch/
+    | KaernKit/Git/(GitRunner|GitSearchPath|GitRepository|GitRepository\+Indicators)\.swift$ | KaernKit/Parsing/RecordParsing | KaernKit/Watch/
     | \.xcodeproj/ | Package\.swift$ | \.entitlements$ | Info\.plist$'''
 NONE = r'(?x) /Tests/ | \.md$ | ^script/ | ^\.gitignore$ | ^\.github/ | ^Kaern/Resources/Licenses/'
 # A check's own file runs that check; any other file of the checks (a helper, a sample) runs them all.
@@ -121,10 +127,11 @@ AREAS = [
     (r'Views/Repositories/', 'repositories'),
     (r'Views/RepositoryList/|Sidebar/SidebarRail|Views/Toolbar/|Common/ToolbarControls|Common/PaneResize|Models/PaneLayout', 'layout'),
     (r'Common/ArrowKeySteps', 'review changes history explore'),
+    (r'Common/PlainPress', 'review openin'),
     (r'Views/TabBar/', 'tabs layout'),
     (r'Views/History/|Git/CommitStream|GitRepository\+History|GitRepository\+Search|KaernKit/Graph/|Models/(BotFolding|Commit|CommitSearch|HistoryScope)\.swift'
      r'|RepositoryModel\+Scope|Parsing/LogParser', 'history'),
-    (r'Views/Review/(DiffSideScroll|DiffViews|FocusDrawer|ReviewView)|Parsing/DiffParser|Models/(Diff|InlineDiff)\.swift|GitRepository\+(Review|Lines|Content)',
+    (r'Views/Review/(DiffSideScroll|DiffViews|FocusDrawer|ReviewView)|Parsing/DiffParser|Models/(Diff|InlineDiff|Syntax)\.swift|GitRepository\+(Review|Lines|Content)',
      'review marks'),
     (r'RepositoryModel\+Marks|Review/MarkViews|Panel/MarksPanels|GitRepository\+LFS', 'marks'),
     (r'RepositoryModel\+(BigChanges|Changes)|Panel/(BigChangesPanel|DetailsPanel)|GitRepository\+Discard|Parsing/(StatusParser|ChangeListParser)|Models/Status',
@@ -138,6 +145,7 @@ AREAS = [
     (r'Views/Menus/|App/MainMenu', 'menus'),
     (r'App/OpenIn|App/OpenAgents|Settings/OpenInPane|Menus/OpenMenus|Review/FileOpenButton|Common/DebugFrame', 'openin'),
     (r'Views/StatusBar/', 'statusbar'),
+    (r'Kaern/Askpass/|Git/GitAskpass', 'ssh fetch'),
     (r'Views/CommandLog/|App/CommandLog|Git/GitCommandLog', 'commandlog'),
 ]
 

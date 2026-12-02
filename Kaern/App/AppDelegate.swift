@@ -26,12 +26,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // acts on commands a test run sends to its sample repositories.
         if SessionStore.testSessionPath != nil { DebugDriver.shared.start() }
         #endif
+        // Your login shell's PATH: git and its hooks run with it, and the agents in the terminal are found on it.
+        // Asked before the repositories open, so a command that can start a hook knows to wait for it.
+        LoginPath.load()
         AppModel.shared.launch()
         QuickLookCopies.removeOld()
         VersionCopies.removeOld()
         TerminalCommands.removeOld()
-        // The agents in the terminal are found on your login shell's PATH (OpenAgents).
-        LoginPath.load()
         // Release builds only (UpdateController.isAvailable).
         UpdateController.shared.start()
     }

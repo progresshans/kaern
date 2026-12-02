@@ -55,6 +55,11 @@ opened in the dump's `driver.opened` (`OpenIn`; a command for the terminal as `t
 passes whatever is installed, and adds agents of its own through `KaernOpenCustom`. A test instance looks for the
 agents' commands only in the usual places (`LoginPath`), without asking a login shell.
 
+What ssh asks (a key's passphrase, a new host) comes to Kaern's own window through `SSH_ASKPASS` (`GitAskpass`,
+`Kaern/Askpass/`). `t_sshprompts` reaches a sample remote through a stand-in ssh (`core.sshCommand`) that asks the
+way ssh does, and answers with `askpassAnswer`, `askpassCancel` and `askpassRemember`; the dump's `askpass` says what
+the window shows. A test instance keeps a remembered passphrase in memory, never in the Keychain.
+
 ## Where things are
 
 `python3 checks/paths.py` prints the work folder and the app. The work folder is in the temporary folder, one per

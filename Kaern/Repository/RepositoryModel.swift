@@ -289,7 +289,9 @@ final class RepositoryModel: Identifiable {
     /// Review mode: the center shows the selection's diff instead of the graph (`nil`: graph).
     var review: ReviewState? {
         didSet {
-            reviewInputs += 1
+            // Of Review's state the files are made from the compare alone: showing another file, or one file
+            // instead of all, makes no new ones.
+            if review?.compare != oldValue?.compare { reviewInputs += 1 }
             if review != nil, screen != nil { screen = nil }
             if review?.compare != oldValue?.compare {
                 diffsAreStale = true
@@ -1520,6 +1522,10 @@ final class RepositoryModel: Identifiable {
             } catch is CancellationError {
                 // Stopped on purpose.
                 center.finish(taskID, result: "Stopped")
+            } catch let error as GitError where GitFailure.explain(arguments: error.arguments, errorOutput: error.message,
+                                                                    status: error.status) == .promptCancelled {
+                // You cancelled what Kaern asked for ssh (a passphrase, a new host).
+                center.finish(taskID, result: "Cancelled")
             } catch {
                 let failure = (error as? GitError).flatMap { GitFailure.explain(arguments: $0.arguments, errorOutput: $0.message, status: $0.status) }
                 center.finish(taskID, result: error.localizedDescription, failure: failure, failed: true)
