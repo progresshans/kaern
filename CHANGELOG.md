@@ -4,6 +4,11 @@ What changed in each version of Kaern. A version's section is what its update wi
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-02
+
+Open in your editor, an agent or a terminal, colored code in diffs, ssh's questions in a window, deleting tags and
+Restore Version, with smoother diffs and many fixes.
+
 ### New
 
 - An Open button in the toolbar opens the repository in your editor, VS Code for example, and shows that editor's
@@ -24,9 +29,9 @@ What changed in each version of Kaern. A version's section is what its update wi
   It lands in your changes, unstaged. The file's own changes go to Stashes first, and ⌘Z puts everything back. A
   file the commit deleted comes back as it was just before.
 - When ssh needs to ask something, Kaern asks you in a window: your SSH key's passphrase, whether to trust a server
-  it hasn't seen (with its key's fingerprint), or a security key's PIN. Kaern can remember the passphrase in your
-  Keychain; Settings › Advanced lists the keys and forgets them. Auto-fetch never asks: a locked key pauses it, and
-  the status bar says why.
+  it hasn't seen (with its key's fingerprint), or a security key's PIN. Cancel ends the command without an error.
+  Kaern can remember the passphrase in your Keychain; Settings › Advanced lists the keys and forgets them.
+  Auto-fetch never asks: a locked key pauses it, and the status bar says why.
 - Diffs color the code by its language: keywords, strings, comments, numbers, types and functions, in Review, Focus,
   file history and stashes, with the colors of Xcode's default themes. Swift, Objective-C, C and C++, C#, Java,
   Kotlin, Go, Rust, JavaScript and TypeScript, Python, Ruby, PHP, shell scripts, SQL, HTML and XML, CSS, JSON, YAML,
@@ -69,8 +74,7 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Discarding a file that became a folder of files, or a folder that became a file, works. It stopped with an error
   before.
 - An SSH failure says what happened. A key with a passphrase, or a server ssh hadn't seen, used to read as "SSH
-  key not accepted". A server whose host key changed now says how to check it, and a question you cancel ends
-  without an error.
+  key not accepted". A server whose host key changed now says how to check it.
 - Blame on a file that a commit deleted, from that commit's right-click menu, shows the file as it was before the
   commit. It showed an empty blame.
 - A line number of five digits (from line 10,000 on, or a shorter one with a big diff font) no longer wraps onto a
