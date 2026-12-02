@@ -673,7 +673,7 @@ final class RepositoryModel: Identifiable {
         let readScope = historyScope
         let stream = restartHistoryStream(repository)
         isReloadingHistory = true
-        async let history = Self.read(stream, limit)
+        async let history = readFirstPage(stream, limit)
         async let stashes = try? repository.stashes()
         async let worktrees = repository.worktrees()
         async let remotes = repository.remoteInfos()
@@ -1223,6 +1223,16 @@ final class RepositoryModel: Identifiable {
         } catch {
             return .failed(error.localizedDescription)
         }
+    }
+
+    /// A first load's first page of history.
+    private func readFirstPage(_ stream: CommitStream, _ count: Int) async -> HistoryRead {
+        #if DEBUG
+        // The debug driver's `hold history`: the stream is made and nothing is read yet. A switch to
+        // another tab meanwhile stops the stream, so the read after the hold is cut short.
+        await debugHold(.history)
+        #endif
+        return await Self.read(stream, count)
     }
 
     /// `git log` failed: the list stays as it was, the status bar says why, and the failed

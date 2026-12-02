@@ -114,7 +114,8 @@ d = settle(lambda d: git('rev-parse', 'HEAD') == head0, label='the undo')
 - `sync()`: every command sent so far has run (for a step whose effect is immediate, or "nothing happens").
 - `hold_at('status')`: a refresh waits at that point once git has answered, until `k('release', 'status')` (the
   points are in `DebugDriver+Holds.swift`). The hold is in place when it returns, so a change made next is caught; a
-  plain `k('hold', …)` can reach the app after the read it was for.
+  plain `k('hold', …)` can reach the app after the read it was for. With a folder (`hold_at('history', folder)`) it
+  holds the first load of the repository there, opened afterwards.
 - git run in a sample from the check, or files written there: wait with `settle(...)` for the state the app should
   then show.
 - Text: `type_text('name', into='feature/name')` waits until the field with that placeholder has the keyboard.
@@ -124,7 +125,8 @@ d = settle(lambda d: git('rev-parse', 'HEAD') == head0, label='the undo')
 - Samples: `launch_prepared(scenario=…)` takes `base`, `conflict`, `stash-conflict`, `signed`; `big_sample(name,
   commits)`, `scen6.big_remotes()`, `scen6.big_changes()` in `prepare`. A new big sample is a kind in `samples.py`.
 - A pause may stay when it is the step itself, not a wait: when a person acts a moment later, or what is left some
-  time afterwards. Say so next to it.
+  time afterwards. Say so next to it. A step that should land inside something the app does (a read, a load) can't
+  aim with a pause, which lands elsewhere on a slower Mac: hold the app at that point (`hold_at`) and act then.
 - When a feature says "held", "dragged" or "repeated", send that kind of input (`press down hold 12`, `drag`).
 - Add the check to `CHECKS` in `suite.py`: its areas, `dark=True` if its pictures matter in dark too, `alone=True`
   if it measures, the sample kinds it uses, about how long it takes.
