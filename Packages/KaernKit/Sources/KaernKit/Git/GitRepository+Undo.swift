@@ -62,9 +62,11 @@ extension GitRepository {
     /// Keeps a copy of the changes of `paths` in the stash list without changing anything: the
     /// stash commit is built with a scratch index (`git stash store` adds it to the list), so the
     /// working tree and the index are never touched. Staged and unstaged changes of `paths` go
-    /// in like `git stash push -- <paths>` would put them; with `includeUntracked`, untracked
-    /// files among `paths` go in the stash's third parent. Returns the stash's object name,
-    /// `nil` when there was nothing to keep.
+    /// in like `git stash push -- <paths>` would put them; with `includeUntracked`, the untracked
+    /// and the ignored files among `paths` go in the stash's third parent. A file a staged deletion
+    /// left on disk (`git rm --cached`) is kept as a change to HEAD's file, in the working-tree part,
+    /// so the stash list shows the path once. Returns the stash's object name, `nil` when there was
+    /// nothing to keep.
     public func snapshotStash(paths: [String], message: String, includeUntracked: Bool) async throws -> String? {
         // The Command Log shows the `git stash store` under the action; the plumbing that builds
         // the entry is filed as that action's background work.
@@ -81,43 +83,57 @@ extension GitRepository {
     private func snapshotCommit(paths: [String], message: String, includeUntracked: Bool) async throws -> (id: String, title: String)? {
         guard !paths.isEmpty, let head = await resolve("HEAD") else { return nil }
         let literal = paths.map { ":(literal)" + $0 }
-        let untracked = includeUntracked
-            ? Records.splitNUL(try await git(["ls-files", "-z", "--others", "--exclude-standard", "--"] + literal).stdout)
-            : []
-        let untrackedSet = Set(untracked)
-        let tracked = paths.filter { !untrackedSet.contains($0) }
         let branch = await currentBranchName() ?? "(no branch)"
         let subject = (try? await git(["log", "-1", "--format=%h %s", head, "--"]).text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
         let scratch = gitDirectory.appending(path: "kaern-snapshot-\(UUID().uuidString).index")
         defer { try? FileManager.default.removeItem(at: scratch) }
         let env = ["GIT_INDEX_FILE": scratch.path(percentEncoded: false)]
 
-        // The index part: HEAD with the real index's entries for the tracked paths.
         try await git(["read-tree", head], environment: env)
+        // The files neither the index nor HEAD has. Without the standard excludes, `--others` lists the ignored
+        // ones too; only the paths themselves count, since under one that is a folder on disk it lists what the
+        // folder holds. A file HEAD has stays with the tracked ones below.
+        var untracked: [String] = []
+        if includeUntracked {
+            let asked = Set(paths)
+            untracked = Records.splitNUL(try await git(["ls-files", "-z", "--others", "--"] + literal).stdout).filter { asked.contains($0) }
+        }
+        if !untracked.isEmpty {
+            // The scratch index is HEAD here.
+            let inHead = Set(Records.splitNUL(try await git(["ls-files", "-z", "--"] + untracked.map { ":(literal)" + $0 }, environment: env).stdout))
+            untracked.removeAll { inHead.contains($0) }
+        }
+        let untrackedSet = Set(untracked)
+
+        // The index part: HEAD with the real index's entries for the paths. One the index doesn't have leaves.
         var entries: [String] = []
         var inIndex = Set<String>()
-        if !tracked.isEmpty {
-            let staged = try await git(["ls-files", "-s", "-z", "--"] + tracked.map { ":(literal)" + $0 }).stdout
-            for record in Records.splitNUL(staged) {
-                // <mode> SP <object> SP <stage> TAB <path>
-                guard let tab = record.firstIndex(of: "\t") else { continue }
-                let fields = record[..<tab].split(separator: " ")
-                let path = String(record[record.index(after: tab)...])
-                guard fields.count == 3, fields[2] == "0" else { continue }
-                inIndex.insert(path)
-                entries.append("\(fields[0]) \(fields[1])\t\(path)")
-            }
+        let staged = try await git(["ls-files", "-s", "-z", "--"] + literal).stdout
+        for record in Records.splitNUL(staged) {
+            // <mode> SP <object> SP <stage> TAB <path>
+            guard let tab = record.firstIndex(of: "\t") else { continue }
+            let fields = record[..<tab].split(separator: " ")
+            let path = String(record[record.index(after: tab)...])
+            guard fields.count == 3, fields[2] == "0" else { continue }
+            inIndex.insert(path)
+            entries.append("\(fields[0]) \(fields[1])\t\(path)")
         }
         let zero = String(repeating: "0", count: 40)
-        for path in tracked where !inIndex.contains(path) { entries.append("0 \(zero)\t\(path)") }
-        if !entries.isEmpty {
-            try await git(["update-index", "-z", "--index-info"], input: Data((entries.joined(separator: "\0") + "\0").utf8), environment: env)
-        }
+        for path in paths where !inIndex.contains(path) { entries.append("0 \(zero)\t\(path)") }
+        try await git(["update-index", "-z", "--index-info"], input: Data((entries.joined(separator: "\0") + "\0").utf8), environment: env)
         let indexTree = try await git(["write-tree"], environment: env).text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The working-tree part: the files as they are on disk (deleted ones leave).
-        if !tracked.isEmpty {
+        // The working-tree part: the files as they are on disk (deleted ones leave), one a staged deletion left
+        // there too. A path that is a folder on disk has no file any more, and update-index stops at a folder's
+        // name.
+        let tracked = paths.filter { !untrackedSet.contains($0) }
+        let folders = Set(tracked.filter { Self.fileType(at: root.appending(path: $0)) == .typeDirectory })
+        let files = tracked.filter { !folders.contains($0) }
+        if !files.isEmpty {
             // update-index takes plain paths, not pathspecs.
-            try await git(["update-index", "--add", "--remove", "--"] + tracked, environment: env)
+            try await git(["update-index", "--add", "--remove", "--"] + files, environment: env)
+        }
+        if !folders.isEmpty {
+            try await git(["update-index", "--force-remove", "--"] + folders.sorted(), environment: env)
         }
         let workTree = try await git(["write-tree"], environment: env).text.trimmingCharacters(in: .whitespacesAndNewlines)
         let headTree = await treeID(of: head)
@@ -140,25 +156,27 @@ extension GitRepository {
         return (stash, title)
     }
 
-    /// Stashes all local changes with `message` and returns the new stash's object name.
+    /// Stashes all local changes with `message` and returns the new stash's object name (`nil`:
+    /// there was nothing to stash).
     public func stashAll(message: String, includeUntracked: Bool) async throws -> String? {
-        let before = await resolve("refs/stash")
-        try await stash(message: message, includeUntracked: includeUntracked)
-        guard let after = await resolve("refs/stash"), after != before else { return nil }
-        return after
+        try await stashWhole { try await self.stash(message: message, includeUntracked: includeUntracked) }
     }
 
-    /// The stash entry with `message` made since `previous` was the top of the list, or `nil`.
-    /// For putting things back after a stop: a stop that comes right after `git stash push` keeps
-    /// the read that finds the new entry from starting, so the entry looks like none was made.
-    /// This reads in a task of its own.
-    func stashMade(since previous: String?, message: String) async -> String? {
-        let found = try? await Self.uncancelled { () async -> String? in
-            guard let top = await self.resolve("refs/stash"), top != previous,
-                  let entry = await self.stash(withObject: top), entry.message.hasSuffix(message) else { return nil }
-            return top
+    /// Runs `push` (a `git stash push`) and returns the entry it made, where a stop can't reach it.
+    ///
+    /// git writes the entry first and takes the changes out of the files after that. Ended in
+    /// between, it leaves them in the stash list and, whole or in part, in the files too, and the
+    /// read that finds the entry doesn't start, so nothing knows there is one to put back. So a
+    /// stop that comes while the changes go aside waits for git, which takes moments, and whoever
+    /// asked for the entry then puts it back. A stop that came before leaves everything alone.
+    func stashWhole(_ push: @escaping @Sendable () async throws -> Void) async throws -> String? {
+        try Task.checkCancellation()
+        return try await Self.uncancelled {
+            let before = await self.resolve("refs/stash")
+            try await push()
+            guard let after = await self.resolve("refs/stash"), after != before else { return nil }
+            return after
         }
-        return found ?? nil
     }
 
     /// Reset Hard: what `git reset --hard <target>` would lose goes to Stashes first
@@ -167,17 +185,15 @@ extension GitRepository {
     /// left for a reset that didn't happen. Returns the stash's commit (`nil`: nothing was put aside).
     public func resetHard(to target: String, message: String) async throws -> String? {
         let head = await resolve("HEAD")
-        let stashBefore = await resolve("refs/stash")
+        let stash = try await stashBeforeHardReset(to: target, message: message)
         do {
-            let stash = try await stashBeforeHardReset(to: target, message: message)
             try await reset(to: target, mode: .hard)
             return stash
         } catch {
             let failure = error
-            // Looked up again, in a task of its own: after a stop, git commands in this one don't
-            // start, so a stash made just before can look like none was made.
-            guard let stash = await stashMade(since: stashBefore, message: message) else { throw failure }
+            guard let stash else { throw failure }
             // Back only while the branch and its files are as they were: a reset that got that far is done.
+            // In a task of its own: after a stop, git commands in this one don't start.
             let back = (try? await Self.uncancelled { () async throws -> Bool in
                 let untouched = (try? await self.git(["diff-index", "--quiet", "HEAD", "--"], accepted: [0, 1]))?.status == 0
                 guard await self.resolve("HEAD") == head, untouched else { return false }
@@ -211,11 +227,10 @@ extension GitRepository {
         let unstaged = Records.splitNUL(try await git(["diff", "--name-only", "--no-renames", "-z"]).stdout)
         let staged = Records.splitNUL(try await git(["diff", "--cached", "--name-only", "--no-renames", "-z"]).stdout)
         let paths = Set(unstaged + staged + inTheWay).sorted().map { ":(literal)" + $0 }
-        let before = await resolve("refs/stash")
-        try await git(["stash", "push", "--all", "-q", "-m", message, "--pathspec-from-file=-", "--pathspec-file-nul"],
-                      input: Data(paths.joined(separator: "\0").utf8))
-        guard let after = await resolve("refs/stash"), after != before else { return nil }
-        return after
+        return try await stashWhole {
+            try await self.git(["stash", "push", "--all", "-q", "-m", message, "--pathspec-from-file=-", "--pathspec-file-nul"],
+                               input: Data(paths.joined(separator: "\0").utf8))
+        }
     }
 
     /// Untracked or ignored files (and folders holding some) that `git reset --hard <target>`

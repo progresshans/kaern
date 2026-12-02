@@ -3,6 +3,9 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        TestSession.moveScreensAside()
+        #endif
         // Kaern restores its own session; never reopen windows through macOS state restoration.
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -16,13 +19,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        // DEV or TEST on the Dock icon, so a Debug build isn't taken for the installed Kaern (DockTag).
+        DockTag.install()
         // Debug commands (stage, commit, discard…) are broadcast to every running Kaern. Only an
         // instance on a test session listens, so a Debug build open on your own repositories never
         // acts on commands a test run sends to its sample repositories.
         if SessionStore.testSessionPath != nil { DebugDriver.shared.start() }
         #endif
+        // Your login shell's PATH: git and its hooks run with it, and the agents in the terminal are found on it.
+        // Asked before the repositories open, so a command that can start a hook knows to wait for it.
+        LoginPath.load()
         AppModel.shared.launch()
         QuickLookCopies.removeOld()
+        VersionCopies.removeOld()
+        TerminalCommands.removeOld()
         // Release builds only (UpdateController.isAvailable).
         UpdateController.shared.start()
     }

@@ -59,11 +59,14 @@ public struct GitCommandRecord: Sendable, Identifiable {
     public var isOutputCut: Bool
     /// Stopped by Kaern (Stop in the Command Log or the hook HUD, or a cancelled task).
     public var wasStopped: Bool
+    /// It ran with the login shell's PATH (`GitSearchPath`), not only Kaern's own.
+    public var usedLoginPath: Bool
 
     public init(
         id: UUID = UUID(), arguments: [String], directory: String, trigger: GitCommandTrigger?, started: Date,
         hasInput: Bool = false, status: Int32? = nil, duration: Duration? = nil,
-        output: String = "", errorOutput: String = "", isOutputCut: Bool = false, wasStopped: Bool = false
+        output: String = "", errorOutput: String = "", isOutputCut: Bool = false, wasStopped: Bool = false,
+        usedLoginPath: Bool = false
     ) {
         self.id = id
         self.arguments = arguments
@@ -78,6 +81,7 @@ public struct GitCommandRecord: Sendable, Identifiable {
         self.errorOutput = errorOutput
         self.isOutputCut = isOutputCut
         self.wasStopped = wasStopped
+        self.usedLoginPath = usedLoginPath
     }
 
     public var isRunning: Bool { status == nil }
@@ -100,7 +104,8 @@ public struct GitCommandRecord: Sendable, Identifiable {
 
 /// What the runner reports to ``GitRunner/onCommand``.
 public enum GitCommandEvent: Sendable {
-    /// The process started. `stop` ends it (the command then throws `CancellationError`).
+    /// The process started. During an automatic stash or its recovery, Stop cancels the enclosing
+    /// operation once the protected commands have finished. Otherwise it stops this process.
     case started(GitCommandRecord, stop: GitCommandHandle)
     /// A progress line on standard error (only for commands run with `onProgress`).
     case progress(UUID, String)
@@ -109,6 +114,7 @@ public enum GitCommandEvent: Sendable {
 
 /// Stops a running command.
 public final class GitCommandHandle: Sendable {
+    @TaskLocal static var deferredStop: GitCommandHandle?
     private let stopAction: @Sendable () -> Void
     init(_ stop: @escaping @Sendable () -> Void) { stopAction = stop }
     public func stop() { stopAction() }

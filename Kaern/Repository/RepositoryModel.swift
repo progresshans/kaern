@@ -81,6 +81,9 @@ struct SidebarState: Equatable {
     var remoteFolderExtra: [String: Int] = [:]
     var showsAllTags = false
     var filter = ""
+    /// How tall each section's rows were, all of them, when the sidebar last measured them: a sidebar made again
+    /// (back on the tab, the rail's) lays its sections out at once.
+    var contentHeights: [SidebarSection: CGFloat] = [:]
 }
 
 /// One open repository. It lives as long as a tab shows it, so switching tabs never reloads.
@@ -286,7 +289,9 @@ final class RepositoryModel: Identifiable {
     /// Review mode: the center shows the selection's diff instead of the graph (`nil`: graph).
     var review: ReviewState? {
         didSet {
-            reviewInputs += 1
+            // Of Review's state the files are made from the compare alone: showing another file, or one file
+            // instead of all, makes no new ones.
+            if review?.compare != oldValue?.compare { reviewInputs += 1 }
             if review != nil, screen != nil { screen = nil }
             if review?.compare != oldValue?.compare {
                 diffsAreStale = true
@@ -503,10 +508,14 @@ final class RepositoryModel: Identifiable {
     /// The last marker file the file watcher reported (see `filesChanged`).
     @ObservationIgnored private(set) var debugWatchMarker = ""
     /// An action, a first load, a refresh or a history read is under way (the debug dump: scripts
-    /// wait for this to clear instead of sleeping).
+    /// wait for this to clear instead of sleeping). So is a read for the stash view or the compare
+    /// panel, from the moment it's asked for: its git command starts a little later, and until then
+    /// no running command gives it away.
     var debugIsBusy: Bool {
         activity != nil || phase == .opening || phase == .loading || refreshTask != nil || isReloadingHistory || isLoadingMoreHistory
             || ignoreChecks > 0 || worktreeReadTask != nil
+            || (loadingStash != nil && stashTask?.isCancelled == false)
+            || (loadingComparison != nil && compareTask?.isCancelled == false)
     }
     /// File events being checked against .gitignore before they start a refresh (``filesChanged(_:)``).
     @ObservationIgnored private var ignoreChecks = 0
@@ -664,7 +673,7 @@ final class RepositoryModel: Identifiable {
         let readScope = historyScope
         let stream = restartHistoryStream(repository)
         isReloadingHistory = true
-        async let history = Self.read(stream, limit)
+        async let history = readFirstPage(stream, limit)
         async let stashes = try? repository.stashes()
         async let worktrees = repository.worktrees()
         async let remotes = repository.remoteInfos()
@@ -1216,6 +1225,16 @@ final class RepositoryModel: Identifiable {
         }
     }
 
+    /// A first load's first page of history.
+    private func readFirstPage(_ stream: CommitStream, _ count: Int) async -> HistoryRead {
+        #if DEBUG
+        // The debug driver's `hold history`: the stream is made and nothing is read yet. A switch to
+        // another tab meanwhile stops the stream, so the read after the hold is cut short.
+        await debugHold(.history)
+        #endif
+        return await Self.read(stream, count)
+    }
+
     /// `git log` failed: the list stays as it was, the status bar says why, and the failed
     /// stream goes (Try Again or the next refresh starts a new one).
     private func historyFailed(_ message: String, stream: CommitStream) {
@@ -1513,6 +1532,10 @@ final class RepositoryModel: Identifiable {
             } catch is CancellationError {
                 // Stopped on purpose.
                 center.finish(taskID, result: "Stopped")
+            } catch let error as GitError where GitFailure.explain(arguments: error.arguments, errorOutput: error.message,
+                                                                    status: error.status) == .promptCancelled {
+                // You cancelled what Kaern asked for ssh (a passphrase, a new host).
+                center.finish(taskID, result: "Cancelled")
             } catch {
                 let failure = (error as? GitError).flatMap { GitFailure.explain(arguments: $0.arguments, errorOutput: $0.message, status: $0.status) }
                 center.finish(taskID, result: error.localizedDescription, failure: failure, failed: true)

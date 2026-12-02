@@ -8,6 +8,7 @@ struct ReviewView: View {
     @Bindable var repository: RepositoryModel
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
     /// Files whose "Show More Lines" was clicked: how many lines they show.
     @State private var limits: [String: Int] = [:]
     /// How many files All Files has rows for: the first ones, and more as the list is scrolled to
@@ -24,7 +25,8 @@ struct ReviewView: View {
         let state = repository.review ?? ReviewState()
         let files = repository.reviewFiles
         VStack(spacing: 0) {
-            ReviewHeader(repository: repository, files: files ?? [], state: state, layout: $layout)
+            ReviewHeader(repository: repository, files: files ?? [], state: state, layout: $layout,
+                         target: contextTarget, openSubtitle: openSubtitle)
             if let files, files.contains(where: { !$0.pickable.isEmpty }), state.compare == nil {
                 LinePickHint()
             }
@@ -71,13 +73,18 @@ struct ReviewView: View {
         }
     }
 
+    /// What a file's Open menu says it is ("uncommitted", "in e7b7dd2").
+    private func openSubtitle(_ file: ReviewFile) -> String {
+        repository.openSubtitle(file)
+    }
+
     /// Line picking for a working-copy file whose diffs allow it.
     private func picking(for file: ReviewFile) -> LinePicking? {
         guard file.isWorking, !file.pickable.isEmpty, repository.review?.compare == nil else { return nil }
         let order = file.pickOrder
         let repository = repository
         return LinePicking(file: file, picks: repository.linePicks) { pick in
-            let flags = NSEvent.modifierFlags
+            let flags = KaernWindow.clickModifiers
             repository.pickLine(pick, path: file.path, order: order,
                                 command: flags.contains(.command), shift: flags.contains(.shift))
         }
@@ -118,7 +125,7 @@ struct ReviewView: View {
                                 if let special = file.special {
                                     SpecialFileView(file: file, special: special, repository: repository, inList: true)
                                 } else {
-                                    let rows = rowCache.rows(for: file, layout: layout, limit: limits[file.path] ?? Self.lineLimit, words: words)
+                                    let rows = rowCache.rows(for: file, layout: layout, limit: limits[file.path] ?? Self.lineLimit, words: words, syntax: syntax)
                                     let picking = picking(for: file)
                                     ForEach(rows) { item in
                                         DiffRowView(item: item, repository: repository, picking: picking) {
@@ -130,7 +137,7 @@ struct ReviewView: View {
                             } header: {
                                 // The chips scroll to the header, so the file starts below it.
                                 if state.showsAllFiles {
-                                    FileSectionHeader(file: file)
+                                    FileSectionHeader(file: file, repository: repository, openSubtitle: openSubtitle(file))
                                         .contextTarget(contextTarget(file), ring: ContextRing(radius: 0, inset: 1))
                                         .id("file:" + file.path)
                                 }
@@ -163,12 +170,15 @@ struct ReviewView: View {
 }
 
 /// `.rvhead`: ‹ History, what's reviewed and its line counts, ‹ n of m ›, Split / Unified,
-/// One File / All Files, and Stage File for a working-copy file.
+/// One File / All Files, Stage File for a working-copy file, and the file's Open button.
 private struct ReviewHeader: View {
     let repository: RepositoryModel
     let files: [ReviewFile]
     let state: ReviewState
     @Binding var layout: DiffLayout
+    /// A file's right-click menu (its path in One File).
+    let target: (ReviewFile) -> ContextTarget
+    let openSubtitle: (ReviewFile) -> String
 
     var body: some View {
         let current = currentIndex
@@ -189,8 +199,12 @@ private struct ReviewHeader: View {
             .keyboardShortcut(.cancelAction)
             HStack(spacing: z(7)) {
                 if !state.showsAllFiles, let file {
-                    StatusTile(letter: file.letter)
-                    Text(file.path).truncationMode(.middle)
+                    // Right-click: the same menu as the file's row in the panel.
+                    HStack(spacing: z(7)) {
+                        StatusTile(letter: file.letter)
+                        Text(file.path).truncationMode(.middle)
+                    }
+                    .contextTarget(target(file), ring: ContextRing(radius: z(6), inset: -z(3)))
                     if file.isLFS { LFSBadge() }
                     if case .submodule? = file.special { KindPill(text: "Submodule") }
                 } else {
@@ -235,6 +249,9 @@ private struct ReviewHeader: View {
                     if file.hasUnstaged { repository.stage([file.path]) } else { repository.unstage([file.path]) }
                 }
                 .disabled(!repository.canChangeIndex)
+            }
+            if !state.showsAllFiles, let file, !file.isSubmodule {
+                FileOpenButton(repository: repository, opening: file.opening, subtitle: openSubtitle(file), shortcut: "⌘↓")
             }
         }
         .padding(.leading, z(8))
@@ -346,9 +363,11 @@ private struct FileIndex: View {
     }
 }
 
-/// `.fh`: the sticky header of a file in All Files.
+/// `.fh`: the sticky header of a file in All Files, with the file's Open button.
 private struct FileSectionHeader: View {
     let file: ReviewFile
+    let repository: RepositoryModel
+    let openSubtitle: String
 
     var body: some View {
         HStack(spacing: z(8)) {
@@ -359,6 +378,9 @@ private struct FileSectionHeader: View {
             }
             Spacer(minLength: 0)
             LineCounts(additions: file.additions, deletions: file.deletions)
+            if !file.isSubmodule {
+                FileOpenButton(repository: repository, opening: file.opening, subtitle: openSubtitle)
+            }
         }
         .padding(.leading, z(16))
         .padding(.trailing, z(14))
@@ -450,23 +472,5 @@ struct LinePickBar: View {
         .padding(EdgeInsets(top: z(7), leading: z(14), bottom: z(7), trailing: z(8)))
         .popSurface(radius: z(12))
         .fixedSize()
-    }
-}
-
-/// The rows of the files Review shows, kept while the file, the layout and the limits stay the same:
-/// the diff of a file is cut into rows (and its edited lines compared word by word) once, not on
-/// every pass of the view.
-@MainActor
-private final class DiffRowCache {
-    private var entries: [String: (file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, rows: [DiffRowItem])] = [:]
-
-    func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool) -> [DiffRowItem] {
-        if let entry = entries[file.path], entry.layout == layout, entry.limit == limit, entry.words == words, entry.file == file {
-            return entry.rows
-        }
-        let rows = DiffRowItem.rows(for: file, layout: layout, limit: limit, words: words)
-        if entries.count >= 400 { entries.removeAll() }
-        entries[file.path] = (file, layout, limit, words, rows)
-        return rows
     }
 }

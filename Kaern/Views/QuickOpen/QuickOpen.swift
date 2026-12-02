@@ -159,7 +159,22 @@ enum QuickOpenSource {
             Command(title: "Command Log", shortcut: "⇧⌘L") { CommandLogWindowController.shared.show(repository: r.path) },
             Command(title: "Activity", shortcut: "⌥⌘A") { NotificationCenter.default.post(name: .kaernShowActivity, object: r.id) },
             Command(title: "Settings…", shortcut: "⌘,") { SettingsWindowController.shared.show() },
-        ]
+        ] + openCommands(r)
+    }
+
+    /// The repository somewhere else (ScreenOpenIn): the editor, Finder, the terminal, the agents.
+    private static func openCommands(_ r: RepositoryModel) -> [Command] {
+        var commands: [Command] = []
+        if let editor = OpenIn.editor() {
+            commands.append(Command(title: "Open in \(editor.name)", shortcut: "⌥E") { OpenIn.open(folder: r.path, in: editor) })
+        }
+        commands.append(Command(title: "Open in Finder", shortcut: "⌥O") { OpenIn.open(folder: r.path, in: .finder) })
+        commands.append(Command(title: "Open in \(OpenIn.terminal().name)", shortcut: "⌥T") { OpenIn.openInTerminal(r.path) })
+        for agent in OpenAgents.shown(forFiles: false) {
+            let note = OpenAgents.note(agent).map { " (\($0))" } ?? ""
+            commands.append(Command(title: "Open in \(agent.name)\(note)", shortcut: "") { r.open(nil, inAgent: agent) })
+        }
+        return commands
     }
 }
 

@@ -3,8 +3,10 @@ import Synchronization
 import Testing
 @testable import KaernKit
 
-@Suite("Command log: redaction")
+@Suite("Command log: redaction", .hangGuard)
 struct RedactionTests {
+    private static let longDiff = String(repeating: "+        let rows = commits.map { RowModel(commit: $0, graph: graph[$0.id]) }\n", count: 800)
+
     @Test func masksCredentialsInURLs() {
         #expect(GitRedaction.redact("https://x-access-token:ghp_abcdefghijklmnopqrstuvwxyz0123@github.com/o/r.git")
                 == "https://***@github.com/o/r.git")
@@ -50,10 +52,14 @@ struct RedactionTests {
             #expect(GitRedaction.redact(sample) == GitRedaction.redactWithEveryPattern(sample), "\(sample)")
         }
         // A long diff with nothing to hide, and the same with one secret at its end.
-        let line = "+        let rows = commits.map { RowModel(commit: $0, graph: graph[$0.id]) }\n"
-        let long = String(repeating: line, count: 800)
+        let long = Self.longDiff
         #expect(GitRedaction.redact(long) == long)
         #expect(GitRedaction.redact(long + "password=hunter2") == long + "password=***")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAERN_BENCHMARK_REDACTION"] == "1"))
+    func measureRedactionOnLongDiff() {
+        let long = Self.longDiff
         let clock = ContinuousClock()
         let quick = clock.measure { for _ in 0..<10 { _ = GitRedaction.redact(long) } }
         let every = clock.measure { for _ in 0..<10 { _ = GitRedaction.redactWithEveryPattern(long) } }
@@ -71,7 +77,7 @@ struct RedactionTests {
     }
 }
 
-@Suite("Command log: kinds")
+@Suite("Command log: kinds", .hangGuard)
 struct CommandKindTests {
     @Test func sortsCommandsByWhatTheyDo() {
         #expect(GitCommandKinds.of(["fetch", "--prune", "origin"]) == .network)
@@ -102,7 +108,7 @@ struct CommandKindTests {
     }
 }
 
-@Suite("Command log: records (integration)")
+@Suite("Command log: records (integration)", .hangGuard)
 struct CommandRecordTests {
     final class Events: Sendable {
         let list = Mutex<[GitCommandEvent]>([])
@@ -113,12 +119,27 @@ struct CommandRecordTests {
         var started: [GitCommandRecord] {
             list.withLock { events in events.compactMap { if case .started(let record, _) = $0 { record } else { nil } } }
         }
+        /// The handle that stops the first command that started.
+        var firstStop: GitCommandHandle? {
+            list.withLock { events in events.lazy.compactMap { if case .started(_, let stop) = $0 { stop } else { nil } }.first }
+        }
     }
 
     private func runner(_ events: Events) -> GitRunner {
         var runner = RepositoryTests.runner
         runner.onCommand = { events.add($0) }
         return runner
+    }
+
+    /// A command that takes five minutes left alone: git starts a shell, which makes the file `running` in the
+    /// repository and becomes `sleep`. A test stops the command once that file is there, so the stop finds git with
+    /// what it started. (In the few milliseconds git takes to start it, a stop can end git and miss the shell.)
+    private static let longCommand = ["-c", "alias.wait=!touch running && exec sleep 300", "wait"]
+
+    /// Waits until the shell of `longCommand` runs.
+    private func waitUntilItRuns(in repository: GitRepository) async throws {
+        try await waitUntil { repository.read("running") != nil }
+        try #require(repository.read("running") != nil)
     }
 
     @Test func recordsTriggerOutputAndMasksSecrets() async throws {
@@ -173,22 +194,20 @@ struct CommandRecordTests {
         let clock = ContinuousClock()
         let started = clock.now
         let task = Task {
-            try await runner.run(["-c", "alias.wait=!sleep 30", "wait"], in: base.root)
+            try await runner.run(Self.longCommand, in: base.root)
         }
-        // Wait for the start, then stop it from the record's handle.
-        var handle: GitCommandHandle?
-        for _ in 0..<200 where handle == nil {
-            try await Task.sleep(for: .milliseconds(20))
-            handle = events.list.withLock { events in
-                events.compactMap { if case .started(_, let stop) = $0 { stop } else { nil } }.first
-            }
-        }
-        try #require(handle != nil)
-        handle?.stop()
+        // Once it runs, stop it from the record's handle. The runner reports the start after git is launched, and on
+        // a busy Mac the shell git starts can make its file before that: wait for the handle too.
+        try await waitUntilItRuns(in: base)
+        try await waitUntil { events.firstStop != nil }
+        let handle = try #require(events.firstStop)
+        handle.stop()
         await #expect(throws: CancellationError.self) {
             try await task.value
         }
-        #expect(clock.now - started < .seconds(10))
+        // It was stopped rather than left to end: a stop takes a second or two on a busy Mac, the command five
+        // minutes. A minute tells the two apart without timing the stop.
+        #expect(clock.now - started < .seconds(60))
         let record = try #require(events.finished.first)
         #expect(record.wasStopped)
     }
@@ -198,15 +217,110 @@ struct CommandRecordTests {
         defer { TestRepositories.remove(base) }
         let runner = RepositoryTests.runner
         let task = Task {
-            try await runner.run(["-c", "alias.wait=!sleep 30", "wait"], in: base.root)
+            try await runner.run(Self.longCommand, in: base.root)
         }
-        try await Task.sleep(for: .milliseconds(300))
+        // Cancel it once it runs: a cancel before git starts is another path, where git doesn't start at all.
+        try await waitUntilItRuns(in: base)
         task.cancel()
         let clock = ContinuousClock()
         let start = clock.now
         await #expect(throws: CancellationError.self) {
             try await task.value
         }
-        #expect(clock.now - start < .seconds(5))
+        // Stopped rather than left to end, as above.
+        #expect(clock.now - start < .seconds(60))
+    }
+
+    /// A runner whose "git" is a shell script in the repository: for a stop that meets git in a state that the
+    /// real one is in for a few milliseconds at most.
+    private func runner(standingIn script: String, in repository: GitRepository, stopGrace: Duration) throws -> GitRunner {
+        let file = repository.root.appending(path: "stand-in.sh")
+        try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path(percentEncoded: false))
+        var runner = RepositoryTests.runner
+        runner.executableURL = file
+        runner.stopGrace = stopGrace
+        return runner
+    }
+
+    /// The process ID a script wrote into a file of the repository.
+    private func process(in file: String, of repository: GitRepository) -> pid_t? {
+        repository.read(file).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// Whether a process is there (signal 0 only asks).
+    private func isRunning(_ process: pid_t) -> Bool { kill(process, 0) == 0 }
+
+    /// A stop can reach git in the few milliseconds in which it starts something. git then ends, and what it was
+    /// starting is born after the stop's signal and never gets it. It has to go all the same.
+    @Test func aStopEndsWhatGitWasJustStarting() async throws {
+        let base = try await TestRepositories.make()
+        defer { TestRepositories.remove(base) }
+        // Stands in for git at that moment: asked to end, it starts `sleep` and ends. Force is five minutes
+        // away, so if the sleep goes, the stop ended it.
+        let runner = try runner(standingIn: """
+            trap 'sleep 300 & echo $! > started; exit 0' TERM
+            touch running
+            while :; do sleep 1; done
+            """, in: base, stopGrace: .seconds(300))
+        let task = Task { try await runner.run(["status"], in: base.root) }
+        try await waitUntil { base.read("running") != nil }
+        try #require(base.read("running") != nil)
+        task.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+        let started = try #require(process(in: "started", of: base))
+        try await waitUntil { !isRunning(started) }
+        #expect(!isRunning(started), "what git was starting when the stop came is still running")
+        kill(started, SIGKILL)
+    }
+
+    /// What refuses to end when asked is ended by force, once it has had its time.
+    @Test func aCommandThatRefusesToEndIsEndedByForce() async throws {
+        let base = try await TestRepositories.make()
+        defer { TestRepositories.remove(base) }
+        var runner = RepositoryTests.runner
+        runner.stopGrace = .seconds(1)
+        // The shell ignores the request to end (SIGTERM) and sleeps for five minutes; git waits for it.
+        let command = ["-c", "alias.wait=!trap '' TERM; echo $$ > running; sleep 300", "wait"]
+        let task = Task { [runner] in try await runner.run(command, in: base.root) }
+        try await waitUntil { process(in: "running", of: base) != nil }
+        let shell = try #require(process(in: "running", of: base))
+        let clock = ContinuousClock()
+        let start = clock.now
+        task.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+        // Ended after its second of grace rather than after its five minutes.
+        #expect(clock.now - start < .seconds(60))
+        try await waitUntil { !isRunning(shell) }
+        #expect(!isRunning(shell), "the shell that ignored the stop is still running")
+        kill(shell, SIGKILL)
+    }
+
+    /// The same for what is left once git has ended: it is ended by force too.
+    @Test func whatRefusesToEndAfterGitHasEndedIsEndedByForce() async throws {
+        let base = try await TestRepositories.make()
+        defer { TestRepositories.remove(base) }
+        // Stands in for git with something that ignores the request to end: asked, only "git" ends.
+        let runner = try runner(standingIn: """
+            (trap '' TERM; exec sleep 300) &
+            echo $! > started
+            trap 'exit 0' TERM
+            touch running
+            wait
+            """, in: base, stopGrace: .seconds(1))
+        let task = Task { try await runner.run(["status"], in: base.root) }
+        try await waitUntil { base.read("running") != nil }
+        let started = try #require(process(in: "started", of: base))
+        task.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+        try await waitUntil { !isRunning(started) }
+        #expect(!isRunning(started), "what ignored the stop is still running after git ended")
+        kill(started, SIGKILL)
     }
 }

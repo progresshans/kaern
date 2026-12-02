@@ -6,7 +6,8 @@ import KaernKit
 /// the graph's scope and remote branch folders.
 extension DebugDriver {
     static let phase6Commands: Set<String> = [
-        "graphScope", "showRemote", "remoteOpen", "remoteFolder", "remoteMore", "sidebarFilter", "retryHistory", "pullWith", "selectRef",
+        "graphScope", "showRemote", "remoteOpen", "remoteFolder", "remoteMore", "sidebarFilter", "wholeName", "retryHistory", "pullWith",
+        "selectRef",
         "ignoreSuggestion", "changeFolder", "changeMore", "fileList", "stageFolder",
         "worktree", "worktreeAction", "addWorktree", "worktreeSheet", "signatureOpen", "trustKey", "rawSignature",
         "cancelActivity",
@@ -38,6 +39,10 @@ extension DebugDriver {
             repository.sidebar.remoteFolderExtra[rest, default: 0] += RemoteFolders.batch
         case "sidebarFilter":
             repository.sidebar.filter = rest
+        case "wholeName":
+            // wholeName <row title> | wholeName off — unfolds the name of the sidebar row with that title, as the
+            // pointer resting on it would: only a name the sidebar cuts short unfolds.
+            DebugWholeName.shared.open = rest == "off" || rest.isEmpty ? nil : rest
         case "retryHistory":
             repository.retryHistory()
         case "cancelActivity":
@@ -89,6 +94,17 @@ extension DebugDriver {
             "activity": repository.activity?.statusText ?? "",
             "sidebarRemote": sidebarRemoteLines(repository),
             "filter": repository.sidebar.filter,
+            // The stacked lists as last laid out: each one's height and its rows' (`StackedLists`), where each scroll
+            // view and edge is (window points), and the weights kept for them.
+            "stacks": [
+                "sidebar": DebugStacks.columns["sidebar \(repository.path)"] ?? [],
+                "changes": DebugStacks.columns["changes \(repository.path)"] ?? [],
+                "frames": DebugStacks.frames(of: repository.path),
+                "weights": [
+                    "sidebar": UserDefaults.kaern.string(forKey: StackedWeights.sidebarKey) ?? "",
+                    "changes": UserDefaults.kaern.string(forKey: StackedWeights.changesKey) ?? "",
+                ],
+            ] as [String: Any],
         ]
         result.merge(phase6MarksDump(repository)) { _, new in new }
         return result

@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import KaernKit
+import Quartz
 
 /// What the last `relocate` command got back ("refused" for `nil`).
 @MainActor var debugLastRelocate = ""
@@ -82,13 +83,18 @@ extension DebugDriver {
             // worktree <folder name> —
             // writes where its row (the smallest view showing it) is, in window points, into the dump's
             // `targetFrame`. targetFrame labels list|row: the list of labels the driver opened (`labels`),
-            // and where its row shows the first label and "+N".
+            // and where its row shows the first label and "+N". targetFrame wholeName row: the sidebar row
+            // whose name the driver unfolded (`wholeName`), as wide as it is drawn.
             guard let controller, args.count >= 2, let tab = controller.model.activeTab else { return }
             let repository = app.repository(for: tab.path)
             let rest = args.dropFirst().joined(separator: " ")
             if args[0] == "labels" {
                 let labels = DebugRefLabels.shared
                 lastTargetFrame = rest == "list" ? labels.frames["list"] : labels.open.flatMap { labels.frames["row \($0)"] }
+                return
+            }
+            if args[0] == "wholeName" {
+                lastTargetFrame = DebugWholeName.shared.frame
                 return
             }
             let target: ContextTarget? = switch args[0] {
@@ -347,6 +353,19 @@ extension DebugDriver {
             func sizes(_ value: [String: LFSSizes]) -> [String: String] {
                 value.mapValues { "\($0.old.map(String.init) ?? "-")→\($0.new.map(String.init) ?? "-")" }
             }
+            // The code of the file Review shows, colored: its language and each line's pieces (Settings › Diff).
+            if let path = repository.review?.path, let file = repository.reviewFiles?.first(where: { $0.path == path }) {
+                let rows = DiffRowItem.rows(for: file, layout: .unified, limit: 60, words: false, syntax: AppSettings.diffSyntax)
+                result["syntax"] = [
+                    "language": SyntaxHighlighter.language(forPath: path)?.name ?? "",
+                    "lines": rows.compactMap { row -> String? in
+                        guard case .unified(_, let line, _, _, let syntax) = row else { return nil }
+                        let characters = Array(line.text)
+                        return (syntax?.spans(of: line) ?? []).map { "\($0.kind):" + String(characters[$0.range.clamped(to: 0..<characters.count)]) }
+                            .joined(separator: " | ")
+                    },
+                ] as [String: Any]
+            }
             result["marks"] = [
                 "lfs": sizes(repository.workingMarks.lfsSizes),
                 "pointers": repository.workingMarks.lfsPointers.sorted(),
@@ -363,6 +382,8 @@ extension DebugDriver {
                     return "\(file.letter) \(file.path) \(kind)\(file.isLFS ? " lfs" : "")"
                 },
                 "quickLook": repository.quickLookURL?.lastPathComponent ?? "",
+                "quickLookWaiting": QuickLookPanel.isWaiting(for: repository),
+                "quickLookAlpha": quickLookPanelAlpha(),
                 "quickLookFile": repository.quickLookFile?.path ?? "",
                 "alwaysLFS": repository.alwaysDownloadsLFS,
                 "sidebarSubmodules": repository.submoduleItems.map { "\($0.path) | \($0.detail) | \($0.state)" },
@@ -386,6 +407,8 @@ extension DebugDriver {
             ["offset": side.offset, "content": side.contentWidth, "column": side.columnWidth, "max": side.maxOffset, "lastSeen": side.lastSeen]
         } ?? NSNull()
         result["lastFetchAll"] = AutoFetcher.shared.lastFetchAll.map { "\($0)" } ?? ""
+        var panes: [String: Any] = PaneFrames.storedSizes
+        panes["frames"] = (window.flatMap { PaneFrames.frames[$0.id] } ?? [:]).mapValues { [$0.minX, $0.minY, $0.width, $0.height] }
         result["layout"] = [
             "switching": AppSettings.repositorySwitching.rawValue,
             "listFolded": window?.listFolded ?? false,
@@ -395,17 +418,21 @@ extension DebugDriver {
             "width": controller?.window?.frame.width ?? 0,
             "chromeHeight": (controller?.window as? KaernWindow)?.chromeHeight ?? 0,
             // The sizes kept for the panes (0: the boards'), and where each pane is now (window points).
-            "panes": [
-                "sidebar": UserDefaults.kaern.double(forKey: PaneSizes.sidebarKey),
-                "panel": UserDefaults.kaern.double(forKey: PaneSizes.panelKey),
-                "drawer": UserDefaults.kaern.double(forKey: PaneSizes.drawerKey),
-                "list": UserDefaults.kaern.double(forKey: PaneSizes.listKey),
-                "frames": (window.flatMap { PaneFrames.frames[$0.id] } ?? [:]).mapValues { [$0.minX, $0.minY, $0.width, $0.height] },
-            ] as [String: Any],
+            "panes": panes,
         ] as [String: Any]
         result["activity"] = ActivityCenter.shared.running.map { "\($0.title) \($0.detail ?? "") \($0.fraction.map { String(format: "%.2f", $0) } ?? "-")" }
         result["recentActivity"] = ActivityCenter.shared.recent.prefix(4).map { "\($0.title): \($0.result ?? "")" }
         return result
+    }
+
+    /// The Quick Look panel's opacity as the window server draws it, 0 while it isn't up. The panel fades in and
+    /// out there; its alphaValue stays 1. (Its window number is -1 while it has no window there.)
+    private func quickLookPanelAlpha() -> Double {
+        guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible,
+              let number = CGWindowID(exactly: panel.windowNumber), number > 0,
+              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]])?.first
+        else { return 0 }
+        return info[kCGWindowAlpha as String] as? Double ?? 0
     }
 }
 #endif

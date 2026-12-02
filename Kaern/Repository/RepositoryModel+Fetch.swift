@@ -31,9 +31,12 @@ extension RepositoryModel {
         guard !(error is CancellationError) else { return }
         let gitError = error as? GitError
         let failure = gitError.flatMap { GitFailure.explain(arguments: $0.arguments, errorOutput: $0.message, status: $0.status) }
+        if failure == .promptCancelled { return }
         fetchProblem = FetchProblem(failure: failure, remote: defaultRemote ?? "origin", message: error.localizedDescription, date: .now)
-        if case .signIn = failure { autoFetchPaused = true }
-        if case .sshKey = failure { autoFetchPaused = true }
+        switch failure {
+        case .signIn, .sshKey, .sshKeyLocked, .hostKeyUnknown, .hostKeyChanged: autoFetchPaused = true
+        default: break
+        }
     }
 
     /// The host of the default remote ("github.com"), for Sign In.

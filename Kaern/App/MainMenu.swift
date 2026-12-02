@@ -20,6 +20,7 @@ enum MainMenu {
         return key
     }
     private static let recentDelegate = RecentMenuDelegate()
+    private static let agentsDelegate = AgentsMenuDelegate()
 
     static func build(showSettings: @escaping () -> Void) -> NSMenu {
         let main = NSMenu()
@@ -133,13 +134,39 @@ enum MainMenu {
                                     title: { repository?.quickLookFile.map { "Quick Look “\($0.name)”" } ?? "Quick Look" }) {
             if let file = repository?.quickLookFile { repository?.quickLook(file) }
         })
-        menu.addItem(MenuAction.item("Show in Finder", enabled: { window?.activeTab != nil }) {
-            if let path = window?.activeTab?.path { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)]) }
+        // The same file in the app it opens in, at its first change (Finder's Open is ⌘↓). Off while text is typed:
+        // ⌘↓ goes to the end of the text there.
+        menu.addItem(MenuAction.item("Open File", key: arrow(NSDownArrowFunctionKey), enabled: { textView == nil && openableFile != nil }, title: {
+            guard let file = openableFile, let url = repository?.existingFile(file.path) else { return "Open File" }
+            return "Open “\(file.name)” in \(OpenIn.app(forFile: url)?.name ?? "Default App")"
+        }) {
+            if let file = openableFile { repository?.open(file.opening) }
         })
-        menu.addItem(MenuAction.item("Open in Terminal", enabled: { window?.activeTab != nil }) {
-            if let path = window?.activeTab?.path { TabBar.openInTerminal(path) }
+        menu.addItem(.separator())
+        // The repository (ScreenOpenIn). ⌥E, ⌥O and ⌥T are off while text is typed, so ⌥ still types é, ø, †.
+        let hasTab = { window?.activeTab != nil && textView == nil }
+        menu.addItem(MenuAction.item("Open in Editor", key: "e", modifiers: [.option], enabled: { hasTab() && OpenIn.editor() != nil },
+                                    title: { "Open in \(OpenIn.editor()?.name ?? "Editor")" }) {
+            if let path = window?.activeTab?.path, let editor = OpenIn.editor() { OpenIn.open(folder: path, in: editor) }
         })
+        menu.addItem(MenuAction.item("Open in Finder", key: "o", modifiers: [.option], enabled: hasTab) {
+            if let path = window?.activeTab?.path { OpenIn.open(folder: path, in: .finder) }
+        })
+        menu.addItem(MenuAction.item("Open in Terminal", key: "t", modifiers: [.option], enabled: hasTab, title: { "Open in \(OpenIn.terminal().name)" }) {
+            if let path = window?.activeTab?.path { OpenIn.openInTerminal(path) }
+        })
+        // The agents the Open menus list (Settings › Open In), filled as it opens.
+        let agents = NSMenuItem(title: "Open in Agent", action: nil, keyEquivalent: "")
+        agents.submenu = NSMenu(title: "Open in Agent")
+        agents.submenu?.delegate = agentsDelegate
+        menu.addItem(agents)
         return menu
+    }
+
+    /// The file Review shows on its own, if it can open: on disk, or a commit's version of it.
+    private static var openableFile: ReviewFile? {
+        guard let repository, let file = repository.quickLookFile, !file.isSubmodule else { return nil }
+        return repository.existingFile(file.path) != nil || file.opening.version != nil ? file : nil
     }
 
     /// The text view being typed in (a field's editor, the description), if any.
@@ -595,6 +622,24 @@ final class MenuAction: NSObject, NSMenuItemValidation {
         if let isChecked { menuItem.state = isChecked() ? .on : .off }
         if let currentTitle { menuItem.title = currentTitle() }
         return isAvailable()
+    }
+}
+
+/// Fills File › Open in Agent when it opens: the agents the Open menus list, for the repository in front, and
+/// Customize Menu… (Settings › Open In).
+final class AgentsMenuDelegate: NSObject, NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let path = AppModel.shared.activeWindow?.model.activeTab?.path
+        for agent in OpenAgents.shown(forFiles: false) {
+            let item = MenuAction.item(agent.name, enabled: { path != nil }) {
+                if let path { OpenAgents.open(agent, at: OpenAgents.Place(folder: path)) }
+            }
+            ContextMenus.noted(item, OpenAgents.note(agent))
+            menu.addItem(ContextMenus.showIcon(item, OpenAgents.icon(agent, 16)))
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(MenuAction.item("Customize Menu…") { SettingsWindowController.shared.show(.openIn) })
     }
 }
 

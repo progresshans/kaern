@@ -1,5 +1,8 @@
 import AppKit
 
+// Started by ssh as its asker (`GitAskpass`): hand the question to the running Kaern, print the answer, end here.
+AskpassClient.runIfAsked()
+
 // Kaern runs on the AppKit app lifecycle: it creates its windows itself from its session file,
 // and its menus are AppKit menus validated against the current window (see `MainMenu`).
 let application = NSApplication.shared

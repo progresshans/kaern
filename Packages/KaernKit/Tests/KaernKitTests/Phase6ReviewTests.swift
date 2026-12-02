@@ -5,7 +5,7 @@ import Testing
 /// The problems the phase-6 review found: Remove… losing ignored files or acting on the wrong
 /// folder, changes left in the stash list after a stop, index undo after folder staging, remote
 /// branches with names a bracket pattern can't match, and long signature reads.
-@Suite("Phase 6 review", .serialized)
+@Suite("Phase 6 review", .serialized, .hangGuard)
 struct Phase6ReviewTests {
     static let runner = RepositoryTests.runner
 
@@ -100,14 +100,19 @@ struct Phase6ReviewTests {
         try await repository.stage(["a.txt"])
 
         // The work is stopped (Cancel): the changes come back staged, though the task is cancelled.
+        let (enteredWork, entry) = AsyncStream<Void>.makeStream()
         let task = Task {
-            try await repository.withChangesStashed(message: "Before Test") {
-                try await Task.sleep(for: .seconds(30))
+            defer { entry.finish() }
+            return try await repository.withChangesStashed(message: "Before Test") {
+                entry.yield(())
+                try await Task.sleep(for: .seconds(300))
                 return .finished
             }
         }
-        // Wait until the changes are in the stash list (the work is sleeping), then stop it.
-        for _ in 0 ..< 100 where (try? await repository.stashes())?.isEmpty != false { try await Task.sleep(for: .milliseconds(50)) }
+        defer { task.cancel() }
+        var iterator = enteredWork.makeAsyncIterator()
+        let entered: Void? = await iterator.next()
+        try #require(entered != nil, "work never started")
         #expect(try await repository.stashes().count == 1)
         task.cancel()
         await #expect(throws: CancellationError.self) { _ = try await task.value }

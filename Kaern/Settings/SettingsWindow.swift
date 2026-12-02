@@ -2,14 +2,14 @@ import AppKit
 import KaernKit
 import SwiftUI
 
-/// Kaern › Settings… (⌘,): General, Accounts, Git, Diff and Advanced as toolbar tabs, like
+/// Kaern › Settings… (⌘,): General, Accounts, Git, Diff, Open In and Advanced as toolbar tabs, like
 /// every Mac app's settings. The window title follows the pane.
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     enum Pane: String, CaseIterable {
-        case general = "General", accounts = "Accounts", git = "Git", diff = "Diff", advanced = "Advanced"
+        case general = "General", accounts = "Accounts", git = "Git", diff = "Diff", openIn = "Open In", advanced = "Advanced"
 
         var symbol: String {
             switch self {
@@ -17,6 +17,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case .accounts: "person.crop.circle"
             case .git: "arrow.triangle.branch"
             case .diff: "rectangle.split.2x1"
+            case .openIn: "arrow.up.forward.app"
             case .advanced: "slider.horizontal.3"
             }
         }
@@ -36,7 +37,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: pane.rawValue)
             tabs.addTabViewItem(item)
         }
-        let window = NSWindow(contentViewController: tabs)
+        let window = AppWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -63,13 +64,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         show(.accounts)
         SettingsRouter.shared.signInHost = host
     }
+
+    /// Open In with its + sheet open (the debug driver's pictures).
+    func showAddOpenItem() {
+        show(.openIn)
+        SettingsRouter.shared.addsOpenItem = true
+    }
 }
 
-/// Asks a pane to do something when the window opens on it (the sign-in sheet).
+/// Asks a pane to do something when the window opens on it (the sign-in sheet, the Open In + sheet).
 @MainActor @Observable
 final class SettingsRouter {
     static let shared = SettingsRouter()
     var signInHost: String?
+    var addsOpenItem = false
 }
 
 // MARK: - Layout
@@ -86,6 +94,7 @@ private struct SettingsPaneView: View {
                 case .accounts: AccountsPane()
                 case .git: GitPane()
                 case .diff: DiffPane()
+                case .openIn: OpenInPane()
                 case .advanced: AdvancedPane()
                 }
             }
@@ -106,7 +115,7 @@ private struct SettingsPaneView: View {
 }
 
 /// `.grid2`: right-aligned labels in a 170 pt column, controls on the right.
-private struct SettingsGrid<Content: View>: View {
+struct SettingsGrid<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -116,7 +125,7 @@ private struct SettingsGrid<Content: View>: View {
     }
 }
 
-private struct SettingsRow<Content: View>: View {
+struct SettingsRow<Content: View>: View {
     let label: String
     @ViewBuilder let content: Content
 
@@ -135,7 +144,7 @@ private struct SettingsRow<Content: View>: View {
 }
 
 /// `.chk`: a checkbox row, 26 pt tall so its text lines up with the row's label.
-private struct Checkbox: View {
+struct Checkbox: View {
     let title: String
     @Binding var isOn: Bool
 
@@ -153,7 +162,7 @@ private struct Checkbox: View {
 }
 
 /// `.hint`: gray help text under a control.
-private struct Hint: View {
+struct Hint: View {
     let text: String
     var strong = false
 
@@ -951,6 +960,7 @@ private struct DiffPane: View {
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffContext, store: .kaern) private var context = 3
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
     @AppStorage(SettingsKey.diffWrap, store: .kaern) private var wraps = true
     @AppStorage(DiffPreferences.ignoreWhitespaceKey, store: .kaern) private var ignoresWhitespace = false
     @AppStorage(SettingsKey.diffFontName, store: .kaern) private var fontName = ""
@@ -979,6 +989,7 @@ private struct DiffPane: View {
                 SettingsRow(label: "Display:") {
                     VStack(alignment: .leading, spacing: 0) {
                         Checkbox("Highlight the changed words in a line", isOn: $words)
+                        Checkbox("Color the code: keywords, strings, comments", isOn: $syntax)
                         Checkbox("Wrap long lines", isOn: $wraps)
                         Checkbox("Ignore whitespace-only changes", isOn: $ignoresWhitespace)
                     }
@@ -1142,6 +1153,7 @@ private struct AdvancedPane: View {
                 if sshAgent != launchSSHAgent {
                     Hint("Applies the next time Kaern opens.")
                 }
+                SavedPassphrasesRow()
             }
             SettingsRow(label: "File changes:") {
                 Checkbox("Refresh as soon as files change on disk", isOn: $watchFiles)
@@ -1230,5 +1242,28 @@ enum Relauncher {
             + (testArguments ?? [])
         try? process.run()
         NSApp.terminate(nil)
+    }
+}
+
+/// Settings › Advanced › SSH: what Kaern does when ssh asks for a key's passphrase, the keys whose passphrase it
+/// remembers in your Keychain (`SSHPassphrases`), and Forget.
+private struct SavedPassphrasesRow: View {
+    @State private var keys: [String] = []
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: z(8)) {
+            Hint(keys.isEmpty
+                 ? "When ssh asks for a key’s passphrase or about a new server, Kaern asks you, and can remember the passphrase in your Keychain."
+                 : "Kaern remembers the passphrase of " + keys.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+                   + " in your Keychain.")
+            if !keys.isEmpty {
+                Button("Forget") {
+                    SSHPassphrases.forgetAll()
+                    keys = SSHPassphrases.keys
+                }
+                .controlSize(.small)
+            }
+        }
+        .onAppear { keys = SSHPassphrases.keys }
     }
 }
