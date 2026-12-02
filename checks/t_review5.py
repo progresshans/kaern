@@ -168,32 +168,27 @@ until(lambda d: not d['phase5']['repositories']['open'], label='the Repositories
 assert any('rebase' in line for line in reflog), 'Pull rebased (the repository\'s pull.rebase)'
 assert len(parents) - 1 == 1 and counts.split() == ['5', '0']
 
-# 5. A first load cut short by switching tabs. The pause between Open and the switch is the step itself (when
-# the user switches away), not a wait for the app: the switch has to arrive while the first `git log` is being
-# read, and looking at the app in between (a dump) moves that moment. A few pauses are tried.
-cut = False
-for delay in (0.15, 0.3, 0.5, 0.8, 0.1, 0.2, 0.4):
-    if tab(full_dump(), 'big-history'):
-        k('close', 'big-history')
-        until(lambda d: tab(d, 'big-history') is None, label='the big-history tab closed')
-        settle(label='quiet before the next try')
-    k('open', BIG, wait=delay)
-    k('activateName', 'powerlens')
-    d = settle(lambda d: active_name(d) == 'powerlens' and tab(d, 'big-history')['phase'] == 'ready', label='powerlens shown again')
-    t = tab(d, 'big-history')
-    stopped = [line for line in d['active'].get('commandLog', []) if 'log --date-order' in line and ' 15 ' in line]
-    print('5. switched away after %.2fs: big-history phase %s, %s commits, stopped logs %d' % (delay, t and t['phase'], t and t['commits'], len(stopped)))
-    if t and t['commits'] == 0 and t['phase'] == 'ready':
-        cut = True
-        break
-if cut:
-    before = tab(full_dump(), 'big-history')['refreshes']
-    k('activateName', 'big-history')
-    d = settle(lambda d: active_name(d) == 'big-history' and d['phase5']['history']['commits'] >= 400, seconds=30, label='history after coming back')
-    x = d['phase5']['history']
-    print('   back on the tab:', x['commits'], 'commits |', x['stream'], '| refreshes', before, '->', tab(d, 'big-history')['refreshes'])
-    assert x['commits'] == 400 and 'finished false' in x['stream']
-else:
-    print('NOTE: the switch never landed inside the first read; the unit test covers the cut read')
+# 5. A first load cut short by switching tabs. The load's first page of history waits (`hold history <folder>`)
+# with its `git log` stream made; the switch to powerlens stops the stream, and once let go the read finds it
+# stopped. A pause between Open and the switch can't aim at that: on a slow Mac it landed while the tab was still
+# opening, which leaves it a background tab with the light status, and its load never came.
+assert tab(full_dump(), 'big-history') is None
+hold_at('history', os.path.realpath(BIG))
+k('open', BIG)
+until(lambda d: active_name(d) == 'big-history' and 'history' in d['driver']['holding'], label='big-history\'s first load waiting to read its history')
+k('activateName', 'powerlens')
+# In the background, the tab has stopped its stream.
+until(lambda d: active_name(d) == 'powerlens' and not tab(d, 'big-history')['visible'], label='big-history in the background')
+k('release', 'history')
+d = settle(lambda d: active_name(d) == 'powerlens' and tab(d, 'big-history')['phase'] == 'ready', label='big-history\'s first load over in the background')
+t = tab(d, 'big-history')
+print('5. switched away while the first load read its history: big-history phase %s, %s commits' % (t['phase'], t['commits']))
+assert t['commits'] == 0, 'the read went on after the switch: %s' % t
+before = t['refreshes']
+k('activateName', 'big-history')
+d = settle(lambda d: active_name(d) == 'big-history' and d['phase5']['history']['commits'] >= 400, seconds=30, label='history after coming back')
+x = d['phase5']['history']
+print('   back on the tab:', x['commits'], 'commits |', x['stream'], '| refreshes', before, '->', tab(d, 'big-history')['refreshes'])
+assert x['commits'] == 400 and 'finished false' in x['stream']
 quit_app()
 print('REVIEW FIXES OK')
