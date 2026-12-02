@@ -238,6 +238,21 @@ nonisolated extension ReversibleStep {
         }
     }
 
+    /// Delete (a tag): ⌘Z makes it again with the object it had; ⌘⇧Z deletes it again while it's still that one.
+    static func deletedTag(name: String, object: String) -> ReversibleStep {
+        let label = "Delete Tag \(name)"
+        return ReversibleStep(label: label) { repository in
+            try await repository.restoreTag(name, object: object)
+            return ReversibleStep(label: label) { repository in
+                guard await repository.resolve("refs/tags/\(name)") == object else {
+                    throw UndoRefusal(message: "The tag \(name) changed since, so Kaern won’t delete it again.")
+                }
+                try await repository.deleteTag(name)
+                return deletedTag(name: name, object: object)
+            }
+        }
+    }
+
     /// Reset Branch to Here. Soft and Mixed keep the changes; Hard stashed them first, and Undo
     /// puts them back after moving the branch back.
     static func reset(label: String, branch: String?, from: String, to: String, mode: GitRepository.ResetMode,
@@ -312,6 +327,18 @@ nonisolated extension ReversibleStep {
             return ReversibleStep(label: label) { repository in
                 let again = try await repository.discardAgain(record, message: message)
                 return discarded(label: label, record: again, message: message)
+            }
+        }
+    }
+
+    /// Restore Version at…: ⌘Z takes the version back while the file is still it, then puts its own changes back;
+    /// ⇧⌘Z restores the version again (keeping whatever the file has by then).
+    static func restoredVersion(label: String, restore: VersionRestore, message: String) -> ReversibleStep {
+        ReversibleStep(label: label) { repository in
+            try await repository.undoRestore(restore)
+            return ReversibleStep(label: label) { repository in
+                let again = try await repository.restoreVersion(of: restore.path, at: restore.commit, message: message)
+                return restoredVersion(label: label, restore: again, message: message)
             }
         }
     }

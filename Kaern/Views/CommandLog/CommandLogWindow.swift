@@ -10,7 +10,7 @@ final class CommandLogWindowController: NSWindowController, NSWindowDelegate {
     private var lights: TrafficLights?
 
     private init() {
-        let window = NSWindow(
+        let window = AppWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -370,11 +370,11 @@ private struct CommandDetail: View {
                         .padding(.top, z(10))
                     HStack(spacing: z(6)) {
                         GhostButton(title: "Copy Command") { copy(record.commandLine, "Copied the command") }
-                        GhostButton(title: "Open in Terminal") {
+                        GhostButton(title: "Open in \(OpenIn.terminal().name)") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(record.commandLine, forType: .string)
-                            TabBar.openInTerminal(record.directory)
-                            flash("Opened Terminal in \(Formatters.abbreviatedPath(record.directory)) · the command is on the clipboard")
+                            OpenIn.openInTerminal(record.directory)
+                            flash("Opened \(OpenIn.terminal().name) in \(Formatters.abbreviatedPath(record.directory)) · the command is on the clipboard")
                         }
                         .disabled(record.directory.isEmpty)
                     }
@@ -391,7 +391,8 @@ private struct CommandDetail: View {
                         meta("Triggered by", record.trigger.map { $0.action + ($0.isBackground ? " (background)" : "") } ?? "Kaern (background)")
                         meta("Exit code", record.status.map { String($0) + (record.wasStopped ? " · stopped" : "") } ?? "—")
                         meta("Git", AppModel.shared.git.map { ($0.version ?? "?") + " · " + $0.url.path(percentEncoded: false) } ?? "—")
-                        meta("Environment", "GIT_TERMINAL_PROMPT=0 · GIT_OPTIONAL_LOCKS=0 · LC_ALL=en_US.UTF-8 · GIT_EDITOR=true")
+                        meta("Environment", "GIT_TERMINAL_PROMPT=0 · GIT_OPTIONAL_LOCKS=0 · LC_ALL=en_US.UTF-8 · GIT_EDITOR=true"
+                             + (record.usedLoginPath ? " · PATH from your login shell" : ""))
                         if record.hasInput { meta("Input", "Sent on standard input (a message or a patch), not kept") }
                     }
                     .padding(.top, z(14))

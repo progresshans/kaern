@@ -42,11 +42,20 @@ nonisolated enum SettingsKey {
     /// Settings › General › Updates › Get beta versions: Sparkle also offers the appcast's beta channel. A beta
     /// starts with it on (UpdateController).
     static let betaUpdates = "KaernBetaUpdates"
+    /// Settings › Open In: the editor (its bundle identifier) the toolbar's Open button, ⌥E and ⌘↓ use.
+    static let openEditor = "KaernOpenEditor"
+    /// Settings › Open In: the terminal (its bundle identifier) ⌥T, Open in Terminal and the agents' commands use.
+    static let openTerminal = "KaernOpenTerminal"
+    /// Settings › Open In: what the Open menus leave out (editors' bundle identifiers, agents' ids), a JSON array.
+    static let openHidden = "KaernOpenHidden"
+    /// Settings › Open In: the agents, apps and links added there (`OpenAgent`s), a JSON array.
+    static let openCustom = "KaernOpenCustom"
     // Accounts
     static let accounts = "KaernAccounts"
     // Diff
     static let diffContext = "KaernDiffContext"
     static let diffWords = "KaernDiffWords"
+    static let diffSyntax = "KaernDiffSyntax"
     static let diffWrap = "KaernDiffWrap"
     /// Repositories (paths) whose Git LFS files download when opened (ScreenMarks › Always Download).
     static let lfsAlwaysDownload = "KaernLFSAlwaysDownload"
@@ -153,6 +162,7 @@ enum AppSettings {
     }
 
     static var diffWords: Bool { store.object(forKey: SettingsKey.diffWords) as? Bool ?? true }
+    static var diffSyntax: Bool { store.object(forKey: SettingsKey.diffSyntax) as? Bool ?? true }
 
     static var usesSSHAgent: Bool { store.object(forKey: SettingsKey.sshAgent) as? Bool ?? true }
     static var watchesFiles: Bool { store.object(forKey: SettingsKey.watchFiles) as? Bool ?? true }

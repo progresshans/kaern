@@ -410,6 +410,11 @@ enum ContextMenus {
             if let release { NSWorkspace.shared.open(release) }
         })
         menu.addItem(.separator())
+        menu.addItem(item("Delete", key: "\u{8}", enabled: idle) { r.from("Tag menu") { r.deleteTag(name) } })
+        menu.addItem(item("Delete Here and on \(remote ?? "origin")…", hint: remote == nil ? "No remote" : nil, enabled: idle && remote != nil) {
+            r.from("Tag menu") { r.deleteTagEverywhere(name) }
+        })
+        menu.addItem(.separator())
         menu.addItem(item("Copy Tag Name") { r.copy(name, toast: "Copied \(name)") })
         return menu
     }
@@ -452,13 +457,9 @@ enum ContextMenus {
         }
         menu.addItem(submenu("Ignore", enabled: idle, items: ignoreItems))
         menu.addItem(.separator())
-        let app = r.defaultAppName(for: path)
-        let exists = r.fileURL(path).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
-        menu.addItem(item("Open in \(app ?? "Default App")", key: String(Character(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)),
-                          enabled: exists && app != nil) { r.open(path: path) })
-        menu.addItem(item("Show in Finder", enabled: exists) {
-            if let url = r.fileURL(path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        })
+        openItems(r.fileOpening(path), r).forEach(menu.addItem)
+        let file = r.existingFile(path)
+        menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
         menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })
         menu.addItem(.separator())
         menu.addItem(item("Show File History", hint: entry.isUntracked ? "Not committed yet" : nil, enabled: !entry.isUntracked) {
@@ -491,20 +492,25 @@ enum ContextMenus {
         return menu
     }
 
-    /// A file in a commit's details: its history from there, blame as of that commit.
+    /// A file in a commit's details: its history from there, blame as of that commit, and the ways to open it. A file
+    /// the commit deleted is blamed and opened as it was before, in the parent (`commitFileOpening`).
     static func commitFileMenu(_ path: String, commit: String, _ r: RepositoryModel) -> NSMenu? {
         let menu = NSMenu(title: path)
         menu.autoenablesItems = false
         let name = (path as NSString).lastPathComponent
         let directory = (path as NSString).deletingLastPathComponent
+        let opening = r.commitFileOpening(path, commit: commit)
+        let version = opening.version ?? (commit, path)
         menu.addItem(header(name, (directory.isEmpty ? "" : directory + "/ · ") + "in \(String(commit.prefix(7)))"))
         menu.addItem(item("Show File History") { r.showFileHistory(path, at: commit) })
-        menu.addItem(item("Blame at \(String(commit.prefix(7)))") { r.showBlame(path, at: commit) })
+        menu.addItem(item("Blame at \(String(version.commit.prefix(7)))") { r.showBlame(version.path, at: version.commit) })
         menu.addItem(.separator())
-        let exists = r.fileURL(path).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
-        menu.addItem(item("Show in Finder", enabled: exists) {
-            if let url = r.fileURL(path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        openItems(opening, r).forEach(menu.addItem)
+        menu.addItem(item("Restore Version at \(String(version.commit.prefix(7)))", enabled: r.activity == nil) {
+            r.from("Commit file menu") { r.restoreVersion(version) }
         })
+        let file = r.existingFile(path)
+        menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
         menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })
         return menu
     }
@@ -663,11 +669,15 @@ enum ContextMenus {
         return menuItem
     }
 
-    /// `.cmh`: what the menu is about — the commit's summary, branch or file — and a second line.
-    static func header(_ title: String, _ subtitle: String) -> NSMenuItem {
+    /// `.cmh`: what the menu is about — the commit's summary, branch or file — and a second line. `textInset` and `rule`:
+    /// where its text starts and its hairline runs, for a menu whose titles don't start at the usual place (one with
+    /// icons, `openHeader`).
+    static func header(_ title: String, _ subtitle: String, textInset: CGFloat = 16,
+                       rule: (leading: CGFloat, trailing: CGFloat) = (10, 10)) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
-        let view = NSHostingView(rootView: MenuHeader(title: title, subtitle: subtitle))
+        let view = NSHostingView(rootView: MenuHeader(title: title, subtitle: subtitle, textInset: textInset,
+                                                      ruleLeading: rule.leading, ruleTrailing: rule.trailing))
         let size = view.fittingSize
         // A fixed width: a wider menu leaves the header at the left, a long summary is cut.
         view.frame = NSRect(x: 0, y: 0, width: min(max(size.width, 220), 320), height: size.height)
@@ -681,6 +691,9 @@ enum ContextMenus {
 private struct MenuHeader: View {
     let title: String
     let subtitle: String
+    var textInset: CGFloat = 16
+    var ruleLeading: CGFloat = 10
+    var ruleTrailing: CGFloat = 10
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -694,9 +707,9 @@ private struct MenuHeader: View {
         .lineLimit(1)
         .truncationMode(.tail)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(EdgeInsets(top: 4, leading: 16, bottom: 7, trailing: 14))
+        .padding(EdgeInsets(top: 4, leading: textInset, bottom: 7, trailing: 14))
         .overlay(alignment: .bottom) {
-            Rectangle().fill(.separator).frame(height: 1).padding(.horizontal, 10)
+            Rectangle().fill(.separator).frame(height: 1).padding(.leading, ruleLeading).padding(.trailing, ruleTrailing)
         }
         .padding(.bottom, 4)
         .fixedSize(horizontal: false, vertical: true)

@@ -58,6 +58,8 @@ public struct GitError: Error, LocalizedError, Sendable, Equatable {
                     && !line.hasPrefix("remote: Compressing")
                     && !line.hasPrefix("remote: Enumerating")
                     && !line.hasPrefix("remote: Total")
+                    // git asked Kaern's asker for HTTPS credentials and it said no (Kaern signs in its own way).
+                    && !line.hasPrefix("unable to read askpass response from ")
             }
         return settingAdviceApart(lines).joined(separator: "\n")
     }
@@ -89,6 +91,18 @@ public struct GitRunner: Sendable {
     /// pointers, and git compares them as they are. `git add` keeps the filters, so staging a
     /// real file at an LFS path fails rather than putting the file into git itself.
     public let isLFSInstalled: Bool
+    /// The login shell's PATH once the app has read it, shared by every copy of this runner (see ``GitSearchPath``).
+    /// `nil`: git runs with the PATH the runner was made with.
+    public var searchPath: GitSearchPath?
+
+    /// Whether `git-lfs` is on the PATH git runs with now: Kaern's own, or the login shell's.
+    public var hasLFS: Bool { isLFSInstalled || searchPath?.providesLFS == true }
+    /// Who answers what ssh asks (a key's passphrase, a new host): Kaern, through ``GitAskpass``. `nil`: nobody, and
+    /// ssh fails where it would ask.
+    public var askpass: GitAskpass?
+    /// How long a stopped git and what it started get to end by themselves, before they are ended by force.
+    /// Long enough for a busy Mac and for a hook that tidies up; short enough for a command that will never end.
+    var stopGrace: Duration = .seconds(10)
 
     public static let defaultExecutableURL = URL(filePath: "/usr/bin/git")
 
@@ -151,10 +165,14 @@ public struct GitRunner: Sendable {
         executableURL: URL = GitRunner.defaultExecutableURL,
         extraEnvironment: [String: String] = [:],
         removedEnvironment: [String] = [],
+        searchPath: GitSearchPath? = nil,
+        askpass: GitAskpass? = nil,
         onCommand: (@Sendable (GitCommandEvent) -> Void)? = nil
     ) {
         _ = GitRunner.ignoreSIGPIPE
         self.executableURL = executableURL
+        self.searchPath = searchPath
+        self.askpass = askpass
         self.onCommand = onCommand
 
         var env = ProcessInfo.processInfo.environment
@@ -205,8 +223,19 @@ public struct GitRunner: Sendable {
         environment extra: [String: String] = [:],
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> GitOutput {
+        var environment = extra.isEmpty ? self.environment : self.environment.merging(extra) { _, new in new }
+        let subcommand = GitRunner.subcommand(of: arguments)
+        // The login shell's PATH first, as in Terminal; a command that can start a hook waits while it's being read.
+        var usedLoginPath = false
+        if let searchPath, let login = await searchPath.folders(waiting: GitSearchPath.waits(for: arguments)) {
+            environment["PATH"] = GitSearchPath.merged(login, before: environment["PATH"])
+            usedLoginPath = true
+        }
+        if let askpass {
+            environment.merge(askpass.environment(trigger: GitCommandTrigger.current, directory: directory)) { _, new in new }
+        }
         let start = ContinuousClock.now
-        let lfsArguments = isLFSInstalled || GitRunner.subcommand(of: arguments) == "add" ? [] : GitRunner.lfsFiltersOff
+        let lfsArguments = hasLFS || subcommand == "add" ? [] : GitRunner.lfsFiltersOff
         let onCommand = onCommand
         var record = onCommand.map { _ in
             GitCommandRecord(
@@ -214,7 +243,8 @@ public struct GitRunner: Sendable {
                 directory: directory?.path(percentEncoded: false) ?? "",
                 trigger: GitCommandTrigger.current,
                 started: Date(),
-                hasInput: input != nil
+                hasInput: input != nil,
+                usedLoginPath: usedLoginPath
             )
         }
         // A task that asked for progress (Activity's bars) hears every progress line too.
@@ -236,15 +266,19 @@ public struct GitRunner: Sendable {
             progress = onProgress
         }
         let launched = record
+        let deferredStop = GitCommandHandle.deferredStop
         let result = try await GitRunner.execute(
             executableURL: executableURL,
             arguments: GitRunner.baseArguments + lfsArguments + arguments,
             directory: directory,
-            environment: extra.isEmpty ? environment : environment.merging(extra) { _, new in new },
+            environment: environment,
             input: input,
+            stopGrace: stopGrace,
             onProgress: progress,
             onLaunch: { stop in
-                if let onCommand, let launched { onCommand(.started(launched, stop: GitCommandHandle(stop))) }
+                if let onCommand, let launched {
+                    onCommand(.started(launched, stop: deferredStop ?? GitCommandHandle(stop)))
+                }
             }
         )
         let output = result.output
@@ -289,19 +323,90 @@ public struct GitRunner: Sendable {
 
     private final class ProcessBox: @unchecked Sendable {
         let process: Process
+        private let grace: Duration
         private let stopped = Mutex(false)
-        init(_ process: Process) { self.process = process }
+        /// git's process group, once a stop has signalled it. Foundation starts git as the leader of a group
+        /// of its own, and what git starts stays in that group unless it leaves it.
+        private let group = Mutex<pid_t?>(nil)
+        private let forceIsDue = Mutex(false)
+        init(_ process: Process, grace: Duration) {
+            self.process = process
+            self.grace = grace
+        }
         var wasStopped: Bool { stopped.withLock { $0 } }
 
-        /// Ends git and everything it started (a hook and the tools it runs), so the pipes close.
+        /// Ends git and everything it started (a hook and the tools it runs), so the pipes close. It asks them
+        /// to end (SIGTERM); what is still there after `grace` is ended by force (SIGKILL).
         func terminate() {
             stopped.withLock { $0 = true }
             guard process.isRunning else { return }
-            let pid = process.processIdentifier
-            for child in ProcessBox.descendants(of: pid) {
-                kill(child, SIGTERM)
+            send(SIGTERM)
+            guard forceIsDue.withLock({ due in defer { due = true }; return !due }) else { return }
+            let (seconds, attoseconds) = grace.components
+            let wait = Double(seconds) + Double(attoseconds) * 1e-18
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) {
+                // A hook may refuse to end, and so can git: a SIGTERM that arrives just as git 2.54 sets up
+                // to pass signals on to what it started leaves it spinning, without end.
+                if self.process.isRunning {
+                    self.send(SIGKILL)
+                } else {
+                    self.endWhatIsLeft(with: SIGKILL)
+                }
             }
-            process.terminate()
+        }
+
+        /// Signals git, while it runs, and everything it started.
+        private func send(_ signal: Int32) {
+            guard process.isRunning else { return }
+            let pid = process.processIdentifier
+            // A git that runs has an ID above 1. Checked all the same, since the signals below go by it: as a
+            // process ID, 0 stands for this app's own group, and what's under 0 or 1 is everything on the Mac.
+            guard pid > 1 else { return }
+            // One signal for git's group reaches everything in it at once. Listing what git started and
+            // signalling each misses what git starts in between.
+            if getpgid(pid) == pid {
+                group.withLock { $0 = pid }
+                kill(-pid, signal)
+            }
+            // What left the group but is still under git. And everything, should git ever not lead a group
+            // of its own: its group would then be this app's, which a stop must never signal.
+            for child in ProcessBox.descendants(of: pid) {
+                kill(child, signal)
+            }
+            kill(pid, signal)
+        }
+
+        /// Once a stopped git has exited: ends what it was starting when the stop came. A signal that reaches
+        /// git while it starts a child ends git only after that, and the child, born after the signal, never
+        /// got it. It is in git's group all the same.
+        func endWhatIsLeftAfterExit() {
+            endWhatIsLeft(with: SIGTERM)
+            // And again, twice. What was only just born can miss a signal: a shell's child still has the
+            // shell's trap for a moment, and takes the signal as the shell would.
+            for delay in [0.2, 1.0] {
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) {
+                    self.endWhatIsLeft(with: SIGTERM)
+                }
+            }
+        }
+
+        /// Signals what is still in the group of a git that has exited.
+        private func endWhatIsLeft(with signal: Int32) {
+            guard let group = group.withLock({ $0 }) else { return }
+            var buffer = [pid_t](repeating: 0, count: 256)
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                proc_listpgrppids(group, bytes.baseAddress, Int32(bytes.count))
+            }
+            let members = buffer.prefix(max(0, Int(count))).filter { $0 > 0 }
+            // With nothing left the group is gone, and its number is free for another from here on. And git
+            // has exited, so a process with its ID is another one, given the ID since: that group is its own.
+            guard !members.isEmpty, !members.contains(group) else {
+                self.group.withLock { $0 = nil }
+                return
+            }
+            for member in members {
+                kill(member, signal)
+            }
         }
 
         private static func descendants(of pid: pid_t) -> [pid_t] {
@@ -334,6 +439,7 @@ public struct GitRunner: Sendable {
         directory: URL?,
         environment: [String: String],
         input: Data?,
+        stopGrace: Duration,
         onProgress: (@Sendable (String) -> Void)?,
         onLaunch: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
     ) async throws -> Execution {
@@ -356,7 +462,7 @@ public struct GitRunner: Sendable {
             process.standardInput = FileHandle.nullDevice
         }
 
-        let box = ProcessBox(process)
+        let box = ProcessBox(process, grace: stopGrace)
         let collector = Collector()
         let outHandle = stdoutPipe.fileHandleForReading
         let errHandle = stderrPipe.fileHandleForReading
@@ -370,6 +476,7 @@ public struct GitRunner: Sendable {
                 let resumed = Mutex(false)
                 process.terminationHandler = { finished in
                     let status = finished.terminationStatus
+                    if box.wasStopped { box.endWhatIsLeftAfterExit() }
                     let finish: @Sendable () -> Void = {
                         guard resumed.withLock({ done in defer { done = true }; return !done }) else { return }
                         let out = collector.stdout.withLock { $0 }

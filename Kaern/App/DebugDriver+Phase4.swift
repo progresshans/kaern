@@ -11,17 +11,17 @@ extension DebugDriver {
         "undoPop", "openStash", "closeScreen", "stashBranch", "renameStash", "sheet", "sheetName", "sheetSubmit", "sheetClose", "finishFeature",
         "irAction", "irMove", "irStart", "irBase", "squash", "type",
         "history", "blame", "historySelect", "blameFocus", "blameBefore", "exploreMode", "blameOption", "showInHistory",
-        "autoFetchNow", "fetchAll", "activity", "fakeFailure", "signInSheet", "quickOpen",
+        "autoFetchNow", "fetchAll", "activity", "fakeFailure", "signInSheet", "openInSheet", "quickOpen",
     ]
 
     func phase4(_ command: String, _ args: [String]) {
         switch command {
         case "settings":
-            // settings <General|Accounts|Git|Diff|Advanced> | settings close
+            // settings <General|Accounts|Git|Diff|Open In|Advanced> | settings close
             if args.first == "close" {
                 SettingsWindowController.shared.window?.close()
             } else {
-                let pane = SettingsWindowController.Pane(rawValue: args.first ?? "General") ?? .general
+                let pane = SettingsWindowController.Pane(rawValue: args.isEmpty ? "General" : args.joined(separator: " ")) ?? .general
                 SettingsWindowController.shared.show(pane)
             }
             return
@@ -53,6 +53,10 @@ extension DebugDriver {
             return
         case "signInSheet":
             SettingsWindowController.shared.showSignIn(host: args.first ?? "github.com")
+            return
+        case "openInSheet":
+            // openInSheet — Settings › Open In with its + sheet open (Add to the Open Menus).
+            SettingsWindowController.shared.showAddOpenItem()
             return
         case "fakeAccount":
             // fakeAccount <login> <host> [Full Name] — shows an account without a token (Accounts pane).

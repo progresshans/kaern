@@ -4,7 +4,7 @@ import Testing
 @testable import KaernKit
 
 /// Runs real git commands against throwaway repositories in the temporary directory.
-@Suite("Repository (integration)")
+@Suite("Repository (integration)", .hangGuard)
 struct RepositoryTests {
     /// Isolated from the user's global config (signing, hooks, aliases) so results are predictable.
     static let runner = GitRunner(extraEnvironment: [
@@ -288,4 +288,80 @@ final class LockedLines: Sendable {
     private let lines = Mutex<[String]>([])
     func append(_ line: String) { lines.withLock { $0.append(line) } }
     var count: Int { lines.withLock { $0.count } }
+}
+
+/// Git and its hooks find programs on the login shell's PATH once the app has it, as in Terminal.
+@Suite("The login shell's PATH (integration)", .hangGuard)
+struct SearchPathTests {
+    @Test func aHookFindsAProgramOnlyTheLoginShellHas() async throws {
+        let tools = FileManager.default.temporaryDirectory.appending(path: "kaern-tools-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tools) }
+        let tool = tools.appending(path: "kaern-hook-tool")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path(percentEncoded: false))
+
+        let searchPath = GitSearchPath()
+        var runner = RepositoryTests.runner
+        runner.searchPath = searchPath
+        let url = FileManager.default.temporaryDirectory.appending(path: "kaern-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let repository = try await GitRepository.initialize(at: url, defaultBranch: "main", runner: runner)
+        defer { TestRepositories.remove(repository) }
+        try repository.write("#!/bin/sh\nkaern-hook-tool\n", to: ".git/hooks/pre-commit")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                              ofItemAtPath: url.appending(path: ".git/hooks/pre-commit").path(percentEncoded: false))
+        try repository.write("a\n", to: "a.txt")
+        try await repository.stageAll()
+
+        // Kaern's own PATH: the hook can't find the tool.
+        await #expect(throws: GitError.self) { try await repository.commit(message: "first", amend: false) }
+
+        // While the app reads the login shell's PATH, a commit waits for it, then the hook finds the tool.
+        searchPath.expect()
+        let answer = Task {
+            try await Task.sleep(for: .milliseconds(300))
+            searchPath.provide(tools.path(percentEncoded: false) + ":/usr/bin:/bin")
+        }
+        try await repository.commit(message: "first", amend: false)
+        try await answer.value
+        #expect(try await repository.git(["log", "-1", "--format=%s"]).text.trimmingCharacters(in: .whitespacesAndNewlines) == "first")
+
+        // A command that runs no hook doesn't wait; the folders come first in its PATH, Kaern's after.
+        let merged = GitSearchPath.merged(["/a", "/b"], before: "/b:/c::/a")
+        #expect(merged == "/a:/b:/c")
+    }
+
+    /// Reading a repository waits for nothing: its worktrees are listed on every first load, while the app may
+    /// still be reading the login shell's PATH.
+    @Test func onlyCommandsThatStartHooksWait() async throws {
+        #expect(GitSearchPath.waits(for: ["commit", "-m", "x"]))
+        #expect(GitSearchPath.waits(for: ["-c", "core.hooksPath=/dev/null", "switch", "main"]))
+        #expect(GitSearchPath.waits(for: ["worktree", "add", "--detach", "/tmp/a", "HEAD"]))
+        #expect(!GitSearchPath.waits(for: ["worktree", "list", "--porcelain"]))
+        #expect(!GitSearchPath.waits(for: ["worktree", "remove", "/tmp/a"]))
+        #expect(!GitSearchPath.waits(for: ["status", "--porcelain=v2"]))
+        #expect(!GitSearchPath.waits(for: ["log", "--format=%H", "worktree"]))
+        #expect(!GitSearchPath.waits(for: []))
+
+        // The login shell hasn't answered: a repository's worktrees are listed all the same.
+        let searchPath = GitSearchPath()
+        searchPath.expect()
+        var runner = RepositoryTests.runner
+        runner.searchPath = searchPath
+        let url = FileManager.default.temporaryDirectory.appending(path: "kaern-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let repository = try await GitRepository.initialize(at: url, defaultBranch: "main", runner: runner)
+        defer { TestRepositories.remove(repository) }
+        #expect(await repository.worktrees().count == 1)
+        searchPath.provide(nil)
+    }
+
+    @Test func nothingChangesWhenTheLoginShellCantBeRead() async throws {
+        let searchPath = GitSearchPath()
+        searchPath.expect()
+        searchPath.provide(nil)
+        #expect(await searchPath.folders(waiting: true) == nil)
+        #expect(searchPath.applied(to: ["PATH": "/usr/bin"]) == ["PATH": "/usr/bin"])
+    }
 }

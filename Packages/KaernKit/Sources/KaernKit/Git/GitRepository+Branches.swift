@@ -32,6 +32,17 @@ extension GitRepository {
         try await git(["push", "--progress", remote, "refs/tags/\(name)"], onProgress: onProgress)
     }
 
+    /// `git push <remote> --delete refs/tags/<name>`, the tag named in full so a branch with its name stays. False
+    /// when the remote has no such tag: there was nothing to delete there. The remote is asked first (`ls-remote`),
+    /// because a push deleting a ref the remote doesn't have succeeds all the same.
+    @discardableResult
+    public func deleteRemoteTag(_ name: String, on remote: String, onProgress: (@Sendable (String) -> Void)? = nil) async throws -> Bool {
+        let advertised = try await git(["ls-remote", "--tags", remote, "refs/tags/\(name)"]).text
+        guard !advertised.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        try await git(["push", "--progress", remote, "--delete", "refs/tags/\(name)"], onProgress: onProgress)
+        return true
+    }
+
     /// Checks a new tag name with `git check-ref-format`.
     public func isValidTagName(_ name: String) async -> Bool {
         guard !name.isEmpty, let output = try? await git(["check-ref-format", "refs/tags/\(name)"], accepted: [0, 1, 128]) else {

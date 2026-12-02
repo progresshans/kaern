@@ -1,5 +1,14 @@
 import Foundation
+import Testing
 @testable import KaernKit
+
+extension Trait where Self == TimeLimitTrait {
+    /// On every suite, for each of its tests: one that never ends fails by name after ten minutes, and the others go
+    /// on. Without it the whole run waits for CI's limit on the job, and the log doesn't say which test it was.
+    /// It says nothing about speed. Ten minutes is twice the five a test takes when the stop it checks ends nothing,
+    /// so that test still fails on its own check, and far more than any test takes on a busy CI Mac.
+    static var hangGuard: Self { .timeLimit(.minutes(10)) }
+}
 
 /// Throwaway repositories for integration tests, isolated from the user's git config.
 enum TestRepositories {
@@ -13,6 +22,19 @@ enum TestRepositories {
 
     static func remove(_ repository: GitRepository) {
         try? FileManager.default.removeItem(at: repository.root)
+    }
+}
+
+/// Waits until `condition` holds, looking every 20 ms, for something that happens in its own time (git starting, a
+/// stopped git exiting). Check the condition afterwards: the limit only keeps a test whose event never comes from
+/// hanging. It says nothing about speed, and is far longer than the event takes on a busy CI Mac, where a test
+/// takes ten times as long as here.
+func waitUntil(limit: Duration = .seconds(60), _ condition: () async throws -> Bool) async throws {
+    let clock = ContinuousClock()
+    let end = clock.now + limit
+    while clock.now < end {
+        if try await condition() { return }
+        try await Task.sleep(for: .milliseconds(20))
     }
 }
 

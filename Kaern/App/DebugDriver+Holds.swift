@@ -14,6 +14,8 @@ import Foundation
 ///                       (the conflict editor opening after a stop on conflicts)
 ///     hold lineStats    the next read of the line counts waits once git has answered, before they're
 ///                       shown (that one only: reads after it go on)
+///     hold history      a first load's history waits before it reads its first page, its `git log`
+///                       stream made (a switch to another tab meanwhile stops it: the read is cut)
 ///     release [point]   what waits there goes on, and the point isn't held anymore
 ///                       (every point when none is named)
 ///     refresh           a full refresh of the shown repository, as when Kaern becomes active
@@ -54,7 +56,7 @@ extension DebugDriver {
 extension RepositoryModel {
     /// Where the debug driver can make a refresh wait (`hold <point>`).
     enum DebugHold: String, CaseIterable {
-        case status, decide, statusNow, decideNow, lineStats
+        case status, decide, statusNow, decideNow, lineStats, history
     }
 
     /// Waits while the debug driver holds `point`; returns at once when it doesn't.

@@ -91,6 +91,8 @@ final class AppModel {
             runner = GitRunner(executableURL: resolution.url,
                                extraEnvironment: testEnvironment,
                                removedEnvironment: launchUsesSSHAgent ? [] : ["SSH_AUTH_SOCK"],
+                               searchPath: LoginPath.searchPath,
+                               askpass: AskpassServer.shared.start(),
                                onCommand: { CommandLog.receive($0) })
             Self.log.info("Using git at \(resolution.url.path(percentEncoded: false), privacy: .public) (\(resolution.source.rawValue, privacy: .public)), version \(resolution.version ?? "unknown", privacy: .public)")
             startRepositories()
@@ -113,6 +115,8 @@ final class AppModel {
         // Without the file watcher (Settings › Advanced), coming back to Kaern refreshes.
         center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                // An editor or a terminal may have been installed or removed meanwhile (OpenIn).
+                OpenIn.refresh()
                 guard let self, !AppSettings.watchesFiles else { return }
                 for model in self.repositories.values where model.isVisible { model.refreshAfterActivation() }
             }
