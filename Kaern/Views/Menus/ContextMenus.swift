@@ -410,6 +410,11 @@ enum ContextMenus {
             if let release { NSWorkspace.shared.open(release) }
         })
         menu.addItem(.separator())
+        menu.addItem(item("Delete", key: "\u{8}", enabled: idle) { r.from("Tag menu") { r.deleteTag(name) } })
+        menu.addItem(item("Delete Here and on \(remote ?? "origin")…", hint: remote == nil ? "No remote" : nil, enabled: idle && remote != nil) {
+            r.from("Tag menu") { r.deleteTagEverywhere(name) }
+        })
+        menu.addItem(.separator())
         menu.addItem(item("Copy Tag Name") { r.copy(name, toast: "Copied \(name)") })
         return menu
     }
@@ -501,6 +506,9 @@ enum ContextMenus {
         menu.addItem(item("Blame at \(String(version.commit.prefix(7)))") { r.showBlame(version.path, at: version.commit) })
         menu.addItem(.separator())
         openItems(opening, r).forEach(menu.addItem)
+        menu.addItem(item("Restore Version at \(String(version.commit.prefix(7)))", enabled: r.activity == nil) {
+            r.from("Commit file menu") { r.restoreVersion(version) }
+        })
         let file = r.existingFile(path)
         menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
         menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })

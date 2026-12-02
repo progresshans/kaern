@@ -391,7 +391,8 @@ private struct CommandDetail: View {
                         meta("Triggered by", record.trigger.map { $0.action + ($0.isBackground ? " (background)" : "") } ?? "Kaern (background)")
                         meta("Exit code", record.status.map { String($0) + (record.wasStopped ? " · stopped" : "") } ?? "—")
                         meta("Git", AppModel.shared.git.map { ($0.version ?? "?") + " · " + $0.url.path(percentEncoded: false) } ?? "—")
-                        meta("Environment", "GIT_TERMINAL_PROMPT=0 · GIT_OPTIONAL_LOCKS=0 · LC_ALL=en_US.UTF-8 · GIT_EDITOR=true")
+                        meta("Environment", "GIT_TERMINAL_PROMPT=0 · GIT_OPTIONAL_LOCKS=0 · LC_ALL=en_US.UTF-8 · GIT_EDITOR=true"
+                             + (record.usedLoginPath ? " · PATH from your login shell" : ""))
                         if record.hasInput { meta("Input", "Sent on standard input (a message or a patch), not kept") }
                     }
                     .padding(.top, z(14))

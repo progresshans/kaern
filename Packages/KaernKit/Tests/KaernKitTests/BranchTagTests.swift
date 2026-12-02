@@ -43,6 +43,37 @@ struct BranchTagTests {
         #expect(after.tags.map(\.name) == ["v1.0.1"])
     }
 
+    @Test func deletesATagHereAndOnTheRemoteAndBringsItBack() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        try repository.write("a\n", to: "a.txt")
+        let head = try await repository.commitAll("base")
+        let remote = FileManager.default.temporaryDirectory.appending(path: "kaern-remote-\(UUID().uuidString).git")
+        defer { try? FileManager.default.removeItem(at: remote) }
+        try await RepositoryTests.runner.run(["init", "-q", "--bare", "-b", "main", remote.path(percentEncoded: false)], in: nil)
+        try await repository.addRemote("origin", url: remote.path(percentEncoded: false))
+        try await repository.createTag("v1.0", at: head, message: "One")
+        try await repository.pushTag("v1.0", to: "origin")
+        // A branch with the tag's name on the remote: deleting the tag leaves it.
+        try await repository.git(["push", "-q", "origin", "\(head):refs/heads/v1.0"])
+
+        // Here: deleted, then made again from its object, still annotated (what ⌘Z does).
+        let object = try #require(await repository.resolve("refs/tags/v1.0"))
+        try await repository.deleteTag("v1.0")
+        #expect(await repository.resolve("refs/tags/v1.0") == nil)
+        try await repository.restoreTag("v1.0", object: object)
+        #expect(await repository.resolve("refs/tags/v1.0") == object)
+        #expect(try await repository.git(["cat-file", "-t", "v1.0"]).text.trimmingCharacters(in: .whitespacesAndNewlines) == "tag")
+
+        // On the remote.
+        #expect(try await repository.deleteRemoteTag("v1.0", on: "origin"))
+        let left = try await repository.git(["ls-remote", "origin"]).text
+        #expect(!left.contains("refs/tags/v1.0"))
+        #expect(left.contains("refs/heads/v1.0"))
+        // Not there any more: nothing to delete, not a failure.
+        #expect(try await repository.deleteRemoteTag("v1.0", on: "origin") == false)
+    }
+
     @Test func listsTagsNewestFirstWithDates() async throws {
         let repository = try await TestRepositories.make()
         defer { TestRepositories.remove(repository) }

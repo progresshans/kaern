@@ -960,6 +960,7 @@ private struct DiffPane: View {
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffContext, store: .kaern) private var context = 3
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
+    @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
     @AppStorage(SettingsKey.diffWrap, store: .kaern) private var wraps = true
     @AppStorage(DiffPreferences.ignoreWhitespaceKey, store: .kaern) private var ignoresWhitespace = false
     @AppStorage(SettingsKey.diffFontName, store: .kaern) private var fontName = ""
@@ -988,6 +989,7 @@ private struct DiffPane: View {
                 SettingsRow(label: "Display:") {
                     VStack(alignment: .leading, spacing: 0) {
                         Checkbox("Highlight the changed words in a line", isOn: $words)
+                        Checkbox("Color the code: keywords, strings, comments", isOn: $syntax)
                         Checkbox("Wrap long lines", isOn: $wraps)
                         Checkbox("Ignore whitespace-only changes", isOn: $ignoresWhitespace)
                     }
@@ -1151,6 +1153,7 @@ private struct AdvancedPane: View {
                 if sshAgent != launchSSHAgent {
                     Hint("Applies the next time Kaern opens.")
                 }
+                SavedPassphrasesRow()
             }
             SettingsRow(label: "File changes:") {
                 Checkbox("Refresh as soon as files change on disk", isOn: $watchFiles)
@@ -1239,5 +1242,28 @@ enum Relauncher {
             + (testArguments ?? [])
         try? process.run()
         NSApp.terminate(nil)
+    }
+}
+
+/// Settings › Advanced › SSH: what Kaern does when ssh asks for a key's passphrase, the keys whose passphrase it
+/// remembers in your Keychain (`SSHPassphrases`), and Forget.
+private struct SavedPassphrasesRow: View {
+    @State private var keys: [String] = []
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: z(8)) {
+            Hint(keys.isEmpty
+                 ? "When ssh asks for a key’s passphrase or about a new server, Kaern asks you, and can remember the passphrase in your Keychain."
+                 : "Kaern remembers the passphrase of " + keys.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+                   + " in your Keychain.")
+            if !keys.isEmpty {
+                Button("Forget") {
+                    SSHPassphrases.forgetAll()
+                    keys = SSHPassphrases.keys
+                }
+                .controlSize(.small)
+            }
+        }
+        .onAppear { keys = SSHPassphrases.keys }
     }
 }

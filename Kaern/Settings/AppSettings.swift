@@ -55,6 +55,7 @@ nonisolated enum SettingsKey {
     // Diff
     static let diffContext = "KaernDiffContext"
     static let diffWords = "KaernDiffWords"
+    static let diffSyntax = "KaernDiffSyntax"
     static let diffWrap = "KaernDiffWrap"
     /// Repositories (paths) whose Git LFS files download when opened (ScreenMarks › Always Download).
     static let lfsAlwaysDownload = "KaernLFSAlwaysDownload"
@@ -161,6 +162,7 @@ enum AppSettings {
     }
 
     static var diffWords: Bool { store.object(forKey: SettingsKey.diffWords) as? Bool ?? true }
+    static var diffSyntax: Bool { store.object(forKey: SettingsKey.diffSyntax) as? Bool ?? true }
 
     static var usesSSHAgent: Bool { store.object(forKey: SettingsKey.sshAgent) as? Bool ?? true }
     static var watchesFiles: Bool { store.object(forKey: SettingsKey.watchFiles) as? Bool ?? true }

@@ -189,10 +189,15 @@ final class DebugDriver {
             holds(command, args)
         case _ where DebugDriver.frameCommands.contains(command):
             frames(command, args)
+        case _ where DebugDriver.askpassCommands.contains(command):
+            askpassCommand(command, args)
         case "sidebar":
             window?.showsSidebar = args.first != "off"
         case "details":
             window?.showsDetails = args.first != "off"
+        case "loginPath":
+            // The login shell's PATH a check held back arrives (`-KaernLoginPathHeld YES`).
+            LoginPath.provideHeld()
         case "pane":
             // pane sidebar|panel|drawer|list <size> — keeps that size, as a drag does (0: the board's).
             let keys = ["sidebar": PaneSizes.sidebarKey, "panel": PaneSizes.panelKey, "drawer": PaneSizes.drawerKey, "list": PaneSizes.listKey]
@@ -266,6 +271,12 @@ final class DebugDriver {
                 if rest.contains("shift") { flags.insert(.shift) }
                 if rest.contains("option") { flags.insert(.option) }
                 click(at: CGPoint(x: x, y: y), count: rest.first.flatMap { Int($0) } ?? 1, flags: flags)
+            }
+        case "mouseDown", "mouseUp":
+            // mouseDown x y | mouseUp x y — half a click each (window points, top-left origin): a button held down,
+            // then let go of somewhere else.
+            if args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) {
+                mouse(command == "mouseDown" ? .leftMouseDown : .leftMouseUp, at: CGPoint(x: x, y: y))
             }
         case "drag":
             // drag x1 y1 x2 y2 [sequence reply-file]. A retry only acknowledges the same drag.
@@ -1188,6 +1199,7 @@ final class DebugDriver {
             "recent": app.recent.map(\.name),
             "phase5": phase5Dump(window),
             "phase6": phase6Dump(window),
+            "askpass": askpassDump(),
             // The global git config and credential helpers git sees (TestSession).
             "gitConfigEnvironment": (app.runner?.environment ?? [:]).filter { $0.key.hasPrefix("GIT_CONFIG") },
             // Kaern's settings as this instance reads them: launch arguments over its own store.
@@ -1226,6 +1238,8 @@ final class DebugDriver {
             "lastCommand": entries.last?.id.uuidString ?? "",
             "commandCount": entries.count,
             "fetchingAll": AutoFetcher.shared.isFetchingAll,
+            // The login shell's PATH hasn't come yet (a check holds it back).
+            "loginPathHeld": LoginPath.isHeld,
             // Popovers, menus, Settings, the Command Log…: what is on screen besides the main windows.
             "visibleWindows": NSApp.windows.filter(\.isVisible).map { "\(type(of: $0)) \($0.title)" },
             "firstResponder": responder.map { String(describing: type(of: $0)) } ?? "",

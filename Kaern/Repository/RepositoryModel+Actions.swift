@@ -441,6 +441,33 @@ extension RepositoryModel {
         }
     }
 
+    /// Delete: the tag goes here, and ⌘Z makes it again with the object it had (an annotated tag keeps its message
+    /// and signature). A remote keeps its copy: a fetch brings it back while the remote has it.
+    func deleteTag(_ name: String) {
+        perform(.working("Deleting \(name)…"), trigger: "Delete Tag \(name)") { [weak self] repository in
+            guard let object = await repository.resolve("refs/tags/\(name)") else { return }
+            try await repository.deleteTag(name)
+            self?.record(.deletedTag(name: name, object: object), toast: "Deleted \(name) · ⌘Z brings it back")
+        }
+    }
+
+    /// Delete Here and on origin…: asks first, a remote can't be undone. A tag the remote doesn't have goes here only.
+    func deleteTagEverywhere(_ name: String) {
+        guard let remote = defaultRemote else { return }
+        confirmation = Confirmation(
+            title: "Delete \(name) here and on \(remote)?",
+            message: "The tag is removed for everyone who uses \(remote). Kaern can’t undo changes on a remote.",
+            confirmTitle: "Delete",
+            confirm: { [weak self] in
+                self?.perform(.network("Deleting \(name)…"), trigger: "Delete Tag \(name)") { [weak self] repository in
+                    let wasThere = try await repository.deleteRemoteTag(name, on: remote)
+                    if await repository.resolve("refs/tags/\(name)") != nil { try await repository.deleteTag(name) }
+                    self?.showToast(wasThere ? "Deleted \(name) here and on \(remote)" : "Deleted \(name) · \(remote) didn’t have it")
+                }
+            }
+        )
+    }
+
     /// Records a branch move; when the uncommitted changes had to stay in the stash list, the
     /// toast says so and ⌘Z brings them back too.
     func recordMove(label: String, branch: String?, from: String, to: String, kept: String?, toast: String?) {
@@ -472,14 +499,27 @@ extension RepositoryModel {
     func discard(_ entries: [StatusEntry], keepingStaged: Bool) {
         guard !entries.isEmpty else { return }
         let paths = Array(Set(entries.flatMap { [$0.originalPath, $0.path].compactMap { $0 } })).sorted()
-        let untracked = entries.filter(\.isUntracked).map(\.path)
         let name = entries.count == 1 ? (entries[0].path as NSString).lastPathComponent : Formatters.count(entries.count, "file", "files")
         let label = entries.count == 1 ? "Discard ‘\(name)’" : "Discard \(name)"
         let message = "Before discarding " + (entries.count == 1 ? name : Formatters.count(entries.count, "file", "files"))
         perform(.working("Discarding \(name)…"), trigger: keepingStaged ? "Discard Unstaged Changes" : "Discard Changes") { [weak self] repository in
-            let record = try await repository.discard(paths: paths, untracked: untracked, keepingStaged: keepingStaged, message: message)
+            let record = try await repository.discard(paths: paths, keepingStaged: keepingStaged, message: message)
             self?.record(.discarded(label: label, record: record, message: message),
                          toast: "Discarded changes to \(name) · Kaern kept a copy in Stashes")
+        }
+    }
+
+    /// Restore Version at…: the file as that version has it, in the working copy and unstaged (what's staged is
+    /// HEAD's). Its own changes go to Stashes first, as Discard keeps them, and ⌘Z puts the file back as it was.
+    func restoreVersion(_ version: (commit: String, path: String)) {
+        let name = (version.path as NSString).lastPathComponent
+        let short = String(version.commit.prefix(7))
+        let label = "Restore ‘\(name)’"
+        let message = "Before restoring \(name) from \(short)"
+        perform(.working("Restoring \(name)…"), trigger: "Restore Version at \(short)") { [weak self] repository in
+            let restore = try await repository.restoreVersion(of: version.path, at: version.commit, message: message)
+            self?.record(.restoredVersion(label: label, restore: restore, message: message),
+                         toast: "Restored \(name) from \(short)" + (restore.record == nil ? "" : " · Kaern kept your changes in Stashes"))
         }
     }
 
