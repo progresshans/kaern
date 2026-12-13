@@ -4,6 +4,11 @@ What changed in each version of Kaern. A version's section is what its update wi
 
 ## [Unreleased]
 
+### Fixed
+
+- The toolbar and status bar stay visible when a conflict or search bar appears, even with long lists of
+  branches or changed files. In short windows, scroll the sidebar or file panel to reach the remaining controls.
+
 ## [1.0.2] - 2026-12-02
 
 Open in your editor, an agent or a terminal, colored code in diffs, ssh's questions in a window, deleting tags and

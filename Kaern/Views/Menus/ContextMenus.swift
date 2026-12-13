@@ -32,7 +32,7 @@ final class ContextMenuTracker {
         let target: ContextTarget
     }
 
-    @ObservationIgnored private var frames: [UUID: (target: ContextTarget, frame: CGRect, clip: UUID?)] = [:]
+    @ObservationIgnored private var frames: [UUID: (target: ContextTarget, frame: CGRect, clips: [UUID])] = [:]
     /// The visible frames of scroll views: a row scrolled out of sight (under a header) doesn't count.
     @ObservationIgnored private var clips: [UUID: CGRect] = [:]
     /// The view whose menu is open: it draws the focus ring.
@@ -42,8 +42,8 @@ final class ContextMenuTracker {
     /// What the last right-click opened a menu for (the debug driver checks it).
     @ObservationIgnored var lastTarget: ContextTarget?
 
-    func setFrame(_ frame: CGRect?, for target: ContextTarget, view: UUID, clip: UUID?) {
-        frames[view] = frame.map { (target, $0, clip) }
+    func setFrame(_ frame: CGRect?, for target: ContextTarget, view: UUID, clips: [UUID]) {
+        frames[view] = frame.map { (target, $0, clips) }
     }
 
     func setClip(_ frame: CGRect?, id: UUID) {
@@ -54,8 +54,8 @@ final class ContextMenuTracker {
     func hit(at point: CGPoint) -> Hit? {
         frames.filter { entry in
             guard entry.value.frame.contains(point) else { return false }
-            guard let clip = entry.value.clip else { return true }
-            return clips[clip]?.contains(point) ?? false
+            // In a short window a section may scroll inside a scrolling column.
+            return entry.value.clips.allSatisfy { clips[$0]?.contains(point) == true }
         }
             .min { $0.value.frame.width * $0.value.frame.height < $1.value.frame.width * $1.value.frame.height }
             .map { Hit(view: $0.key, target: $0.value.target) }
@@ -94,15 +94,8 @@ extension View {
     }
 }
 
-private struct ContextClipKey: EnvironmentKey {
-    static let defaultValue: UUID? = nil
-}
-
-extension EnvironmentValues {
-    var contextClip: UUID? {
-        get { self[ContextClipKey.self] }
-        set { self[ContextClipKey.self] = newValue }
-    }
+private extension EnvironmentValues {
+    @Entry var contextClips: [UUID] = []
 }
 
 private struct ContextClipModifier: ViewModifier {
@@ -112,7 +105,7 @@ private struct ContextClipModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.contextClip, id)
+            .transformEnvironment(\.contextClips) { $0.append(id) }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 place.frame = frame
                 tracker?.setClip(frame, id: id)
@@ -136,7 +129,7 @@ private struct ContextTargetModifier: ViewModifier {
     @State private var id = UUID()
     @State private var place = FramePlace()
     @Environment(ContextMenuTracker.self) private var tracker: ContextMenuTracker?
-    @Environment(\.contextClip) private var clip
+    @Environment(\.contextClips) private var clips
 
     func body(content: Content) -> some View {
         content
@@ -151,16 +144,17 @@ private struct ContextTargetModifier: ViewModifier {
             // `.global` is the window's content view, which fills the window (top-left origin).
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 place.frame = frame
-                tracker?.setFrame(frame, for: target, view: id, clip: clip)
+                tracker?.setFrame(frame, for: target, view: id, clips: clips)
             }
-            // The same view, in the same place, for something else (the next commit's file of the
-            // same name): the menu is for what it shows now.
-            .onChange(of: target) {
-                if let frame = place.frame { tracker?.setFrame(frame, for: target, view: id, clip: clip) }
-            }
-            // Its tab shows again: it's where it was, and its frame went when the tab left.
-            .onAppear { if let frame = place.frame { tracker?.setFrame(frame, for: target, view: id, clip: clip) } }
-            .onDisappear { tracker?.setFrame(nil, for: target, view: id, clip: clip) }
+            // The row can keep its frame when its target or enclosing scroll views change.
+            .onChange(of: target) { register() }
+            .onChange(of: clips) { register() }
+            .onAppear { register() }
+            .onDisappear { tracker?.setFrame(nil, for: target, view: id, clips: clips) }
+    }
+
+    private func register() {
+        if let frame = place.frame { tracker?.setFrame(frame, for: target, view: id, clips: clips) }
     }
 }
 
