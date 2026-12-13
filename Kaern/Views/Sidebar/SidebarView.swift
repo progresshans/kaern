@@ -5,10 +5,9 @@ import SwiftUI
 /// colored tile, a bold title, a count pill and a collapse chevron. Only branch rows carry
 /// icons; a row's icon sits in the tile column and its name lines up with the section title.
 ///
-/// The headers stay where they are and each open section scrolls on its own:
-/// with hundreds of branches, Remote and Tags are still a glance away. While all the
-/// rows fit, each section is as tall as its rows. The line between two sections can be dragged
-/// (`StackedLists`); Kaern keeps their heights for every window.
+/// Each section scrolls on its own under a pinned header. If even a row under each header
+/// won't fit, the sections also scroll together above the filter. Drag a divider to change
+/// the split. Kaern keeps the proportions for every window.
 struct SidebarView: View {
     @Bindable var repository: RepositoryModel
     /// Sidebar and Toolbar switching: the repository's name and folder on top (no tab names it).
@@ -16,16 +15,11 @@ struct SidebarView: View {
     /// Opened from the narrow window's rail: this section, unfolded.
     var focus: SidebarSection?
 
-    /// How tall the column of sections is. It starts at the last one's, so a sidebar made again lays its sections
-    /// out at once.
-    @State private var columnHeight = Self.lastColumnHeight
-    private static var lastColumnHeight: CGFloat = 0
     @State private var drag = StackedDrag()
     @AppStorage(StackedWeights.sidebarKey, store: .kaern) private var weights = StackedWeights()
 
     var body: some View {
-        let column = column
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             if showsHeader {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(repository.name).font(.system(size: z(15), weight: .bold)).lineLimit(1)
@@ -38,20 +32,13 @@ struct SidebarView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(EdgeInsets(top: z(12), leading: z(16), bottom: z(8), trailing: z(16)))
             }
-            VStack(alignment: .leading, spacing: 0) {
-                localSection(column)
-                remoteSection(column)
-                tagSection(column)
-                stashSection(column)
-                worktreeSection(column)
-                submoduleSection(column)
-            }
-            .padding(.top, SidebarMetric.columnTop)
-            .padding(.bottom, SidebarMetric.columnBottom)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                columnHeight = height
-                Self.lastColumnHeight = height
+            ScrollViewReader { proxy in
+                FittingColumn { sections }
+                    .onChange(of: focus, initial: true) { _, section in
+                        guard let section else { return }
+                        repository.sidebar.collapsed.remove(section)
+                        proxy.scrollTo(section)
+                    }
             }
             filterField
                 .padding(z(8))
@@ -61,16 +48,6 @@ struct SidebarView: View {
         .overlay(alignment: .trailing) { K.sep.frame(width: 1) }
         // Outside the scroll views, which would cut it off at the sidebar's edge.
         .overlayPreferenceValue(WholeNameKey.self) { SidebarWholeName(shown: $0) }
-        .onAppear { unfold(focus) }
-        .onChange(of: focus) { _, section in
-            withAnimation(.easeOut(duration: 0.15)) { unfold(section) }
-        }
-    }
-
-    /// The rail's section: open (every header shows, so it's in view).
-    private func unfold(_ section: SidebarSection?) {
-        guard let section, repository.sidebar.collapsed.contains(section) else { return }
-        repository.sidebar.collapsed.remove(section)
     }
 
     // MARK: Heights
@@ -81,18 +58,33 @@ struct SidebarView: View {
     }
 
     /// The open sections' heights, each scrolling on its own under its header.
-    private var column: StackedColumn {
+    private var sections: some View {
         let shown = shownSections
         let open = shown.filter(isOpen)
-        let room = columnHeight - SidebarMetric.columnTop - SidebarMetric.columnBottom - CGFloat(shown.count) * SidebarMetric.sectionChrome
-        let column = StackedColumn(ids: open.map(\.rawValue), items: open.map { section in
-            StackedLists.Item(content: repository.sidebar.contentHeights[section] ?? 0, row: KMetric.sidebarRow,
-                              weight: weights.weight(section.rawValue))
-        }, room: room)
-        #if DEBUG
-        DebugStacks.record("sidebar \(repository.path)", column, shown: shown.map(\.rawValue))
-        #endif
-        return column
+        let chrome = SidebarMetric.columnTop + SidebarMetric.columnBottom + CGFloat(shown.count) * SidebarMetric.sectionChrome
+        let items = open.map { section in
+            let row: CGFloat = switch section {
+            case .local, .remote, .tags: KMetric.sidebarRow
+            case .stashes, .worktrees, .submodules: SidebarMetric.twoLineRow
+            }
+            return StackedLists.Item(content: repository.sidebar.contentHeights[section] ?? 0, row: row,
+                                     weight: weights.weight(section.rawValue))
+        }
+        return StackedViewport(ids: open.map(\.rawValue), items: items, chrome: chrome) { column in
+            #if DEBUG
+            let _ = DebugStacks.record("sidebar \(repository.path)", column, shown: shown.map(\.rawValue))
+            #endif
+            VStack(alignment: .leading, spacing: 0) {
+                localSection(column).id(SidebarSection.local)
+                remoteSection(column).id(SidebarSection.remote)
+                tagSection(column).id(SidebarSection.tags)
+                stashSection(column).id(SidebarSection.stashes)
+                worktreeSection(column).id(SidebarSection.worktrees)
+                submoduleSection(column).id(SidebarSection.submodules)
+            }
+            .padding(.top, SidebarMetric.columnTop)
+            .padding(.bottom, SidebarMetric.columnBottom)
+        }
     }
 
     /// A section's place in the column: its rows' height, the edge above it, and where it says how tall its rows are.
@@ -507,7 +499,7 @@ private struct WorktreeSidebarRow: View {
         }
         .padding(.leading, SidebarMetric.flatLeading)
         .padding(.trailing, z(8))
-        .frame(height: z(42))
+        .frame(height: SidebarMetric.twoLineRow)
         .background(
             RoundedRectangle(cornerRadius: z(6), style: .continuous)
                 .fill(highlighted ? K.accentSoft : (isOn || hovering ? K.hover : .clear))
@@ -569,7 +561,7 @@ private struct SubmoduleSidebarRow: View {
         }
         .padding(.leading, SidebarMetric.flatLeading)
         .padding(.trailing, z(8))
-        .frame(height: z(42))
+        .frame(height: SidebarMetric.twoLineRow)
         .background(
             RoundedRectangle(cornerRadius: z(6), style: .continuous)
                 .fill(isOn ? K.accentSoft : (hovering ? K.hover : .clear))
@@ -615,6 +607,8 @@ private enum SidebarMetric {
     static let flatLeading: CGFloat = iconLeading
     /// One level in.
     static var step: CGFloat { z(10) }
+    /// Stashes, worktrees, and submodules have a subtitle.
+    static var twoLineRow: CGFloat { z(42) }
     /// Above the first section and below the last one.
     static var columnTop: CGFloat { z(6) }
     static var columnBottom: CGFloat { z(4) }
@@ -801,7 +795,7 @@ private struct SidebarRow: View {
             }
             .padding(.trailing, z(8))
         }
-        .frame(height: subtitle == nil ? KMetric.sidebarRow : z(42))
+        .frame(height: subtitle == nil ? KMetric.sidebarRow : SidebarMetric.twoLineRow)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: z(6), style: .continuous)

@@ -12,6 +12,15 @@ NAME = 'cluster-config'; REPO = os.path.join(SAMPLES, NAME)
 def p6(d): return d['phase6']
 def big(d): return d['phase6']['big']
 
+
+def check_composer():
+    """Expanding a folder scrolls the file list within the panel and leaves Commit in view."""
+    d = full_dump()
+    panel = d['phase5']['layout']['panes']['frames']['panel']
+    composer = p6(d)['stacks']['frames']['changes composer']
+    assert abs((composer[1] + composer[3]) - (panel[1] + panel[3])) <= 1, (panel, composer)
+
+
 launch6(mode, prepare=lambda: big_changes(NAME), drop=['-KaernFileTree'])
 k('fileList', 'tree'); sync()
 t = time.time(); k('activateName', NAME)
@@ -28,6 +37,7 @@ k('changeFolder', 'apps/orders/', 'on')
 d = settle(lambda d: big(d)['openStats'] and '-1' not in ' '.join(big(d)['openStats']), label='line counts')
 print('line counts:', big(d)['openStats'])
 snap('big-changes', mode)
+check_composer()
 print('rss MB', rss_mb())
 assert rss_mb() < 1200
 
