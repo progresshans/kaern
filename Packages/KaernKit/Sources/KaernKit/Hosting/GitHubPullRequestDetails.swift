@@ -10,9 +10,9 @@ extension GitHubClient {
 
     /// A text and who wrote it. (Not for the pull request itself, which has no `viewerCanDelete`.) Naming the people behind
     /// reactions costs twenty times the points where they're four levels deep, so only the conversation's have them.
-    private static func textFields(namesReactions: Bool = true, isDeletable: Bool = true) -> String {
+    static func textFields(namesReactions: Bool = true, isDeletable: Bool = true) -> String {
         """
-        id url createdAt lastEditedAt body bodyHTML viewerDidAuthor viewerCanUpdate \(isDeletable ? "viewerCanDelete isMinimized minimizedReason" : "")
+        id url createdAt publishedAt lastEditedAt body bodyHTML viewerDidAuthor viewerCanUpdate \(isDeletable ? "viewerCanDelete isMinimized minimizedReason" : "")
         author { ...Person }
         reactionGroups { content viewerHasReacted \(namesReactions ? "reactors(first: 10) { totalCount nodes { ...Person } }" : "reactors { totalCount }") }
         """
@@ -230,6 +230,8 @@ struct GraphQLText: Decodable {
     var id: String
     var url: URL?
     var createdAt: Date
+    /// Later than `createdAt` for a comment that waited in a review.
+    var publishedAt: Date?
     var lastEditedAt: Date?
     var body: String?
     var bodyHTML: String?
@@ -247,13 +249,15 @@ struct GraphQLText: Decodable {
 
     var comment: HostingComment {
         HostingComment(
-            id: id, page: url, author: author?.person ?? .ghost, isYours: viewerDidAuthor ?? false, created: submittedAt ?? createdAt, edited: lastEditedAt,
+            id: id, page: url, author: author?.person ?? .ghost, isYours: viewerDidAuthor ?? false, created: submittedAt ?? publishedAt ?? createdAt, edited: lastEditedAt,
             markdown: body ?? "", html: bodyHTML ?? "", canEdit: viewerCanUpdate ?? false, canDelete: viewerCanDelete ?? false,
             reactions: reactions, isPending: state == "PENDING", hiddenAs: isMinimized == true ? minimizedReason?.lowercased() ?? "hidden" : nil)
     }
 
-    var reactions: [HostingReaction] {
-        (reactionGroups ?? []).compactMap { group in
+    var reactions: [HostingReaction] { Self.reactions(reactionGroups) }
+
+    static func reactions(_ groups: [Reaction]?) -> [HostingReaction] {
+        (groups ?? []).compactMap { group in
             guard let kind = HostingReaction.Kind(rawValue: group.content), group.reactors.totalCount > 0 else { return nil }
             return HostingReaction(kind: kind, count: group.reactors.totalCount, isYours: group.viewerHasReacted,
                                    people: (group.reactors.nodes ?? []).compactMap { $0?.person })

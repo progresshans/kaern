@@ -3,7 +3,7 @@ import Testing
 @testable import KaernKit
 
 /// Pieces of a pull request's page as GitHub's answers have them.
-private enum Piece {
+enum Piece {
     static func person(_ login: String?) -> String { login.map { #"{"login": "\#($0)", "name": \#($0 == "minji-park" ? "\"Minji Park\"" : "null")}"# } ?? "null" }
 
     static func text(_ id: String, by author: String? = "minji-park", _ words: String = "Looks right.", at time: String = "2026-09-29T07:00:00Z", more: String = "") -> String {

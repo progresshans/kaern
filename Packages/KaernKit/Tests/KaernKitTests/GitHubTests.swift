@@ -13,7 +13,7 @@ final class GitHubStandIn: Sendable {
 
     let host = "github-\(UUID().uuidString.lowercased()).test"
 
-    /// `answer` gets the query's name and its variables.
+    /// `answer` gets the name of the query or mutation and its variables.
     init(_ answer: @escaping @Sendable (String, [String: Any]) -> Answer) {
         Self.lock.withLock { Self.answers[host] = answer }
     }
@@ -50,9 +50,12 @@ final class GitHubStandIn: Sendable {
             }
             let body = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             let query = body["query"] as? String ?? ""
-            let name = query.firstMatch(of: /query (\w+)/).map { String($0.1) } ?? ""
-            let reply = answer(name, body["variables"] as? [String: Any] ?? [:])
-            let isRight = request.httpMethod == "POST" && url.path() == "/api/graphql" && request.value(forHTTPHeaderField: "Authorization") != nil
+            // The REST API's requests go by their method and path: "DELETE repos/a/b/pulls/1/requested_reviewers".
+            let isGraphQL = url.path() == "/api/graphql"
+            let name = isGraphQL ? query.firstMatch(of: /^(?:query|mutation) (\w+)/).map { String($0.1) } ?? ""
+                : "\(request.httpMethod ?? "") \(url.path().replacing("/api/v3/", with: ""))"
+            let reply = answer(name, isGraphQL ? body["variables"] as? [String: Any] ?? [:] : body)
+            let isRight = (!isGraphQL || request.httpMethod == "POST") && request.value(forHTTPHeaderField: "Authorization") != nil
             let response = HTTPURLResponse(url: url, statusCode: isRight ? reply.status : 404, httpVersion: nil, headerFields: reply.headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
