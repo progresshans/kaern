@@ -1,0 +1,561 @@
+import Foundation
+
+// MARK: - Where the pull requests are
+
+/// A repository on GitHub: github.com, or a company's own GitHub Enterprise server.
+public struct GitHubRepositoryName: Sendable, Hashable, Codable {
+    /// "github.com", in lowercase.
+    public var host: String
+    public var owner: String
+    public var name: String
+
+    public init(host: String, owner: String, name: String) {
+        self.host = host
+        self.owner = owner
+        self.name = name
+    }
+
+    /// "owner/name".
+    public var fullName: String { "\(owner)/\(name)" }
+    /// The repository's pull requests in the browser.
+    public var pullRequestsPage: URL? { URL(string: "https://\(host)/\(fullName)/pulls") }
+
+    /// The repository a remote's address names, when it's on GitHub: github.com, a host with "github" in its name, or one
+    /// of `servers` (GitHub Enterprise servers someone signed in to).
+    public init?(_ remote: RemoteURL, servers: Set<String> = []) {
+        var host = remote.host.lowercased()
+        // ssh over port 443, and the aliases ~/.ssh/config gives github.com for a second key (github.com-work).
+        if host == "ssh.github.com" || host == "www.github.com" || (remote.isSSH && (host.hasPrefix("github.com-") || host.hasPrefix("github.com_"))) {
+            host = "github.com"
+        }
+        guard host.contains("github") || servers.contains(host) else { return nil }
+        let parts = remote.repositoryPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count == 2, parts.allSatisfy({ $0 != "." && $0 != ".." }) else { return nil }
+        self.init(host: host, owner: parts[0], name: parts[1])
+    }
+
+    /// GitHub's names don't tell upper case from lower.
+    public func isSame(as other: GitHubRepositoryName) -> Bool {
+        host == other.host && fullName.caseInsensitiveCompare(other.fullName) == .orderedSame
+    }
+
+    /// The GitHub repositories the remotes name, the one whose pull requests matter most first: `upstream` (a fork's pull
+    /// requests go to the repository it was made from), then `origin`, then the others in their order.
+    public static func all(in remotes: [RemoteInfo], servers: Set<String> = []) -> [GitHubRepositoryName] {
+        let first = ["upstream", "origin"].compactMap { name in remotes.first { $0.name == name } }
+        let rest = remotes.filter { $0.name != "upstream" && $0.name != "origin" }
+        var found: [GitHubRepositoryName] = []
+        for remote in first + rest {
+            guard let url = RemoteURL(remote.fetchURL), let name = GitHubRepositoryName(url, servers: servers),
+                  !found.contains(where: { $0.isSame(as: name) }) else { continue }
+            found.append(name)
+        }
+        return found
+    }
+}
+
+// MARK: - Models
+
+/// Someone on GitHub, or a bot.
+public struct HostingPerson: Sendable, Hashable, Codable {
+    public var login: String
+    /// The name on the profile, when there is one.
+    public var name: String?
+
+    public init(login: String, name: String? = nil) {
+        self.login = login
+        self.name = name?.trimmingCharacters(in: .whitespaces).isEmpty == false ? name : nil
+    }
+
+    public var displayName: String { name ?? login }
+
+    /// GitHub shows an account that was deleted as "ghost".
+    static let ghost = HostingPerson(login: "ghost")
+}
+
+/// How many checks a pull request's last commit has, and how they went. Skipped ones aren't counted.
+public struct ChecksSummary: Sendable, Hashable, Codable {
+    public var passed: Int
+    public var failed: Int
+    public var pending: Int
+
+    public init(passed: Int = 0, failed: Int = 0, pending: Int = 0) {
+        self.passed = passed
+        self.failed = failed
+        self.pending = pending
+    }
+
+    public var total: Int { passed + failed + pending }
+}
+
+/// The review state the list shows, most important first.
+public enum ReviewSummary: String, Sendable, Hashable, Codable {
+    /// Your review is asked for.
+    case waitingOnYou
+    case changesRequested
+    case approved
+    /// Someone else's is asked for, or the branch's rules want one (more).
+    case waitingForReview
+    /// Reviewed, with neither an approval nor a request for changes.
+    case commented
+    case noReviews
+}
+
+public struct PullRequest: Sendable, Hashable, Identifiable, Codable {
+    public enum State: String, Sendable, Hashable, Codable {
+        case open, closed, merged
+    }
+
+    /// Someone who reviewed the pull request or is asked to.
+    public struct Reviewer: Sendable, Hashable, Codable {
+        public enum Verdict: String, Sendable, Hashable, Codable {
+            case requested, approved, changesRequested, commented
+        }
+
+        public var person: HostingPerson
+        public var verdict: Verdict
+
+        public init(person: HostingPerson, verdict: Verdict) {
+            self.person = person
+            self.verdict = verdict
+        }
+    }
+
+    public var number: Int
+    public var title: String
+    public var page: URL
+    public var state: State
+    public var isDraft: Bool
+    public var created: Date
+    public var updated: Date
+    /// When it was merged or closed.
+    public var ended: Date?
+    public var author: HostingPerson
+    public var isYours: Bool
+    /// The changes come from another repository (a fork).
+    public var isFromFork: Bool
+    /// The branch with the changes, the account it's in (`nil` once the fork was deleted), and its last commit.
+    public var headBranch: String
+    public var headOwner: String?
+    public var headCommit: String
+    /// The branch the changes go into.
+    public var baseBranch: String
+    /// `nil`: the token can't read them.
+    public var checks: ChecksSummary?
+    public var reviewers: [Reviewer]
+    public var review: ReviewSummary
+    /// A team is asked to review it, which may be one of yours: only GitHub's search knows (``PullRequestList/beyond``).
+    public var asksTeam: Bool
+
+    public var id: Int { number }
+    public var isOpen: Bool { state == .open }
+    /// Your review is asked for.
+    public var waitsOnYou: Bool { review == .waitingOnYou }
+
+    /// "sungho-lee:fix/shortfall-markers" for a fork, the branch's own name otherwise.
+    public var headLabel: String {
+        isFromFork ? "\(headOwner ?? "unknown"):\(headBranch)" : headBranch
+    }
+
+    /// "pr/15-shortfall-markers" for a fork, the branch's own name otherwise.
+    public var suggestedLocalBranch: String {
+        guard isFromFork else { return headBranch }
+        let last = headBranch.split(separator: "/").last.map(String.init) ?? headBranch
+        return "pr/\(number)-\(last)"
+    }
+
+    /// Where the pull request stands, as its icon's color says it.
+    public enum Standing: String, Sendable, Hashable {
+        /// A check failed, or changes are asked for.
+        case failing
+        /// Nothing is waited for: the checks passed and it's approved, or it's yours, nobody was asked and no rule wants a review.
+        case ready
+        case waiting
+        /// A draft nothing is wrong with.
+        case draft
+        case merged, closed
+    }
+
+    public var standing: Standing {
+        switch state {
+        case .merged: return .merged
+        case .closed: return .closed
+        case .open: break
+        }
+        if (checks?.failed ?? 0) > 0 || review == .changesRequested { return .failing }
+        if isDraft { return .draft }
+        let checksPassed = checks.map { $0.pending == 0 } ?? false
+        let isReviewed = review == .approved || (isYours && (review == .noReviews || review == .commented))
+        return checksPassed && isReviewed ? .ready : .waiting
+    }
+
+    /// What a filter field looks for: `text` in the number ("15", "#15"), the title, the author or the branch.
+    public func matches(_ text: String) -> Bool {
+        let wanted = text.trimmingCharacters(in: .whitespaces)
+        guard !wanted.isEmpty else { return true }
+        if wanted.hasPrefix("#") { return "#\(number)".hasPrefix(wanted) }
+        return String(number).hasPrefix(wanted)
+            || [title, author.login, author.name ?? "", headBranch].contains { $0.localizedCaseInsensitiveContains(wanted) }
+    }
+}
+
+/// One stretch of a repository's pull requests, the last updated first.
+public struct PullRequestPage: Sendable, Hashable, Codable {
+    public var items: [PullRequest]
+    /// How many there are on GitHub.
+    public var total: Int
+    /// Where the next page starts; `nil` when these are the last ones.
+    public var next: String?
+
+    public init(items: [PullRequest] = [], total: Int = 0, next: String? = nil) {
+        self.items = items
+        self.total = total
+        self.next = next
+    }
+
+    /// With the page after this one behind it. A pull request that moved up since is in both: the later answer has it as
+    /// it is now, at the place it has here.
+    public func appending(_ page: PullRequestPage) -> PullRequestPage {
+        var merged = items
+        for item in page.items {
+            if let at = merged.firstIndex(where: { $0.number == item.number }) { merged[at] = item } else { merged.append(item) }
+        }
+        return PullRequestPage(items: merged, total: page.total, next: page.next)
+    }
+
+    /// Read again from the start: `first` is its first page now. What was loaded after it stays behind it, so nothing read
+    /// is gone. (For closed ones, which hardly change anymore.)
+    public func refreshed(with first: PullRequestPage) -> PullRequestPage {
+        guard items.count > first.items.count, first.next != nil else { return first }
+        let newer = Set(first.items.map(\.number))
+        return PullRequestPage(items: first.items + items.filter { !newer.contains($0.number) }, total: first.total, next: next)
+    }
+}
+
+/// A repository's open pull requests, how many are closed, and who is asking.
+public struct PullRequestList: Sendable, Hashable, Codable {
+    /// "owner/name" as GitHub writes it (a renamed repository's new name).
+    public var repository: String
+    public var defaultBranch: String?
+    public var viewer: HostingPerson
+    public var open: PullRequestPage
+    public var closedTotal: Int
+    /// Open ones of yours or waiting on you that aren't in `open`: it is one page, the last updated. They're looked for
+    /// when there are more, or when a team is asked to review (GitHub's search knows whose teams those are).
+    public var beyond: [PullRequest]
+
+    public init(repository: String, defaultBranch: String? = nil, viewer: HostingPerson, open: PullRequestPage, closedTotal: Int = 0,
+                beyond: [PullRequest] = []) {
+        self.repository = repository
+        self.defaultBranch = defaultBranch
+        self.viewer = viewer
+        self.open = open
+        self.closedTotal = closedTotal
+        self.beyond = beyond
+    }
+
+    /// `open` doesn't say by itself which ones are yours or wait on you.
+    var needsSearch: Bool { open.next != nil || open.items.contains(where: \.asksTeam) }
+
+    /// Adds what the search for yours and for the ones waiting on you found.
+    mutating func add(yours: [PullRequest], waiting: [PullRequest]) {
+        let waitingNumbers = Set(waiting.map(\.number))
+        // The search lags a little behind: right after your review it still has the pull request. So a request to you by
+        // name goes by the pull request itself, and the search decides only where a team is asked.
+        for at in open.items.indices where open.items[at].asksTeam && waitingNumbers.contains(open.items[at].number) {
+            open.items[at].review = .waitingOnYou
+        }
+        var seen = Set(open.items.map(\.number))
+        beyond = []
+        for var item in waiting + yours where item.isOpen && seen.insert(item.number).inserted {
+            if item.asksTeam, waitingNumbers.contains(item.number) { item.review = .waitingOnYou }
+            beyond.append(item)
+        }
+        beyond.sort { $0.updated > $1.updated }
+    }
+}
+
+// MARK: - Asking GitHub
+
+extension GitHubClient {
+    /// How many pull requests one request reads. GitHub works about 60 ms on each (its checks, reviews and rules), and
+    /// past a hundred it answers with gaps ("Resource limits for this query exceeded").
+    static let openPage = 50
+    static let closedPage = 30
+
+    /// What the list shows of a pull request. No fields of `Team`: a token without the `read:org` scope gets no answer at
+    /// all to a query that names one.
+    private static let fields = """
+    fragment Row on PullRequest {
+      number title url state isDraft createdAt updatedAt closedAt mergedAt
+      author { ...Person }
+      viewerDidAuthor isCrossRepository headRefName headRefOid baseRefName
+      headRepositoryOwner { login }
+      reviewDecision
+      reviewRequests(first: 10) { nodes { requestedReviewer { __typename ...Person } } }
+      latestReviews(first: 10) { nodes { state author { ...Person } } }
+      latestOpinionatedReviews(first: 10) { nodes { state author { ...Person } } }
+      statusCheckRollup { contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } }
+    }
+    fragment Person on Actor { login ... on User { name } }
+    """
+
+    private static let newestFirst = "orderBy: {field: UPDATED_AT, direction: DESC}"
+
+    /// The open pull requests of `repository` ("owner/name"), one page of them. `searched`: the name GitHub gave the list read
+    /// last, when that one needed the search as well (``PullRequestList/beyond``): then both are asked at the same time.
+    public func pullRequests(of repository: String, searching searched: String? = nil) async throws -> PullRequestList {
+        guard let (owner, name) = Self.split(repository) else { throw HostingProblem.notFound }
+        async let search = searchYours(searched)
+        let answer = try await graphQL("""
+        query PullRequests($owner: String!, $name: String!, $count: Int!) {
+          viewer { login name }
+          repository(owner: $owner, name: $name) {
+            nameWithOwner
+            defaultBranchRef { name }
+            open: pullRequests(states: OPEN, first: $count, \(Self.newestFirst)) {
+              totalCount pageInfo { hasNextPage endCursor } nodes { ...Row }
+            }
+            closed: pullRequests(states: [CLOSED, MERGED]) { totalCount }
+          }
+        }
+        \(Self.fields)
+        """, variables: ["owner": owner, "name": name, "count": Self.openPage], as: ListData.self)
+        guard let found = answer.data.repository else { throw answer.problem }
+        let viewer = answer.data.viewer.person
+        var list = PullRequestList(
+            repository: found.nameWithOwner, defaultBranch: found.defaultBranchRef?.name, viewer: viewer,
+            open: found.open.page(viewer: viewer, errors: answer.errors), closedTotal: found.closed.totalCount)
+        if list.needsSearch {
+            // A search that fails leaves the list as it is: only what GitHub has beyond this page is missing then. (A
+            // renamed repository is searched by its new name: only that one is found.)
+            let result = if searched == found.nameWithOwner { await search } else { await searchYours(found.nameWithOwner) }
+            if let result { list.add(yours: result.yours, waiting: result.waiting) }
+        }
+        try Task.checkCancellation()
+        return list
+    }
+
+    /// One page of the open or the closed ones, after `cursor` (``PullRequestPage/next``), or from the start.
+    public func pullRequestPage(of repository: String, closed: Bool, after cursor: String? = nil) async throws -> PullRequestPage {
+        guard let (owner, name) = Self.split(repository) else { throw HostingProblem.notFound }
+        var variables: [String: Any] = ["owner": owner, "name": name, "count": closed ? Self.closedPage : Self.openPage]
+        if let cursor { variables["after"] = cursor }
+        let answer = try await graphQL("""
+        query PullRequestPage($owner: String!, $name: String!, $count: Int!, $after: String) {
+          viewer { login name }
+          repository(owner: $owner, name: $name) {
+            pullRequests(states: \(closed ? "[CLOSED, MERGED]" : "OPEN"), first: $count, after: $after, \(Self.newestFirst)) {
+              totalCount pageInfo { hasNextPage endCursor } nodes { ...Row }
+            }
+          }
+        }
+        \(Self.fields)
+        """, variables: variables, as: PageData.self)
+        guard let found = answer.data.repository else { throw answer.problem }
+        return found.pullRequests.page(viewer: answer.data.viewer.person, errors: answer.errors)
+    }
+
+    private func searchYours(_ repository: String?) async -> (yours: [PullRequest], waiting: [PullRequest])? {
+        guard let repository else { return nil }
+        return try? await yours(in: repository)
+    }
+
+    /// Open ones of yours, and the ones that wait on your review, your teams' included.
+    private func yours(in repository: String) async throws -> (yours: [PullRequest], waiting: [PullRequest]) {
+        let answer = try await graphQL("""
+        query YourPullRequests($yours: String!, $waiting: String!, $count: Int!) {
+          viewer { login name }
+          yours: search(type: ISSUE, query: $yours, first: $count) { nodes { ...Row } }
+          waiting: search(type: ISSUE, query: $waiting, first: $count) { nodes { ...Row } }
+        }
+        \(Self.fields)
+        """, variables: [
+            "yours": "repo:\(repository) is:pr is:open author:@me sort:updated-desc",
+            "waiting": "repo:\(repository) is:pr is:open review-requested:@me sort:updated-desc",
+            "count": 30,
+        ], as: SearchData.self)
+        let viewer = answer.data.viewer.person
+        func items(_ found: Nodes<RowData>) -> [PullRequest] {
+            found.values.map { $0.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
+        }
+        return (items(answer.data.yours), items(answer.data.waiting))
+    }
+
+    private static func split(_ repository: String) -> (owner: String, name: String)? {
+        let parts = repository.split(separator: "/").map(String.init)
+        return parts.count == 2 ? (parts[0], parts[1]) : nil
+    }
+}
+
+// MARK: - GitHub's answers
+
+private extension [GraphQLError] {
+    /// The token can't read checks (a fine-grained one never can in a private repository): empty then says nothing.
+    var refuseChecks: Bool { contains { $0.path.contains("statusCheckRollup") } }
+}
+
+/// `nodes`: what can't be read is `null` in there.
+private struct Nodes<T: Decodable>: Decodable {
+    var nodes: [T?]?
+    var values: [T] { nodes?.compactMap(\.self) ?? [] }
+}
+
+private struct PersonData: Decodable {
+    var login: String?
+    var name: String?
+    var person: HostingPerson { HostingPerson(login: login ?? "ghost", name: name) }
+}
+
+private struct ListData: Decodable {
+    struct Repository: Decodable {
+        struct Branch: Decodable { var name: String }
+        struct Count: Decodable { var totalCount: Int }
+        var nameWithOwner: String
+        var defaultBranchRef: Branch?
+        var open: Connection
+        var closed: Count
+    }
+    var viewer: PersonData
+    var repository: Repository?
+}
+
+private struct PageData: Decodable {
+    struct Repository: Decodable { var pullRequests: Connection }
+    var viewer: PersonData
+    var repository: Repository?
+}
+
+private struct SearchData: Decodable {
+    var viewer: PersonData
+    var yours: Nodes<RowData>
+    var waiting: Nodes<RowData>
+}
+
+private struct Connection: Decodable {
+    struct PageInfo: Decodable {
+        var hasNextPage: Bool
+        var endCursor: String?
+    }
+    var totalCount: Int
+    var pageInfo: PageInfo
+    var nodes: [RowData?]?
+
+    func page(viewer: HostingPerson, errors: [GraphQLError]) -> PullRequestPage {
+        PullRequestPage(items: (nodes ?? []).compactMap { $0?.pullRequest(viewer: viewer, checksRefused: errors.refuseChecks) },
+                        total: totalCount, next: pageInfo.hasNextPage ? pageInfo.endCursor : nil)
+    }
+}
+
+private struct RowData: Decodable {
+    struct Request: Decodable {
+        struct Reviewer: Decodable {
+            var kind: String
+            var login: String?
+            var name: String?
+            enum CodingKeys: String, CodingKey { case kind = "__typename", login, name }
+        }
+        var requestedReviewer: Reviewer?
+    }
+    struct Review: Decodable {
+        var state: String
+        var author: PersonData?
+    }
+    struct Rollup: Decodable {
+        struct Contexts: Decodable {
+            struct Count: Decodable {
+                var state: String
+                var count: Int
+            }
+            var checkRunCountsByState: [Count]?
+            var statusContextCountsByState: [Count]?
+        }
+        var contexts: Contexts?
+    }
+
+    var number: Int
+    var title: String
+    var url: URL
+    var state: String
+    var isDraft: Bool
+    var createdAt: Date
+    var updatedAt: Date
+    var closedAt: Date?
+    var mergedAt: Date?
+    var author: PersonData?
+    var viewerDidAuthor: Bool
+    var isCrossRepository: Bool
+    var headRefName: String
+    var headRefOid: String
+    var baseRefName: String
+    var headRepositoryOwner: PersonData?
+    var reviewDecision: String?
+    var reviewRequests: Nodes<Request>?
+    var latestReviews: Nodes<Review>?
+    var latestOpinionatedReviews: Nodes<Review>?
+    var statusCheckRollup: Rollup?
+
+    func pullRequest(viewer: HostingPerson, checksRefused: Bool) -> PullRequest {
+        let author = author?.person ?? .ghost
+        let state: PullRequest.State = switch self.state {
+        case "MERGED": .merged
+        case "CLOSED": .closed
+        default: .open
+        }
+        // Who is asked, by name. A team, or one the token can't see, has no login.
+        let asked = (reviewRequests?.values ?? []).compactMap(\.requestedReviewer).filter { $0.login != nil }
+            .map { HostingPerson(login: $0.login ?? "", name: $0.name) }
+        let asksTeam = (reviewRequests?.values ?? []).contains { $0.requestedReviewer?.login == nil }
+        let opinions = (latestOpinionatedReviews?.values ?? []).filter { $0.state == "APPROVED" || $0.state == "CHANGES_REQUESTED" }
+        // Someone asked again waits again, whatever they said before. A person's comments after their approval leave it.
+        // The author's own answers to a review count as reviews on GitHub, and aren't one.
+        var reviewers = asked.map { PullRequest.Reviewer(person: $0, verdict: .requested) }
+        func add(_ review: Review, _ verdict: PullRequest.Reviewer.Verdict) {
+            guard let person = review.author?.person, person.login != author.login,
+                  !reviewers.contains(where: { $0.person.login == person.login }) else { return }
+            reviewers.append(PullRequest.Reviewer(person: person, verdict: verdict))
+        }
+        for review in opinions { add(review, review.state == "APPROVED" ? .approved : .changesRequested) }
+        for review in latestReviews?.values ?? [] where review.state == "COMMENTED" { add(review, .commented) }
+
+        let review: ReviewSummary = if state == .open, asked.contains(where: { $0.login.caseInsensitiveCompare(viewer.login) == .orderedSame }) {
+            .waitingOnYou
+        } else if opinions.contains(where: { $0.state == "CHANGES_REQUESTED" }) {
+            .changesRequested
+        } else if state == .open, reviewDecision == "REVIEW_REQUIRED" {
+            // Approved once where the branch's rules want two isn't approved yet.
+            .waitingForReview
+        } else if opinions.contains(where: { $0.state == "APPROVED" }) {
+            .approved
+        } else if state == .open, asksTeam || !asked.isEmpty {
+            .waitingForReview
+        } else if reviewers.contains(where: { $0.verdict == .commented }) {
+            .commented
+        } else {
+            .noReviews
+        }
+
+        return PullRequest(
+            number: number, title: title, page: url, state: state, isDraft: isDraft, created: createdAt, updated: updatedAt,
+            ended: mergedAt ?? closedAt, author: author, isYours: viewerDidAuthor, isFromFork: isCrossRepository,
+            headBranch: headRefName, headOwner: headRepositoryOwner?.login, headCommit: headRefOid, baseBranch: baseRefName,
+            checks: checks(refused: checksRefused), reviewers: reviewers, review: review, asksTeam: asksTeam)
+    }
+
+    private func checks(refused: Bool) -> ChecksSummary? {
+        guard let contexts = statusCheckRollup?.contexts else {
+            // No checks on this commit, or none this token may see.
+            return refused ? nil : ChecksSummary()
+        }
+        var summary = ChecksSummary()
+        for entry in (contexts.checkRunCountsByState ?? []) + (contexts.statusContextCountsByState ?? []) {
+            switch entry.state {
+            case "SUCCESS": summary.passed += entry.count
+            case "FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED": summary.failed += entry.count
+            case "NEUTRAL", "SKIPPED": break
+            default: summary.pending += entry.count
+            }
+        }
+        return summary
+    }
+}

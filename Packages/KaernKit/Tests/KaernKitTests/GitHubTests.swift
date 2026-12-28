@@ -2,52 +2,295 @@ import Foundation
 import Testing
 @testable import KaernKit
 
-@Suite("GitHub pull requests", .hangGuard)
-struct GitHubTests {
-    static let json = """
-    [{
-      "number": 15, "title": "fix: keep shortfall markers after recovery", "body": "Recovery cleared…",
-      "user": {"login": "sungho-lee"}, "draft": false, "state": "open",
-      "created_at": "2026-09-29T06:00:00Z", "updated_at": "2026-09-29T08:20:00Z",
-      "html_url": "https://github.com/progresshans/powerlens/pull/15",
-      "requested_reviewers": [{"login": "progresshans"}],
-      "head": {"ref": "fix/shortfall-markers", "sha": "abc", "repo": {"full_name": "sungho-lee/powerlens"}},
-      "base": {"ref": "develop", "sha": "def", "repo": {"full_name": "progresshans/powerlens"}}
-    }]
-    """
-
-    @Test func decodesPullRequestsAndSuggestsABranch() throws {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let pulls = try decoder.decode([PullRequest].self, from: Data(Self.json.utf8))
-        let pull = try #require(pulls.first)
-        #expect(pull.number == 15)
-        #expect(pull.isFromFork)
-        #expect(!pull.isDraft)
-        #expect(pull.suggestedLocalBranch == "pr/15-shortfall-markers")
-        #expect(pull.requestedReviewers?.map(\.login) == ["progresshans"])
+/// A stand-in for GitHub's GraphQL API. Each one has a host name of its own, so tests that run at the same time don't
+/// answer each other's requests.
+final class GitHubStandIn: Sendable {
+    struct Answer {
+        var status = 200
+        var headers: [String: String] = [:]
+        var body: String
     }
 
-    @Test func summarizesChecksAndReviews() {
-        func run(_ status: String, _ conclusion: String?) -> CheckRun {
-            CheckRun(id: Int.random(in: 0 ... 1_000_000), name: "x", status: status, conclusion: conclusion)
-        }
-        let checks = ChecksSummary([run("completed", "success"), run("completed", "failure"), run("in_progress", nil), run("completed", "skipped")])
-        #expect(checks.total == 3)
-        #expect(checks.passed == 1)
-        #expect(checks.failed == 1)
-        #expect(checks.pending == 1)
+    let host = "github-\(UUID().uuidString.lowercased()).test"
 
-        let alice = PullRequest.User(login: "alice"), bob = PullRequest.User(login: "bob")
-        let reviews = [
-            PullRequestReview(user: alice, state: "CHANGES_REQUESTED", submittedAt: Date(timeIntervalSince1970: 1)),
-            PullRequestReview(user: alice, state: "APPROVED", submittedAt: Date(timeIntervalSince1970: 2)),
-            PullRequestReview(user: bob, state: "COMMENTED", submittedAt: Date(timeIntervalSince1970: 3)),
-        ]
-        #expect(ReviewSummary(reviews: reviews, requested: [], you: "han") == .approved)
-        #expect(ReviewSummary(reviews: reviews, requested: ["HAN"], you: "han") == .yourReviewRequested)
-        #expect(ReviewSummary(reviews: [], requested: ["bob"], you: "han") == .reviewRequested)
-        #expect(ReviewSummary(reviews: [], requested: [], you: nil) == .noReviews)
+    /// `answer` gets the query's name and its variables.
+    init(_ answer: @escaping @Sendable (String, [String: Any]) -> Answer) {
+        Self.lock.withLock { Self.answers[host] = answer }
+    }
+
+    deinit { _ = Self.lock.withLock { Self.answers.removeValue(forKey: host) } }
+
+    func client(token: String = "ghp_test") -> GitHubClient {
+        var client = GitHubClient(baseURL: GitHubClient.apiURL(for: host), token: token)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [Requests.self]
+        client.session = URLSession(configuration: configuration)
+        return client
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var answers: [String: @Sendable (String, [String: Any]) -> Answer] = [:]
+
+    private final class Requests: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+
+        override func startLoading() {
+            guard let url = request.url, let host = url.host(), let answer = lock.withLock({ answers[host] }) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
+                return
+            }
+            var data = Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
+                stream.close()
+            }
+            let body = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let query = body["query"] as? String ?? ""
+            let name = query.firstMatch(of: /query (\w+)/).map { String($0.1) } ?? ""
+            let reply = answer(name, body["variables"] as? [String: Any] ?? [:])
+            let isRight = request.httpMethod == "POST" && url.path() == "/api/graphql" && request.value(forHTTPHeaderField: "Authorization") != nil
+            let response = HTTPURLResponse(url: url, statusCode: isRight ? reply.status : 404, httpVersion: nil, headerFields: reply.headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+}
+
+/// A pull request as GitHub's answer has it.
+struct PullRequestJSON {
+    var number: Int
+    var title = "fix: keep shortfall markers after recovery"
+    var state = "OPEN"
+    var draft = false
+    var updated = "2026-09-29T08:20:00Z"
+    var author = #"{"login": "sungho-lee", "name": "Sungho Lee"}"#
+    var yours = false
+    var fork = false
+    var decision = "null"
+    /// Logins asked for a review; "?" is a team (or anyone the token can't see).
+    var asked: [String] = []
+    /// "login STATE".
+    var reviews: [String] = []
+    var checks: [String: Int]? = ["SUCCESS": 4]
+
+    var text: String {
+        func person(_ login: String) -> String { #"{"__typename": "User", "login": "\#(login)", "name": null}"# }
+        func review(_ line: String) -> String {
+            let parts = line.split(separator: " ").map(String.init)
+            return #"{"state": "\#(parts[1])", "author": \#(person(parts[0]))}"#
+        }
+        let opinions = reviews.filter { !$0.hasSuffix("COMMENTED") }
+        let counts = (checks ?? [:]).map { #"{"state": "\#($0.key)", "count": \#($0.value)}"# }.joined(separator: ",")
+        let rollup = checks == nil ? "null" : #"{"contexts": {"checkRunCountsByState": [\#(counts)], "statusContextCountsByState": null}}"#
+        let ended = state == "OPEN" ? "null" : #""2026-09-30T10:00:00Z""#
+        return """
+        {"number": \(number), "title": "\(title)", "url": "https://github.com/progresshans/powerlens/pull/\(number)", "state": "\(state)",
+         "isDraft": \(draft), "createdAt": "2026-09-29T06:00:00Z", "updatedAt": "\(updated)", "closedAt": \(ended),
+         "mergedAt": \(state == "MERGED" ? ended : "null"), "author": \(author), "viewerDidAuthor": \(yours), "isCrossRepository": \(fork),
+         "headRefName": "fix/shortfall-markers", "headRefOid": "abc", "baseRefName": "develop",
+         "headRepositoryOwner": {"login": "sungho-lee"}, "reviewDecision": \(decision),
+         "reviewRequests": {"nodes": [\(asked.map { $0 == "?" ? #"{"requestedReviewer": null}"# : #"{"requestedReviewer": \#(person($0))}"# }.joined(separator: ","))]},
+         "latestReviews": {"nodes": [\(reviews.map(review).joined(separator: ","))]},
+         "latestOpinionatedReviews": {"nodes": [\(opinions.map(review).joined(separator: ","))]},
+         "statusCheckRollup": \(rollup)}
+        """
+    }
+
+    static let viewer = #""viewer": {"login": "progresshans", "name": "Han Hyeonjin"}"#
+
+    static func list(_ open: [PullRequestJSON], total: Int? = nil, next: String? = nil, errors: String? = nil) -> GitHubStandIn.Answer {
+        GitHubStandIn.Answer(body: """
+        {"data": {\(viewer), "repository": {"nameWithOwner": "progresshans/powerlens", "defaultBranchRef": {"name": "develop"},
+          "open": \(connection(open, total: total, next: next)), "closed": {"totalCount": 3}}}\(errors.map { ", \"errors\": \($0)" } ?? "")}
+        """)
+    }
+
+    static func connection(_ items: [PullRequestJSON], total: Int? = nil, next: String? = nil) -> String {
+        #"{"totalCount": \#(total ?? items.count), "pageInfo": {"hasNextPage": \#(next != nil), "endCursor": \#(next.map { "\"\($0)\"" } ?? "null")}, "#
+            + #""nodes": [\#(items.map(\.text).joined(separator: ","))]}"#
+    }
+
+    static func search(yours: [PullRequestJSON], waiting: [PullRequestJSON]) -> GitHubStandIn.Answer {
+        GitHubStandIn.Answer(body: #"{"data": {\#(viewer), "yours": {"nodes": [\#(yours.map(\.text).joined(separator: ","))]}, "#
+            + #""waiting": {"nodes": [\#(waiting.map(\.text).joined(separator: ","))]}}}"#)
+    }
+}
+
+@Suite("GitHub pull requests", .hangGuard)
+struct GitHubTests {
+    private static func list(_ open: PullRequestJSON...) async throws -> PullRequestList {
+        let github = GitHubStandIn { _, _ in PullRequestJSON.list(open) }
+        return try await github.client().pullRequests(of: "progresshans/powerlens")
+    }
+
+    private static func one(_ json: PullRequestJSON) async throws -> PullRequest {
+        try #require(try await list(json).open.items.first)
+    }
+
+    @Test func readsAPullRequest() async throws {
+        let list = try await Self.list(PullRequestJSON(number: 15, fork: true, asked: ["progresshans"], reviews: ["minji-park APPROVED"]))
+        #expect(list.repository == "progresshans/powerlens")
+        #expect(list.defaultBranch == "develop")
+        #expect(list.viewer.displayName == "Han Hyeonjin")
+        #expect(list.closedTotal == 3)
+        #expect(list.open.total == 1 && list.open.next == nil)
+        let pull = try #require(list.open.items.first)
+        #expect(pull.number == 15 && pull.isOpen && !pull.isDraft && !pull.isYours)
+        #expect(pull.author.displayName == "Sungho Lee")
+        #expect(pull.headLabel == "sungho-lee:fix/shortfall-markers")
+        #expect(pull.suggestedLocalBranch == "pr/15-shortfall-markers")
+        #expect(pull.baseBranch == "develop")
+        #expect(pull.checks == ChecksSummary(passed: 4))
+        #expect(pull.reviewers.map(\.person.login) == ["progresshans", "minji-park"])
+        #expect(pull.reviewers.map(\.verdict) == [.requested, .approved])
+        // Asked for your review: that comes before what others said.
+        #expect(pull.review == .waitingOnYou && pull.waitsOnYou)
+        #expect(pull.created == Date(timeIntervalSince1970: 1_790_661_600))
+    }
+
+    @Test func anAccountThatWasDeletedIsAGhost() async throws {
+        #expect(try await Self.one(PullRequestJSON(number: 1, author: "null")).author.login == "ghost")
+    }
+
+    @Test func countsChecks() async throws {
+        let mixed = try await Self.one(PullRequestJSON(number: 1, checks: [
+            "SUCCESS": 2, "FAILURE": 1, "TIMED_OUT": 1, "CANCELLED": 1, "IN_PROGRESS": 1, "QUEUED": 1, "SKIPPED": 5, "NEUTRAL": 1,
+        ]))
+        #expect(mixed.checks == ChecksSummary(passed: 2, failed: 3, pending: 2))
+        #expect(mixed.checks?.total == 7)
+        // No checks at all.
+        #expect(try await Self.one(PullRequestJSON(number: 1, checks: nil)).checks == ChecksSummary())
+    }
+
+    /// A fine-grained token gets everything but the checks, with an error for each: they're unknown then, not missing.
+    @Test func checksATokenCantReadAreUnknown() async throws {
+        let github = GitHubStandIn { _, _ in
+            PullRequestJSON.list([PullRequestJSON(number: 1, yours: true, checks: nil)], errors: """
+            [{"type": "FORBIDDEN", "path": ["repository", "open", "nodes", 0, "statusCheckRollup"], "message": "Resource not accessible by personal access token"}]
+            """)
+        }
+        let pull = try #require(try await github.client().pullRequests(of: "a/b").open.items.first)
+        #expect(pull.checks == nil)
+        #expect(pull.standing == .waiting)
+    }
+
+    @Test func saysWhatTheReviewsComeTo() async throws {
+        func review(_ json: PullRequestJSON) async throws -> ReviewSummary { try await Self.one(json).review }
+        #expect(try await review(PullRequestJSON(number: 1)) == .noReviews)
+        #expect(try await review(PullRequestJSON(number: 1, asked: ["PROGRESSHANS"])) == .waitingOnYou)
+        #expect(try await review(PullRequestJSON(number: 1, asked: ["minji-park"])) == .waitingForReview)
+        #expect(try await review(PullRequestJSON(number: 1, reviews: ["a APPROVED", "b CHANGES_REQUESTED"])) == .changesRequested)
+        #expect(try await review(PullRequestJSON(number: 1, asked: ["c"], reviews: ["a APPROVED"])) == .approved)
+        // The branch's rules want another approval.
+        #expect(try await review(PullRequestJSON(number: 1, decision: "\"REVIEW_REQUIRED\"", reviews: ["a APPROVED"])) == .waitingForReview)
+        #expect(try await review(PullRequestJSON(number: 1, reviews: ["a DISMISSED"])) == .noReviews)
+        #expect(try await review(PullRequestJSON(number: 1, reviews: ["review-bot COMMENTED"])) == .commented)
+        // The author's answers to a review are reviews on GitHub.
+        #expect(try await review(PullRequestJSON(number: 1, reviews: ["sungho-lee COMMENTED"])) == .noReviews)
+        // Nobody is waited for once it's merged or closed.
+        #expect(try await review(PullRequestJSON(number: 1, state: "MERGED", decision: "\"REVIEW_REQUIRED\"", asked: ["progresshans"])) == .noReviews)
+        #expect(try await review(PullRequestJSON(number: 1, state: "MERGED", reviews: ["a APPROVED"])) == .approved)
+    }
+
+    @Test func saysWhereAPullRequestStands() async throws {
+        func standing(_ json: PullRequestJSON) async throws -> PullRequest.Standing { try await Self.one(json).standing }
+        #expect(try await standing(PullRequestJSON(number: 1, checks: ["FAILURE": 1, "SUCCESS": 3])) == .failing)
+        #expect(try await standing(PullRequestJSON(number: 1, reviews: ["a CHANGES_REQUESTED"])) == .failing)
+        #expect(try await standing(PullRequestJSON(number: 1, reviews: ["a APPROVED"])) == .ready)
+        #expect(try await standing(PullRequestJSON(number: 1, reviews: ["a APPROVED"], checks: ["IN_PROGRESS": 1])) == .waiting)
+        // Someone else's that nobody reviewed waits; yours, with nobody asked and no rule that wants a review, doesn't.
+        #expect(try await standing(PullRequestJSON(number: 1)) == .waiting)
+        #expect(try await standing(PullRequestJSON(number: 1, yours: true)) == .ready)
+        #expect(try await standing(PullRequestJSON(number: 1, yours: true, reviews: ["review-bot COMMENTED"])) == .ready)
+        #expect(try await standing(PullRequestJSON(number: 1, yours: true, asked: ["a"])) == .waiting)
+        #expect(try await standing(PullRequestJSON(number: 1, yours: true, decision: "\"REVIEW_REQUIRED\"")) == .waiting)
+        #expect(try await standing(PullRequestJSON(number: 1, yours: true, checks: ["QUEUED": 1])) == .waiting)
+        #expect(try await standing(PullRequestJSON(number: 1, draft: true, yours: true)) == .draft)
+        #expect(try await standing(PullRequestJSON(number: 1, draft: true, checks: ["FAILURE": 1])) == .failing)
+        #expect(try await standing(PullRequestJSON(number: 1, state: "MERGED", checks: ["FAILURE": 1])) == .merged)
+        #expect(try await standing(PullRequestJSON(number: 1, state: "CLOSED")) == .closed)
+    }
+
+    @Test func findsByNumberTitleAuthorAndBranch() async throws {
+        let pull = try await Self.one(PullRequestJSON(number: 152, title: "fix: keep markers"))
+        for text in ["", " ", "15", "#15", "#152", "MARKERS", "sungho", "Sungho L", "shortfall"] { #expect(pull.matches(text), "\(text)") }
+        for text in ["#52", "52", "minji", "#"] { #expect(pull.matches(text) == (text == "#"), "\(text)") }
+    }
+
+    /// More are open than one page: yours and the ones waiting on you are searched for, and counted once.
+    @Test func searchesForYoursBeyondAPage() async throws {
+        let github = GitHubStandIn { name, variables in
+            if name == "YourPullRequests" {
+                guard variables["yours"] as? String == "repo:progresshans/powerlens is:pr is:open author:@me sort:updated-desc" else {
+                    return GitHubStandIn.Answer(status: 502, body: "")
+                }
+                return PullRequestJSON.search(yours: [PullRequestJSON(number: 3, yours: true), PullRequestJSON(number: 90, yours: true)],
+                                              waiting: [PullRequestJSON(number: 4, updated: "2026-09-01T00:00:00Z", asked: ["progresshans"])])
+            }
+            #expect(name == "PullRequests")
+            return PullRequestJSON.list([PullRequestJSON(number: 90, yours: true), PullRequestJSON(number: 89)], total: 120, next: "after-89")
+        }
+        // With the name the last list had, an old one of the repository, or none.
+        for name in ["progresshans/powerlens", "progresshans/old-name", nil] {
+            let list = try await github.client().pullRequests(of: "progresshans/powerlens", searching: name)
+            #expect(list.open.total == 120 && list.open.next == "after-89")
+            #expect(list.open.items.map(\.number) == [90, 89])
+            #expect(list.beyond.map(\.number) == [3, 4])
+            #expect(list.beyond.map(\.waitsOnYou) == [false, true])
+        }
+    }
+
+    /// Whether a team that's asked is one of yours, only GitHub's search says. A request to you by name doesn't need it: the
+    /// search still has a pull request you've just reviewed.
+    @Test func asksGitHubWhetherATeamIsYours() async throws {
+        let github = GitHubStandIn { name, _ in
+            if name == "YourPullRequests" {
+                return PullRequestJSON.search(yours: [], waiting: [PullRequestJSON(number: 7, asked: ["?"]), PullRequestJSON(number: 9)])
+            }
+            return PullRequestJSON.list([PullRequestJSON(number: 9), PullRequestJSON(number: 8, asked: ["?"]), PullRequestJSON(number: 7, asked: ["?"])])
+        }
+        let list = try await github.client().pullRequests(of: "a/b")
+        #expect(list.open.items.map(\.review) == [.noReviews, .waitingForReview, .waitingOnYou])
+        #expect(list.beyond.isEmpty)
+    }
+
+    @Test func aFailedSearchLeavesTheList() async throws {
+        let github = GitHubStandIn { name, _ in
+            name == "YourPullRequests" ? GitHubStandIn.Answer(status: 502, body: "<html>")
+                : PullRequestJSON.list([PullRequestJSON(number: 9)], total: 80, next: "x")
+        }
+        let list = try await github.client().pullRequests(of: "a/b")
+        #expect(list.open.items.map(\.number) == [9] && list.beyond.isEmpty)
+    }
+
+    @Test func readsTheNextPage() async throws {
+        let github = GitHubStandIn { name, variables in
+            #expect(name == "PullRequestPage")
+            let after = variables["after"] as? String
+            let items = after == nil ? [PullRequestJSON(number: 5, state: "MERGED"), PullRequestJSON(number: 4, state: "CLOSED")]
+                : [PullRequestJSON(number: 4, title: "moved", state: "CLOSED"), PullRequestJSON(number: 2, state: "CLOSED")]
+            return GitHubStandIn.Answer(body: #"{"data": {\#(PullRequestJSON.viewer), "repository": {"pullRequests": "#
+                + PullRequestJSON.connection(items, total: 3, next: after == nil ? "c1" : nil) + "}}}")
+        }
+        let first = try await github.client().pullRequestPage(of: "a/b", closed: true)
+        #expect(first.items.map(\.state) == [.merged, .closed] && first.next == "c1")
+        #expect(first.items.first?.ended != nil)
+        let second = try await github.client().pullRequestPage(of: "a/b", closed: true, after: first.next)
+        let both = first.appending(second)
+        #expect(both.items.map(\.number) == [5, 4, 2] && both.items[1].title == "moved" && both.next == nil && both.total == 3)
+        // Read again from the start: one more was merged, and what was loaded after the first page stays.
+        var again = first
+        again.items.insert(try await Self.one(PullRequestJSON(number: 6, state: "MERGED")), at: 0)
+        again.items.removeLast()
+        again.total = 4
+        let refreshed = both.refreshed(with: again)
+        #expect(refreshed.items.map(\.number) == [6, 5, 4, 2] && refreshed.total == 4 && refreshed.next == nil)
+        #expect(first.refreshed(with: again) == again)
     }
 
     @Test func fetchesAPullRequestHeadWithoutAddingARemote() async throws {
@@ -67,5 +310,163 @@ struct GitHubTests {
         try await clone.fetchPullRequest(15, from: "origin", into: "pr/15-test")
         #expect(await clone.resolve("refs/heads/pr/15-test") == head)
         #expect(await clone.remoteInfos().map(\.name) == ["origin"])
+    }
+}
+
+@Suite("What GitHub's refusals mean", .hangGuard)
+struct HostingProblemTests {
+    private static func problem(_ answer: GitHubStandIn.Answer, token: String = "ghp_test") async -> HostingProblem? {
+        let github = GitHubStandIn { _, _ in answer }
+        do {
+            _ = try await github.client(token: token).pullRequests(of: "progresshans/powerlens")
+            return nil
+        } catch {
+            return error as? HostingProblem
+        }
+    }
+
+    private static func refused(_ error: String, status: Int = 200, headers: [String: String] = [:]) -> GitHubStandIn.Answer {
+        GitHubStandIn.Answer(status: status, headers: headers,
+                             body: #"{"data": {\#(PullRequestJSON.viewer), "repository": null}, "errors": [\#(error)]}"#)
+    }
+
+    @Test func aTokenThatIsTurnedDown() async {
+        let answer = GitHubStandIn.Answer(status: 401, body: #"{"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"}"#)
+        #expect(await Self.problem(answer) == .signInTurnedDown)
+    }
+
+    @Test func aRepositoryTheAccountDoesntSee() async {
+        let answer = Self.refused(#"{"type": "NOT_FOUND", "path": ["repository"], "locations": [{"line": 1, "column": 25}], "message": "Could not resolve to a Repository with the name 'progresshans/powerlens'."}"#)
+        #expect(await Self.problem(answer) == .notFound)
+        #expect(await Self.problem(GitHubStandIn.Answer(body: "{}")) == .unreadable)
+        let github = GitHubStandIn { _, _ in answer }
+        await #expect(throws: HostingProblem.notFound) { try await github.client().pullRequests(of: "powerlens") }
+    }
+
+    @Test func aTokenWithoutThePermission() async {
+        let answer = Self.refused(#"{"type": "FORBIDDEN", "path": ["repository", "open"], "extensions": {"saml_failure": false}, "message": "Resource not accessible by personal access token"}"#)
+        #expect(await Self.problem(answer, token: "github_pat_1") == .noPermission(fineGrained: true))
+        #expect(await Self.problem(answer) == .noPermission(fineGrained: false))
+        let scopes = GitHubStandIn.Answer(body: #"{"errors": [{"type": "INSUFFICIENT_SCOPES", "message": "Your token has not been granted the required scopes to execute this query."}]}"#)
+        #expect(await Self.problem(scopes) == .noPermission(fineGrained: false))
+    }
+
+    @Test func whatAnOrganizationWants() async {
+        let page = "https://github.com/orgs/acme/sso?authorization_request=AAAA"
+        let saml = #"{"type": "FORBIDDEN", "path": ["repository"], "extensions": {"saml_failure": true}, "message": "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization."}"#
+        #expect(await Self.problem(Self.refused(saml, headers: ["X-GitHub-SSO": "required; url=\(page)"])) == .singleSignOn(page: URL(string: page)))
+        #expect(await Self.problem(Self.refused(saml)) == .singleSignOn(page: nil))
+        let apps = #"{"type": "FORBIDDEN", "path": ["repository"], "message": "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited."}"#
+        #expect(await Self.problem(Self.refused(apps)) == .organizationApproval)
+    }
+
+    @Test func whenTheHoursRequestsAreUsedUp() async throws {
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        let used = GitHubStandIn.Answer(headers: ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000000"],
+                                        body: #"{"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded for user ID 1."}]}"#)
+        #expect(await Self.problem(used) == .limit(until: reset))
+        // Too many at once: GitHub says how long, or a minute.
+        let text = #"{"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#
+        for (headers, seconds) in [(["Retry-After": "120"], 120.0), ([:], 60.0)] {
+            guard case .limit(let until?) = await Self.problem(GitHubStandIn.Answer(status: 403, headers: headers, body: text)) else {
+                Issue.record("not a limit")
+                continue
+            }
+            #expect(abs(until.timeIntervalSinceNow - seconds) < 30)
+        }
+    }
+
+    @Test func noAnswerAndAnotherOnesPage() async {
+        // A host nobody answers for.
+        var client = GitHubStandIn { _, _ in GitHubStandIn.Answer(body: "") }.client()
+        client.baseURL = URL(string: "https://nobody.test/api/v3")!
+        await #expect(throws: HostingProblem.unreachable) { try await client.pullRequests(of: "a/b") }
+        // A proxy's page, GitHub's when it's down.
+        guard case .failed(let message) = await Self.problem(GitHubStandIn.Answer(status: 502, body: "<html>Bad gateway</html>")) else {
+            Issue.record("not a failure")
+            return
+        }
+        #expect(!message.isEmpty)
+        #expect(await Self.problem(GitHubStandIn.Answer(body: "<html>Sign in to the Wi-Fi</html>")) == .unreadable)
+    }
+
+    @Test func asksTheRightAddress() {
+        #expect(GitHubClient(baseURL: GitHubClient.apiURL(for: "github.com"), token: "").graphQLURL.absoluteString == "https://api.github.com/graphql")
+        #expect(GitHubClient(baseURL: GitHubClient.apiURL(for: "git.example.com"), token: "").graphQLURL.absoluteString == "https://git.example.com/api/graphql")
+    }
+}
+
+@Suite("The GitHub repository of the remotes", .hangGuard)
+struct GitHubRepositoryNameTests {
+    private static func name(_ address: String, servers: Set<String> = []) -> String? {
+        RemoteURL(address).flatMap { GitHubRepositoryName($0, servers: servers) }.map { "\($0.host) \($0.fullName)" }
+    }
+
+    @Test func readsAddresses() {
+        for address in ["https://github.com/progresshans/powerlens.git", "https://github.com/progresshans/powerlens", "https://someone@GitHub.com/progresshans/powerlens/",
+                        "git@github.com:progresshans/powerlens.git", "ssh://git@ssh.github.com:443/progresshans/powerlens.git",
+                        "git@github.com-work:progresshans/powerlens.git", "https://www.github.com/progresshans/powerlens"] {
+            #expect(Self.name(address) == "github.com progresshans/powerlens", "\(address)")
+        }
+        #expect(Self.name("git@github.example.com:tools/kit.git") == "github.example.com tools/kit")
+        #expect(Self.name("git@code.example.com:tools/kit.git") == nil)
+        #expect(Self.name("git@code.example.com:tools/kit.git", servers: ["code.example.com"]) == "code.example.com tools/kit")
+        for address in ["https://gitlab.com/acme/recipe-box.git", "/Users/someone/powerlens.git", "https://github.com/powerlens", "https://github.com/a/b/c",
+                        "https://github.com/../b"] {
+            #expect(Self.name(address) == nil, "\(address)")
+        }
+    }
+
+    @Test func aForksPullRequestsAreUpstream() {
+        let fork = RemoteInfo(name: "origin", fetchURL: "git@github.com:someone/powerlens.git")
+        let upstream = RemoteInfo(name: "upstream", fetchURL: "https://github.com/progresshans/powerlens.git")
+        let again = RemoteInfo(name: "https", fetchURL: "https://github.com/ProgressHans/PowerLens")
+        let mirror = RemoteInfo(name: "backup", fetchURL: "https://gitlab.com/progresshans/powerlens.git")
+        #expect(GitHubRepositoryName.all(in: [mirror, fork, again, upstream]).map(\.fullName) == ["progresshans/powerlens", "someone/powerlens"])
+        #expect(GitHubRepositoryName.all(in: [mirror]).isEmpty)
+        #expect(GitHubRepositoryName(host: "github.com", owner: "a", name: "b").pullRequestsPage?.absoluteString == "https://github.com/a/b/pulls")
+    }
+}
+
+@Suite("The lists kept on disk", .hangGuard)
+struct PullRequestCacheTests {
+    @Test func keepsAListPerAccountAndRepository() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "kaern-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = PullRequestCache(folder: folder)
+        let github = GitHubStandIn { _, _ in PullRequestJSON.list([PullRequestJSON(number: 15, asked: ["progresshans"], reviews: ["a APPROVED"])]) }
+        let list = try await github.client().pullRequests(of: "progresshans/powerlens")
+        let powerlens = GitHubRepositoryName(host: "github.com", owner: "progresshans", name: "powerlens")
+        let readAt = Date(timeIntervalSince1970: 1_790_000_000)
+        #expect(cache.entry(for: powerlens, login: "progresshans") == nil)
+        cache.store(list, readAt: readAt, for: powerlens, login: "progresshans")
+        cache.store(list, readAt: readAt, for: powerlens, login: "someone")
+
+        let entry = try #require(cache.entry(for: GitHubRepositoryName(host: "github.com", owner: "ProgressHans", name: "PowerLens"), login: "Progresshans"))
+        #expect(entry.list == list && entry.readAt == readAt)
+        let attributes = try FileManager.default.attributesOfItem(atPath: cache.file(for: powerlens, login: "someone").deletingLastPathComponent().path(percentEncoded: false))
+        #expect((attributes[.posixPermissions] as? Int) == 0o700)
+
+        // Signing out takes what that account could see, and nothing else.
+        cache.keep(only: [(host: "github.com", login: "progresshans")])
+        #expect(cache.entry(for: powerlens, login: "someone") == nil)
+        #expect(cache.entry(for: powerlens, login: "progresshans") != nil)
+        cache.remove(powerlens, login: "progresshans")
+        #expect(cache.entry(for: powerlens, login: "progresshans") == nil)
+    }
+
+    @Test func leavesFilesItDoesntKnow() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "kaern-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = PullRequestCache(folder: folder)
+        let name = GitHubRepositoryName(host: "github.com", owner: "a", name: "b")
+        let file = cache.file(for: name, login: "c")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"version": 99, "readAt": "2026-09-29T08:20:00Z"}"#.utf8).write(to: file)
+        #expect(cache.entry(for: name, login: "c") == nil)
+        // No name leads out of the folder.
+        let odd = cache.file(for: GitHubRepositoryName(host: "..", owner: "../..", name: ".."), login: "/")
+        #expect(odd.standardizedFileURL.path().hasPrefix(folder.standardizedFileURL.path()))
+        #expect(!odd.path().contains("/../"))
     }
 }
