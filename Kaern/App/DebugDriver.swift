@@ -191,6 +191,8 @@ final class DebugDriver {
             frames(command, args)
         case _ where DebugDriver.askpassCommands.contains(command):
             askpassCommand(command, args)
+        case _ where DebugDriver.pullRequestCommands.contains(command):
+            pullRequests(args)
         case "sidebar":
             window?.showsSidebar = args.first != "off"
         case "details":
@@ -446,7 +448,7 @@ final class DebugDriver {
             return repository.commits.first { $0.id.hasPrefix(text) }?.id
         }
         /// What a right-click menu is for: commit <index or hash> | branch <name> | remote <name> |
-        /// tag <name> | file <path> [staged] | stash <index> | worktree <folder name> | commitFile <commit> <path>.
+        /// tag <name> | file <path> [staged] | stash <index> | worktree <folder name> | commitFile <commit> <path> | pull <number>.
         func menuTarget(_ spec: [String]) -> ContextTarget? {
             guard let kind = spec.first else { return nil }
             let name = spec.dropFirst().joined(separator: " ")
@@ -463,6 +465,7 @@ final class DebugDriver {
                 // commitFile <commit index or hash> <path>: a file in a commit's details.
                 return commitID(spec.dropFirst().first).map { .commitFile(path: spec.dropFirst(2).joined(separator: " "), commit: $0) }
             case "worktree": return repository.worktrees.first { $0.name == name }.map { .worktree($0.path) }
+            case "pull": return Int(name).map { .pullRequest($0) }
             default: return nil
             }
         }
@@ -1200,6 +1203,7 @@ final class DebugDriver {
             "phase5": phase5Dump(window),
             "phase6": phase6Dump(window),
             "askpass": askpassDump(),
+            "pulls": pullRequestsDump(window),
             // The global git config and credential helpers git sees (TestSession).
             "gitConfigEnvironment": (app.runner?.environment ?? [:]).filter { $0.key.hasPrefix("GIT_CONFIG") },
             // Kaern's settings as this instance reads them: launch arguments over its own store.

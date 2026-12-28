@@ -55,6 +55,11 @@ opened in the dump's `driver.opened` (`OpenIn`; a command for the terminal as `t
 passes whatever is installed, and adds agents of its own through `KaernOpenCustom`. A test instance looks for the
 agents' commands only in the usual places (`LoginPath`), without asking a login shell.
 
+A test instance never reaches GitHub. What asks its API (the pull requests, signing in with a token) gets no answer,
+unless the check runs a stand-in and names it with `-KaernGitHubAPI <address>`: `github.py` answers the app's queries
+from a list of made-up pull requests, and can hold its answers back, refuse, or say nothing (`t_pulls`, `t_pullstate`;
+`pullsample.py` has the pull requests and puts a sample's remote on GitHub, with git's own proxy a dead port).
+
 What ssh asks (a key's passphrase, a new host) comes to Kaern's own window through `SSH_ASKPASS` (`GitAskpass`,
 `Kaern/Askpass/`). `t_sshprompts` reaches a sample remote through a stand-in ssh (`core.sshCommand`) that asks the
 way ssh does, and answers with `askpassAnswer`, `askpassCancel` and `askpassRemember`; the dump's `askpass` says what

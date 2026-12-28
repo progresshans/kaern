@@ -100,6 +100,8 @@ CHECKS = [
     Check('t_loginpath', 'changes launch openin', seconds=8),
     Check('t_sshprompts', 'ssh fetch activity', dark=True, seconds=12),
     Check('t_syntax', 'review settings', dark=True, seconds=10),
+    Check('t_pulls', 'pulls sidebar menus layout', dark=True, seconds=20),
+    Check('t_pullstate', 'pulls sidebar settings launch', dark=True, seconds=25),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
@@ -122,6 +124,7 @@ AREAS = [
     (r'Views/QuickOpen/|Models/FuzzyMatch', 'quickopen'),
     (r'App/Activity\.swift|RepositoryModel\+Fetch|App/FailureHelp|Git/GitFailure|Models/GitProgress|GitRepository\+Remotes|KaernKit/Hosting/',
      'activity fetch repositories pull'),
+    (r'Views/PullRequests/|PullRequestsModel|App/GitHubAccess|KaernKit/Hosting/', 'pulls'),
     (r'Kaern/Settings/|UserDefaults\+Kaern|App/TestSession|Engine/GitLocator', 'settings launch'),
     (r'AppModel\+Start|Views/Start/|Views/Welcome/|Window/WindowSheet|GitRepository\+Create|Models/FolderSurvey|Models/RemoteURL', 'start'),
     (r'Views/Repositories/', 'repositories'),
