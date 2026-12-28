@@ -231,11 +231,15 @@ struct PullRequestDetailsTests {
         #expect(file.isOnFile && file.line == nil)
         #expect(details.pendingThreads.map(\.id) == ["T3"])
         #expect(details.sharedThreads.map(\.id) == ["T1", "T2", "T4"])
-        // The lines it names, or the last few; without the line that says where they are.
-        #expect(lines.excerpt() == [" b", "-c", "+d", "+e", "+f"])
-        #expect(lines.excerpt(usual: 2, most: 3) == ["+d", "+e", "+f"])
-        #expect(old.excerpt() == ["-c", "+d", "+e", "+f"])
-        #expect(old.excerpt(usual: 2) == ["+e", "+f"])
+        // The lines it names, or the last few, with their numbers.
+        #expect(lines.excerpt()?.lines.map(\.text) == ["b", "c", "d", "e", "f"])
+        #expect(lines.excerpt(usual: 2, most: 3)?.lines.map(\.newNumber) == [24, 25, 26])
+        let last = try #require(old.excerpt())
+        #expect(last.lines.map(\.text) == ["c", "d", "e", "f"])
+        #expect(last.lines.map(\.kind) == [.deletion, .addition, .addition, .addition])
+        #expect(last.lines.map(\.oldNumber) == [22, nil, nil, nil] && last.lines.map(\.id) == [0, 1, 2, 3])
+        #expect(old.excerpt(usual: 2)?.lines.count == 2)
+        #expect(file.excerpt() == nil)
     }
 
     @Test func putsThreadsUnderTheirReviews() async throws {

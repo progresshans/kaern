@@ -227,12 +227,19 @@ public struct ReviewThread: Sendable, Hashable, Codable, Identifiable {
     /// Part of a review you haven't submitted.
     public var isPending: Bool { comments.first?.isPending ?? false }
 
-    /// The last lines of the piece of the diff it's about, for reading it without the file: the ones it names (`most` at
-    /// most), or the last `usual`. With their "+", "-" or " " in front.
-    public func excerpt(usual: Int = 4, most: Int = 8) -> [Substring] {
-        let lines = hunk.split(separator: "\n", omittingEmptySubsequences: false).drop { $0.hasPrefix("@@") }.filter { !$0.hasPrefix("\\") }
+    /// The end of the piece of the diff it's about, for reading it without the file: the lines it names (`most` at most), or
+    /// the last `usual`. `nil`: it's about a file, or GitHub has no diff for it.
+    public func excerpt(usual: Int = 4, most: Int = 8) -> DiffHunk? {
+        guard !isOnFile, hunk.hasPrefix("@@"),
+              var piece = DiffParser.parse(Data("diff --git a/a b/a\n--- a/a\n+++ b/a\n\(hunk)\n".utf8)).first?.hunks.first else { return nil }
+        let lines = piece.lines.filter { $0.kind != .noNewline }
         let named = if let last = originalLine, let first = originalFirstLine, first < last { last - first + 1 } else { 0 }
-        return Array(lines.suffix(named > usual ? min(named, most) : usual))
+        piece.lines = lines.suffix(named > usual ? min(named, most) : usual).enumerated().map { index, line in
+            var line = line
+            line.id = index
+            return line
+        }
+        return piece.lines.isEmpty ? nil : piece
     }
 }
 

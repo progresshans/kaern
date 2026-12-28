@@ -157,6 +157,12 @@ struct RichTextTests {
         ])
     }
 
+    @Test func readsTimes() {
+        let time = Date(timeIntervalSince1970: 1_798_182_072)
+        let html = "<p>Completed <relative-time datetime=\"2026-12-25T07:01:12.090911Z\">2026-12-25T07:01:12.090911Z</relative-time> <relative-time datetime=\"?\">then</relative-time></p>"
+        #expect(Self.blocks(html) == [.paragraph([RichRun("Completed \(time.formatted(date: .abbreviated, time: .shortened)) then")])])
+    }
+
     @Test func readsFootnotesAndEmoji() {
         let html = """
         <p dir="auto"><g-emoji class="g-emoji" alias="tada">🎉</g-emoji> Done<sup><a href="#user-content-fn-1" id="user-content-fnref-1" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup></p>

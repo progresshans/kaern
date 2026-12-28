@@ -550,6 +550,12 @@ private struct RichTextReader {
                 result.append(RichRun(shown["alt"] ?? "", style: style, link: link, image: image))
                 return
             case "input": return
+            case "relative-time", "time-ago", "local-time":
+                // The page turns it into "3 days ago"; what's written in it is for machines.
+                if let date = node["datetime"].flatMap(Self.date) {
+                    result.append(RichRun(date.formatted(date: .abbreviated, time: .shortened), style: style, link: link))
+                    return
+                }
             case "strong", "b": style.insert(.bold)
             case "em", "i", "cite", "var": style.insert(.italic)
             case "code", "tt", "samp": style.insert(.code)
@@ -566,6 +572,10 @@ private struct RichTextReader {
             }
             for child in children { add(child, style: style, link: link, to: &result) }
         }
+    }
+
+    private static func date(_ text: String) -> Date? {
+        (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(text, strategy: .iso8601))
     }
 
     /// Any stretch of white space is one space.
