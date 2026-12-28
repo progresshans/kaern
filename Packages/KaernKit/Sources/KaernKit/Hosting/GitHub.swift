@@ -237,13 +237,3 @@ public struct GitHubClient: Sendable {
         try await get("repos/\(repository)/commits/\(sha)", as: CommitAuthors.self).avatars
     }
 }
-
-// MARK: - Checking out
-
-extension GitRepository {
-    /// Fetches a pull request's head (`refs/pull/<n>/head`, which works for forks too, without
-    /// adding a remote) into `branch`.
-    public func fetchPullRequest(_ number: Int, from remote: String, into branch: String) async throws {
-        try await git(["fetch", remote, "+refs/pull/\(number)/head:refs/heads/\(branch)"])
-    }
-}

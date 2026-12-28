@@ -285,7 +285,7 @@ extension GitHubClient {
 
     /// What the list shows of a pull request. No fields of `Team`: a token without the `read:org` scope gets no answer at
     /// all to a query that names one.
-    private static let fields = """
+    static let pullRequestFields = """
     fragment Row on PullRequest {
       number title url state isDraft createdAt updatedAt closedAt mergedAt
       author { ...Person }
@@ -319,7 +319,7 @@ extension GitHubClient {
             closed: pullRequests(states: [CLOSED, MERGED]) { totalCount }
           }
         }
-        \(Self.fields)
+        \(Self.pullRequestFields)
         """, variables: ["owner": owner, "name": name, "count": Self.openPage], as: ListData.self)
         guard let found = answer.data.repository else { throw answer.problem }
         let viewer = answer.data.viewer.person
@@ -350,7 +350,7 @@ extension GitHubClient {
             }
           }
         }
-        \(Self.fields)
+        \(Self.pullRequestFields)
         """, variables: variables, as: PageData.self)
         guard let found = answer.data.repository else { throw answer.problem }
         return found.pullRequests.page(viewer: answer.data.viewer.person, errors: answer.errors)
@@ -369,20 +369,20 @@ extension GitHubClient {
           yours: search(type: ISSUE, query: $yours, first: $count) { nodes { ...Row } }
           waiting: search(type: ISSUE, query: $waiting, first: $count) { nodes { ...Row } }
         }
-        \(Self.fields)
+        \(Self.pullRequestFields)
         """, variables: [
             "yours": "repo:\(repository) is:pr is:open author:@me sort:updated-desc",
             "waiting": "repo:\(repository) is:pr is:open review-requested:@me sort:updated-desc",
             "count": 30,
         ], as: SearchData.self)
         let viewer = answer.data.viewer.person
-        func items(_ found: Nodes<RowData>) -> [PullRequest] {
+        func items(_ found: GraphQLNodes<GraphQLPullRequest>) -> [PullRequest] {
             found.values.map { $0.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
         }
         return (items(answer.data.yours), items(answer.data.waiting))
     }
 
-    private static func split(_ repository: String) -> (owner: String, name: String)? {
+    static func split(_ repository: String) -> (owner: String, name: String)? {
         let parts = repository.split(separator: "/").map(String.init)
         return parts.count == 2 ? (parts[0], parts[1]) : nil
     }
@@ -390,18 +390,18 @@ extension GitHubClient {
 
 // MARK: - GitHub's answers
 
-private extension [GraphQLError] {
+extension [GraphQLError] {
     /// The token can't read checks (a fine-grained one never can in a private repository): empty then says nothing.
     var refuseChecks: Bool { contains { $0.path.contains("statusCheckRollup") } }
 }
 
 /// `nodes`: what can't be read is `null` in there.
-private struct Nodes<T: Decodable>: Decodable {
+struct GraphQLNodes<T: Decodable>: Decodable {
     var nodes: [T?]?
     var values: [T] { nodes?.compactMap(\.self) ?? [] }
 }
 
-private struct PersonData: Decodable {
+struct GraphQLPerson: Decodable {
     var login: String?
     var name: String?
     var person: HostingPerson { HostingPerson(login: login ?? "ghost", name: name) }
@@ -416,20 +416,20 @@ private struct ListData: Decodable {
         var open: Connection
         var closed: Count
     }
-    var viewer: PersonData
+    var viewer: GraphQLPerson
     var repository: Repository?
 }
 
 private struct PageData: Decodable {
     struct Repository: Decodable { var pullRequests: Connection }
-    var viewer: PersonData
+    var viewer: GraphQLPerson
     var repository: Repository?
 }
 
 private struct SearchData: Decodable {
-    var viewer: PersonData
-    var yours: Nodes<RowData>
-    var waiting: Nodes<RowData>
+    var viewer: GraphQLPerson
+    var yours: GraphQLNodes<GraphQLPullRequest>
+    var waiting: GraphQLNodes<GraphQLPullRequest>
 }
 
 private struct Connection: Decodable {
@@ -439,7 +439,7 @@ private struct Connection: Decodable {
     }
     var totalCount: Int
     var pageInfo: PageInfo
-    var nodes: [RowData?]?
+    var nodes: [GraphQLPullRequest?]?
 
     func page(viewer: HostingPerson, errors: [GraphQLError]) -> PullRequestPage {
         PullRequestPage(items: (nodes ?? []).compactMap { $0?.pullRequest(viewer: viewer, checksRefused: errors.refuseChecks) },
@@ -447,7 +447,8 @@ private struct Connection: Decodable {
     }
 }
 
-private struct RowData: Decodable {
+/// The fragment `Row`.
+struct GraphQLPullRequest: Decodable {
     struct Request: Decodable {
         struct Reviewer: Decodable {
             var kind: String
@@ -459,7 +460,7 @@ private struct RowData: Decodable {
     }
     struct Review: Decodable {
         var state: String
-        var author: PersonData?
+        var author: GraphQLPerson?
     }
     struct Rollup: Decodable {
         struct Contexts: Decodable {
@@ -482,17 +483,17 @@ private struct RowData: Decodable {
     var updatedAt: Date
     var closedAt: Date?
     var mergedAt: Date?
-    var author: PersonData?
+    var author: GraphQLPerson?
     var viewerDidAuthor: Bool
     var isCrossRepository: Bool
     var headRefName: String
     var headRefOid: String
     var baseRefName: String
-    var headRepositoryOwner: PersonData?
+    var headRepositoryOwner: GraphQLPerson?
     var reviewDecision: String?
-    var reviewRequests: Nodes<Request>?
-    var latestReviews: Nodes<Review>?
-    var latestOpinionatedReviews: Nodes<Review>?
+    var reviewRequests: GraphQLNodes<Request>?
+    var latestReviews: GraphQLNodes<Review>?
+    var latestOpinionatedReviews: GraphQLNodes<Review>?
     var statusCheckRollup: Rollup?
 
     func pullRequest(viewer: HostingPerson, checksRefused: Bool) -> PullRequest {
@@ -552,7 +553,7 @@ private struct RowData: Decodable {
             switch entry.state {
             case "SUCCESS": summary.passed += entry.count
             case "FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED": summary.failed += entry.count
-            case "NEUTRAL", "SKIPPED": break
+            case "NEUTRAL", "SKIPPED", "STALE": break
             default: summary.pending += entry.count
             }
         }

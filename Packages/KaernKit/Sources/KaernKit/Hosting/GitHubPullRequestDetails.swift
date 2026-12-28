@@ -1,0 +1,600 @@
+import Foundation
+
+// MARK: - Asking GitHub
+
+extension GitHubClient {
+    /// How much one request reads. A thread with its comments takes GitHub about 60 ms.
+    private static let timelinePage = 100
+    private static let threadPage = 40
+    private static let filePage = 100
+
+    /// A text and who wrote it. (Not for the pull request itself, which has no `viewerCanDelete`.) Naming the people behind
+    /// reactions costs twenty times the points where they're four levels deep, so only the conversation's have them.
+    private static func textFields(namesReactions: Bool = true, isDeletable: Bool = true) -> String {
+        """
+        id url createdAt lastEditedAt body bodyHTML viewerDidAuthor viewerCanUpdate \(isDeletable ? "viewerCanDelete isMinimized minimizedReason" : "")
+        author { ...Person }
+        reactionGroups { content viewerHasReacted \(namesReactions ? "reactors(first: 10) { totalCount nodes { ...Person } }" : "reactors { totalCount }") }
+        """
+    }
+
+    static let threadFields = """
+    fragment Thread on PullRequestReviewThread {
+      id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide subjectType
+      viewerCanReply viewerCanResolve viewerCanUnresolve
+      resolvedBy { login name }
+      start: comments(first: 1) { nodes { diffHunk pullRequestReview { id } originalCommit { oid } } }
+      comments(first: 50) { totalCount nodes { state \(textFields(namesReactions: false)) } }
+    }
+    """
+
+    private static let fileFields = "totalCount pageInfo { hasNextPage endCursor } nodes { path additions deletions changeType viewerViewedState }"
+
+    private static let checkFields = """
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on CheckRun { name status conclusion startedAt completedAt permalink checkSuite { workflowRun { databaseId event workflow { name } } } }
+      ... on StatusContext { context state targetUrl description createdAt }
+    }
+    """
+
+    private static let timelineFields = """
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Node { id }
+      ... on PullRequestCommit { commit { oid messageHeadline committedDate author { name user { login name } } } }
+      ... on IssueComment { \(textFields()) }
+      ... on PullRequestReview { \(textFields()) state submittedAt }
+      ... on HeadRefForcePushedEvent { createdAt actor { ...Person } beforeCommit { oid } afterCommit { oid } }
+      ... on ReviewRequestedEvent { createdAt actor { ...Person } requestedReviewer { __typename ...Person } }
+      ... on ReviewRequestRemovedEvent { createdAt actor { ...Person } requestedReviewer { __typename ...Person } }
+      ... on ReviewDismissedEvent { createdAt actor { ...Person } dismissalMessage review { author { ...Person } } }
+      ... on MergedEvent { createdAt actor { ...Person } mergeRefName commit { oid } }
+      ... on ClosedEvent { createdAt actor { ...Person } }
+      ... on ReopenedEvent { createdAt actor { ...Person } }
+      ... on ReadyForReviewEvent { createdAt actor { ...Person } }
+      ... on ConvertToDraftEvent { createdAt actor { ...Person } }
+      ... on RenamedTitleEvent { createdAt actor { ...Person } previousTitle currentTitle }
+      ... on BaseRefChangedEvent { createdAt actor { ...Person } previousRefName currentRefName }
+      ... on HeadRefDeletedEvent { createdAt actor { ...Person } }
+      ... on HeadRefRestoredEvent { createdAt actor { ...Person } }
+    }
+    """
+
+    /// The kinds of events that are read: the ones with a line in the conversation.
+    private static let timelineKinds = """
+    [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, HEAD_REF_FORCE_PUSHED_EVENT, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT,
+     REVIEW_DISMISSED_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, RENAMED_TITLE_EVENT,
+     BASE_REF_CHANGED_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT]
+    """
+
+    /// A pull request of `repository` ("owner/name") with its conversation, files and checks. Long ones have more to read
+    /// after this (``PullRequestDetails/isPartial``).
+    public func pullRequestDetails(of repository: String, number: Int) async throws -> PullRequestDetails {
+        guard let (owner, name) = Self.split(repository) else { throw HostingProblem.notFound }
+        let place: [String: any Sendable] = ["owner": owner, "name": name, "number": number]
+        // Three questions at the same time: GitHub is done with them in the time the slowest takes, not all three.
+        async let timeline = timeline(place, after: nil)
+        async let threads = threads(place, after: nil)
+        let answer = try await graphQL("""
+        query PullRequestDetails($owner: String!, $name: String!, $number: Int!) {
+          viewer { login name }
+          repository(owner: $owner, name: $name) {
+            nameWithOwner viewerPermission
+            pullRequest(number: $number) {
+              ...Row
+              \(Self.textFields(isDeletable: false))
+              viewerCanReact locked baseRefOid mergeable mergeStateStatus isInMergeQueue additions deletions changedFiles
+              autoMergeRequest { enabledAt }
+              headRef { name }
+              headRepository { nameWithOwner }
+              mergeCommit { oid }
+              mergedBy { ...Person }
+              labels(first: 50) { nodes { name color description } }
+              suggestedReviewers { isAuthor isCommenter reviewer { login name } }
+              pending: reviews(states: PENDING, first: 1) { nodes { id body } }
+              checks: statusCheckRollup { contexts(first: 100) { \(Self.checkFields) } }
+              files(first: \(Self.filePage)) { \(Self.fileFields) }
+            }
+          }
+        }
+        \(Self.pullRequestFields)
+        """, variables: place, as: DetailsData.self)
+        guard let found = answer.data.repository, let pull = found.pullRequest else { throw answer.problem }
+        var details = pull.details(repository: found, viewer: answer.data.viewer.person, errors: answer.errors)
+        let (events, moreEvents) = try await timeline
+        details.timeline = TimelineEvent.joined(events)
+        details.rest.timeline = moreEvents
+        (details.threads, details.rest.threads) = try await threads
+        try Task.checkCancellation()
+        return details
+    }
+
+    /// `details` with the next stretch of everything there is more of.
+    public func rest(of details: PullRequestDetails) async throws -> PullRequestDetails {
+        guard let (owner, name) = Self.split(details.repository) else { throw HostingProblem.notFound }
+        let place: [String: any Sendable] = ["owner": owner, "name": name, "number": details.number]
+        let rest = details.rest
+        async let timeline = rest.timeline == nil ? ([], nil) : timeline(place, after: rest.timeline)
+        async let threads = rest.threads == nil ? ([], nil) : threads(place, after: rest.threads)
+        async let files = rest.files == nil ? ([], nil) : files(place, after: rest.files)
+        async let checks = rest.checks == nil ? ([], nil) : checks(place, after: rest.checks)
+        var details = details
+        let (events, moreEvents) = try await timeline
+        let known = Set(details.timeline.map(\.id))
+        details.timeline = TimelineEvent.joined(details.timeline + events.filter { !known.contains($0.id) })
+        details.rest.timeline = moreEvents
+        let (threadPage, moreThreads) = try await threads
+        details.threads += threadPage.filter { thread in !details.threads.contains { $0.id == thread.id } }
+        details.rest.threads = moreThreads
+        let (filePage, moreFiles) = try await files
+        details.files += filePage.filter { file in !details.files.contains { $0.path == file.path } }
+        details.rest.files = moreFiles
+        let (checkPage, moreChecks) = try await checks
+        if !checkPage.isEmpty { details.checks = HostingCheck.latest((details.checks ?? []) + checkPage) }
+        details.rest.checks = moreChecks
+        try Task.checkCancellation()
+        return details
+    }
+
+    private func timeline(_ place: [String: any Sendable], after cursor: String?) async throws -> ([TimelineEvent], next: String?) {
+        let answer = try await part("Timeline", """
+        timelineItems(first: \(Self.timelinePage), after: $after, itemTypes: \(Self.timelineKinds)) { \(Self.timelineFields) }
+        """, fragments: "fragment Person on Actor { login ... on User { name } }", place, after: cursor, as: TimelinePart.self)
+        return (answer.timelineItems.nodes?.compactMap { $0?.event } ?? [], answer.timelineItems.pageInfo.next)
+    }
+
+    private func threads(_ place: [String: any Sendable], after cursor: String?) async throws -> ([ReviewThread], next: String?) {
+        let answer = try await part("Threads", "reviewThreads(first: \(Self.threadPage), after: $after) { pageInfo { hasNextPage endCursor } nodes { ...Thread } }",
+                                    fragments: "fragment Person on Actor { login ... on User { name } }\n" + Self.threadFields, place, after: cursor,
+                                    as: ThreadsPart.self)
+        return (answer.reviewThreads.values.map(\.thread), answer.reviewThreads.pageInfo?.next)
+    }
+
+    private func files(_ place: [String: any Sendable], after cursor: String?) async throws -> ([PullRequestFile], next: String?) {
+        let answer = try await part("Files", "files(first: \(Self.filePage), after: $after) { \(Self.fileFields) }", place, after: cursor, as: FilesPart.self)
+        return (answer.files?.values.compactMap(\.file) ?? [], answer.files?.pageInfo?.next)
+    }
+
+    private func checks(_ place: [String: any Sendable], after cursor: String?) async throws -> ([HostingCheck], next: String?) {
+        let answer = try await part("Checks", "checks: statusCheckRollup { contexts(first: 100, after: $after) { \(Self.checkFields) } }", place, after: cursor,
+                                    as: ChecksPart.self)
+        return (answer.checks?.contexts.values.compactMap(\.check) ?? [], answer.checks?.contexts.pageInfo?.next)
+    }
+
+    /// One part of a pull request, from `cursor` on.
+    private func part<T: Decodable>(_ name: String, _ fields: String, fragments: String = "", _ place: [String: any Sendable], after cursor: String?,
+                                    as type: T.Type) async throws -> T {
+        var variables = place
+        if let cursor { variables["after"] = cursor }
+        let answer = try await graphQL("""
+        query PullRequest\(name)($owner: String!, $name: String!, $number: Int!, $after: String) {
+          repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(fields) } }
+        }
+        \(fragments)
+        """, variables: variables, as: PartData<T>.self)
+        guard let found = answer.data.repository?.pullRequest else { throw answer.problem }
+        return found
+    }
+}
+
+// MARK: - GitHub's answers
+
+struct GraphQLPageInfo: Decodable {
+    var hasNextPage: Bool
+    var endCursor: String?
+    var next: String? { hasNextPage ? endCursor : nil }
+}
+
+private struct PartData<T: Decodable>: Decodable {
+    struct Repository: Decodable { var pullRequest: T? }
+    var repository: Repository?
+}
+
+/// One page of something.
+private struct Page<T: Decodable>: Decodable {
+    var totalCount: Int?
+    var pageInfo: GraphQLPageInfo?
+    var nodes: [T?]?
+    var values: [T] { nodes?.compactMap(\.self) ?? [] }
+}
+
+private struct TimelinePart: Decodable {
+    struct Items: Decodable {
+        var pageInfo: GraphQLPageInfo
+        var nodes: [EventData?]?
+    }
+    var timelineItems: Items
+}
+
+private struct ThreadsPart: Decodable { var reviewThreads: Page<GraphQLThread> }
+private struct FilesPart: Decodable { var files: Page<FileData>? }
+private struct ChecksPart: Decodable { var checks: CheckRollup? }
+private struct CheckRollup: Decodable { var contexts: Page<CheckData> }
+private struct CommitName: Decodable { var oid: String }
+
+/// The fields of `textFields`.
+struct GraphQLText: Decodable {
+    struct Reaction: Decodable {
+        struct Reactors: Decodable {
+            var totalCount: Int
+            var nodes: [GraphQLPerson?]?
+        }
+        var content: String
+        var viewerHasReacted: Bool
+        var reactors: Reactors
+    }
+
+    var id: String
+    var url: URL?
+    var createdAt: Date
+    var lastEditedAt: Date?
+    var body: String?
+    var bodyHTML: String?
+    var viewerDidAuthor: Bool?
+    var viewerCanUpdate: Bool?
+    var viewerCanDelete: Bool?
+    var isMinimized: Bool?
+    var minimizedReason: String?
+    var author: GraphQLPerson?
+    var reactionGroups: [Reaction]?
+    /// Of a comment on a line, or a review.
+    var state: String?
+    /// Of a review.
+    var submittedAt: Date?
+
+    var comment: HostingComment {
+        HostingComment(
+            id: id, page: url, author: author?.person ?? .ghost, isYours: viewerDidAuthor ?? false, created: submittedAt ?? createdAt, edited: lastEditedAt,
+            markdown: body ?? "", html: bodyHTML ?? "", canEdit: viewerCanUpdate ?? false, canDelete: viewerCanDelete ?? false,
+            reactions: reactions, isPending: state == "PENDING", hiddenAs: isMinimized == true ? minimizedReason?.lowercased() ?? "hidden" : nil)
+    }
+
+    var reactions: [HostingReaction] {
+        (reactionGroups ?? []).compactMap { group in
+            guard let kind = HostingReaction.Kind(rawValue: group.content), group.reactors.totalCount > 0 else { return nil }
+            return HostingReaction(kind: kind, count: group.reactors.totalCount, isYours: group.viewerHasReacted,
+                                   people: (group.reactors.nodes ?? []).compactMap { $0?.person })
+        }
+    }
+}
+
+/// The fragment `Thread`.
+struct GraphQLThread: Decodable {
+    struct Start: Decodable {
+        struct Review: Decodable { var id: String }
+        struct Commit: Decodable { var oid: String }
+        var diffHunk: String?
+        var pullRequestReview: Review?
+        var originalCommit: Commit?
+    }
+    struct Comments: Decodable {
+        var totalCount: Int
+        var nodes: [GraphQLText?]?
+    }
+
+    var id: String
+    var isResolved: Bool
+    var isOutdated: Bool
+    var path: String
+    var line: Int?
+    var startLine: Int?
+    var originalLine: Int?
+    var originalStartLine: Int?
+    var diffSide: String
+    var subjectType: String
+    var viewerCanReply: Bool
+    var viewerCanResolve: Bool
+    var viewerCanUnresolve: Bool
+    var resolvedBy: GraphQLPerson?
+    var start: GraphQLNodes<Start>
+    var comments: Comments
+
+    var thread: ReviewThread {
+        let first = start.values.first
+        return ReviewThread(
+            id: id, path: path, isOnFile: subjectType == "FILE", side: ReviewThread.Side(rawValue: diffSide) ?? .new, line: line, firstLine: startLine,
+            originalLine: originalLine, originalFirstLine: originalStartLine, originalCommit: first?.originalCommit?.oid, isOutdated: isOutdated,
+            isResolved: isResolved, resolvedBy: resolvedBy?.person, canReply: viewerCanReply, canResolve: viewerCanResolve, canReopen: viewerCanUnresolve,
+            review: first?.pullRequestReview?.id, hunk: first?.diffHunk ?? "", comments: (comments.nodes ?? []).compactMap { $0?.comment },
+            commentCount: comments.totalCount)
+    }
+}
+
+struct FileData: Decodable {
+    var path: String
+    var additions: Int
+    var deletions: Int
+    var changeType: String
+    var viewerViewedState: String
+
+    var file: PullRequestFile {
+        PullRequestFile(path: path, additions: additions, deletions: deletions, kind: .init(rawValue: changeType) ?? .modified,
+                        viewed: .init(rawValue: viewerViewedState) ?? .no)
+    }
+}
+
+private struct CheckData: Decodable {
+    struct Suite: Decodable {
+        struct Run: Decodable {
+            struct Workflow: Decodable { var name: String }
+            var databaseId: Int?
+            var event: String?
+            var workflow: Workflow?
+        }
+        var workflowRun: Run?
+    }
+
+    var kind: String
+    // A job of GitHub Actions, or a check of an app.
+    var name: String?
+    var status: String?
+    var conclusion: String?
+    var startedAt: Date?
+    var completedAt: Date?
+    var permalink: URL?
+    var checkSuite: Suite?
+    // What another service says about the commit.
+    var context: String?
+    var state: String?
+    var targetUrl: URL?
+    var description: String?
+    var createdAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case kind = "__typename", name, status, conclusion, startedAt, completedAt, permalink, checkSuite, context, state, targetUrl, description, createdAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(String.self, forKey: .kind)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        conclusion = try container.decodeIfPresent(String.self, forKey: .conclusion)
+        startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
+        completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
+        // An address a service wrote may be none.
+        permalink = try? container.decodeIfPresent(URL.self, forKey: .permalink)
+        checkSuite = try container.decodeIfPresent(Suite.self, forKey: .checkSuite)
+        context = try container.decodeIfPresent(String.self, forKey: .context)
+        state = try container.decodeIfPresent(String.self, forKey: .state)
+        targetUrl = try? container.decodeIfPresent(URL.self, forKey: .targetUrl)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
+    }
+
+    var check: HostingCheck? {
+        if kind == "StatusContext" {
+            guard let context else { return nil }
+            let outcome: HostingCheck.Outcome = switch state {
+            case "SUCCESS": .passed
+            case "FAILURE", "ERROR": .failed
+            case "EXPECTED": .waiting
+            default: .running
+            }
+            return HostingCheck(name: context, outcome: outcome, note: description.flatMap { $0.isEmpty ? nil : $0 }, started: createdAt, page: targetUrl)
+        }
+        guard let name else { return nil }
+        let (outcome, note): (HostingCheck.Outcome, String?) = switch (status, conclusion) {
+        case ("COMPLETED", "SUCCESS"): (.passed, nil)
+        case ("COMPLETED", "NEUTRAL"), ("COMPLETED", "SKIPPED"), ("COMPLETED", "STALE"): (.skipped, conclusion == "SKIPPED" ? "Skipped" : nil)
+        case ("COMPLETED", "TIMED_OUT"): (.failed, "Timed out")
+        case ("COMPLETED", "CANCELLED"): (.failed, "Cancelled")
+        case ("COMPLETED", "ACTION_REQUIRED"): (.failed, "Action required")
+        case ("COMPLETED", "STARTUP_FAILURE"): (.failed, "Couldn’t start")
+        case ("COMPLETED", _): (.failed, nil)
+        case ("IN_PROGRESS", _): (.running, nil)
+        case ("WAITING", _): (.waiting, "Waiting for approval")
+        default: (.waiting, nil)
+        }
+        let run = checkSuite?.workflowRun
+        return HostingCheck(name: name, workflow: run?.workflow?.name, outcome: outcome, note: note, started: startedAt, finished: completedAt, page: permalink,
+                            run: run?.databaseId, event: run?.event)
+    }
+}
+
+private struct EventData: Decodable {
+    struct Commit: Decodable {
+        struct Author: Decodable {
+            var name: String?
+            var user: GraphQLPerson?
+        }
+        var oid: String
+        var messageHeadline: String?
+        var committedDate: Date?
+        var author: Author?
+    }
+    struct Reviewer: Decodable {
+        var login: String?
+        var name: String?
+    }
+    struct Review: Decodable { var author: GraphQLPerson? }
+
+    var kind: String
+    var id: String
+    /// A comment or a review.
+    var text: GraphQLText?
+    var state: String?
+    var createdAt: Date?
+    var actor: GraphQLPerson?
+    var commit: Commit?
+    var beforeCommit: CommitName?
+    var afterCommit: CommitName?
+    var requestedReviewer: Reviewer?
+    var dismissalMessage: String?
+    var review: Review?
+    var mergeRefName: String?
+    var previousTitle: String?
+    var currentTitle: String?
+    var previousRefName: String?
+    var currentRefName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case kind = "__typename", id, state, createdAt, actor, commit, beforeCommit, afterCommit, requestedReviewer, dismissalMessage, review, mergeRefName,
+             previousTitle, currentTitle, previousRefName, currentRefName
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(String.self, forKey: .kind)
+        id = try container.decode(String.self, forKey: .id)
+        if kind == "IssueComment" || kind == "PullRequestReview" {
+            text = try GraphQLText(from: decoder)
+            state = try container.decodeIfPresent(String.self, forKey: .state)
+            return
+        }
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
+        actor = try container.decodeIfPresent(GraphQLPerson.self, forKey: .actor)
+        commit = try container.decodeIfPresent(Commit.self, forKey: .commit)
+        beforeCommit = try container.decodeIfPresent(CommitName.self, forKey: .beforeCommit)
+        afterCommit = try container.decodeIfPresent(CommitName.self, forKey: .afterCommit)
+        requestedReviewer = try container.decodeIfPresent(Reviewer.self, forKey: .requestedReviewer)
+        dismissalMessage = try container.decodeIfPresent(String.self, forKey: .dismissalMessage)
+        review = try container.decodeIfPresent(Review.self, forKey: .review)
+        mergeRefName = try container.decodeIfPresent(String.self, forKey: .mergeRefName)
+        previousTitle = try container.decodeIfPresent(String.self, forKey: .previousTitle)
+        currentTitle = try container.decodeIfPresent(String.self, forKey: .currentTitle)
+        previousRefName = try container.decodeIfPresent(String.self, forKey: .previousRefName)
+        currentRefName = try container.decodeIfPresent(String.self, forKey: .currentRefName)
+    }
+
+    /// `nil`: not one of the conversation's (a review that isn't submitted, a kind GitHub added since).
+    var event: TimelineEvent? {
+        if let text {
+            let comment = text.comment
+            guard kind == "PullRequestReview" else { return TimelineEvent(id: id, date: comment.created, actor: comment.author, kind: .comment(comment)) }
+            let verdict: TimelineEvent.Verdict
+            switch state {
+            case "PENDING": return nil
+            case "APPROVED": verdict = .approved
+            case "CHANGES_REQUESTED": verdict = .changesRequested
+            case "DISMISSED": verdict = .dismissed
+            default: verdict = .commented
+            }
+            return TimelineEvent(id: id, date: comment.created, actor: comment.author, kind: .review(comment, verdict))
+        }
+        let actor = actor?.person ?? .ghost
+        let reviewer = requestedReviewer?.login.map { HostingPerson(login: $0, name: requestedReviewer?.name) }
+        let what: TimelineEvent.Kind
+        switch kind {
+        case "PullRequestCommit":
+            guard let commit else { return nil }
+            let name = commit.author?.name ?? ""
+            let author = commit.author?.user?.person ?? HostingPerson(login: name.isEmpty ? "unknown" : name)
+            let date = commit.committedDate ?? .distantPast
+            return TimelineEvent(id: id, date: date, actor: author,
+                                 kind: .commits([HostingCommit(id: commit.oid, summary: commit.messageHeadline ?? "", author: author, date: date)]))
+        case "HeadRefForcePushedEvent": what = .forcePushed(from: beforeCommit?.oid, to: afterCommit?.oid)
+        case "ReviewRequestedEvent": what = .askedForReview(reviewer.map { [$0] } ?? [], teams: reviewer == nil ? 1 : 0)
+        case "ReviewRequestRemovedEvent": what = .tookBackRequest(reviewer.map { [$0] } ?? [], teams: reviewer == nil ? 1 : 0)
+        case "ReviewDismissedEvent": what = .dismissedReview(of: review?.author?.person, message: dismissalMessage.flatMap { $0.isEmpty ? nil : $0 })
+        case "MergedEvent": what = .merged(commit: commit?.oid, into: mergeRefName ?? "")
+        case "ClosedEvent": what = .closed
+        case "ReopenedEvent": what = .reopened
+        case "ReadyForReviewEvent": what = .markedReady
+        case "ConvertToDraftEvent": what = .madeDraft
+        case "RenamedTitleEvent": what = .renamed(from: previousTitle ?? "", to: currentTitle ?? "")
+        case "BaseRefChangedEvent": what = .changedBase(from: previousRefName ?? "", to: currentRefName ?? "")
+        case "HeadRefDeletedEvent": what = .deletedBranch
+        case "HeadRefRestoredEvent": what = .restoredBranch
+        default: return nil
+        }
+        return TimelineEvent(id: id, date: createdAt ?? .distantPast, actor: actor, kind: what)
+    }
+}
+
+private struct DetailsData: Decodable {
+    struct Repository: Decodable {
+        var nameWithOwner: String
+        var viewerPermission: String?
+        var pullRequest: Pull?
+    }
+
+    struct Pull: Decodable {
+        struct Label: Decodable {
+            var name: String
+            var color: String
+            var description: String?
+        }
+        struct Suggested: Decodable {
+            var isAuthor: Bool
+            var isCommenter: Bool
+            var reviewer: GraphQLPerson
+        }
+        struct Pending: Decodable {
+            var id: String
+            var body: String?
+        }
+        struct Name: Decodable { var name: String }
+        struct FullName: Decodable { var nameWithOwner: String }
+        struct AutoMerge: Decodable { var enabledAt: Date? }
+        struct Fields: Decodable {
+            var viewerCanReact: Bool
+            var locked: Bool
+            var baseRefOid: String
+            var mergeable: String
+            var mergeStateStatus: String
+            var isInMergeQueue: Bool
+            var additions: Int
+            var deletions: Int
+            var changedFiles: Int
+            var autoMergeRequest: AutoMerge?
+            var headRef: Name?
+            var headRepository: FullName?
+            var mergeCommit: CommitName?
+            var mergedBy: GraphQLPerson?
+            var labels: GraphQLNodes<Label>?
+            var suggestedReviewers: [Suggested?]?
+            var pending: GraphQLNodes<Pending>?
+            var checks: CheckRollup?
+            var files: Page<FileData>?
+        }
+
+        var row: GraphQLPullRequest
+        var text: GraphQLText
+        var fields: Fields
+
+        init(from decoder: any Decoder) throws {
+            row = try GraphQLPullRequest(from: decoder)
+            text = try GraphQLText(from: decoder)
+            fields = try Fields(from: decoder)
+        }
+
+        func details(repository: Repository, viewer: HostingPerson, errors: [GraphQLError]) -> PullRequestDetails {
+            var pull = row.pullRequest(viewer: viewer, checksRefused: errors.refuseChecks)
+            let access: PullRequestDetails.Access = switch repository.viewerPermission {
+            case "ADMIN", "MAINTAIN", "WRITE": .write
+            case "TRIAGE", "MODERATE", "TRIAGE_PLUS": .triage
+            default: .read
+            }
+            let merging: PullRequestDetails.Merging = switch (fields.mergeable, fields.mergeStateStatus) {
+            case ("CONFLICTING", _), (_, "DIRTY"): .conflicts
+            case ("UNKNOWN", _), (_, "UNKNOWN"): .unknown
+            case (_, "BLOCKED"): .blocked
+            case (_, "BEHIND"): .behind
+            default: .clean
+            }
+            // `nil`: this token can't read checks. Without the row's own counts there are none on the commit.
+            let checks = pull.checks == nil ? nil : HostingCheck.latest(fields.checks?.contexts.values.compactMap(\.check) ?? [])
+            let moreChecks = checks == nil ? nil : fields.checks?.contexts.pageInfo?.next
+            if let checks, moreChecks == nil { pull.checks = ChecksSummary(checks) }
+            let files = fields.files?.values.map(\.file) ?? []
+            var details = PullRequestDetails(
+                pull: pull, repository: repository.nameWithOwner, viewer: viewer, access: access, description: text.comment, canReact: fields.viewerCanReact,
+                isLocked: fields.locked, baseCommit: fields.baseRefOid, hasHeadBranch: fields.headRef != nil, headRepository: fields.headRepository?.nameWithOwner,
+                merging: merging, mergesItself: fields.isInMergeQueue || fields.autoMergeRequest != nil, mergeCommit: fields.mergeCommit?.oid,
+                mergedBy: fields.mergedBy?.person, additions: fields.additions, deletions: fields.deletions, fileCount: fields.changedFiles,
+                labels: (fields.labels?.values ?? []).map { .init(name: $0.name, color: $0.color, about: $0.description.flatMap { $0.isEmpty ? nil : $0 }) },
+                checks: checks, files: files,
+                suggestions: (fields.suggestedReviewers ?? []).compactMap(\.self).map { .init(person: $0.reviewer.person, isAuthor: $0.isAuthor, isCommenter: $0.isCommenter) },
+                pendingReview: fields.pending?.values.first.map { .init(id: $0.id, text: $0.body ?? "") })
+            details.rest = .init(files: fields.files?.pageInfo?.next, checks: moreChecks)
+            return details
+        }
+    }
+
+    var viewer: GraphQLPerson
+    var repository: Repository?
+}

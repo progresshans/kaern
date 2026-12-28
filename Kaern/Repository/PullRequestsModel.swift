@@ -115,9 +115,9 @@ final class PullRequestsModel {
         readTask = Task { [weak self] in
             // What was kept, then what GitHub has now.
             for account in accounts {
-                guard let kept = await PullRequestStore.entry(for: next, login: account.login) else { continue }
+                guard let kept = await PullRequestStore.list(for: next, login: account.login) else { continue }
                 guard let self, self.generation == generation else { return }
-                self.list = kept.list
+                self.list = kept.value
                 self.readAt = kept.readAt
                 self.login = account.login
                 break

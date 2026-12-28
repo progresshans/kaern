@@ -293,6 +293,35 @@ struct GitHubTests {
         #expect(first.refreshed(with: again) == again)
     }
 
+    @Test func bringsCommitsHereWithoutAnythingThatShows() async throws {
+        let upstream = try await TestRepositories.make()
+        defer { TestRepositories.remove(upstream) }
+        try upstream.write("a\n", to: "a.txt")
+        let base = try await upstream.commitAll("first")
+        try upstream.write("b\n", to: "b.txt")
+        let head = try await upstream.commitAll("the pull request")
+        try await upstream.git(["update-ref", "refs/pull/15/head", head])
+        try await upstream.git(["reset", "-q", "--hard", "HEAD~1"])
+        try await upstream.git(["tag", "v1", head])
+
+        let clone = try await TestRepositories.make()
+        defer { TestRepositories.remove(clone) }
+        let remote = upstream.root.path(percentEncoded: false)
+        try await clone.addRemote("origin", url: remote)
+        #expect(try await clone.missingCommits([head, base]) == [head, base])
+        try await clone.fetchCommits([head, base], from: "origin", refs: ["refs/pull/15/head"])
+        #expect(try await clone.missingCommits([head, base, String(repeating: "0", count: 40)]) == [String(repeating: "0", count: 40)])
+        #expect(await clone.mergeBase(base, head) == base)
+        #expect(try await clone.diffs(from: base, to: head).map(\.path) == ["b.txt"])
+        // No branch, no tag, no FETCH_HEAD.
+        #expect(try await clone.git(["for-each-ref"]).text.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: clone.root.appending(path: ".git/FETCH_HEAD").path(percentEncoded: false)))
+        // An id nobody has: the refs are what's left to ask for, and they're here already.
+        try await clone.fetchCommits([String(repeating: "1", count: 40)], from: "origin", refs: ["refs/pull/15/head"])
+        await #expect(throws: GitError.self) { try await clone.fetchCommits([String(repeating: "1", count: 40)], from: "origin") }
+        #expect(try await clone.missingCommits([]) == [])
+    }
+
     @Test func fetchesAPullRequestHeadWithoutAddingARemote() async throws {
         let upstream = try await TestRepositories.make()
         defer { TestRepositories.remove(upstream) }
@@ -438,21 +467,21 @@ struct PullRequestCacheTests {
         let list = try await github.client().pullRequests(of: "progresshans/powerlens")
         let powerlens = GitHubRepositoryName(host: "github.com", owner: "progresshans", name: "powerlens")
         let readAt = Date(timeIntervalSince1970: 1_790_000_000)
-        #expect(cache.entry(for: powerlens, login: "progresshans") == nil)
+        #expect(cache.list(for: powerlens, login: "progresshans") == nil)
         cache.store(list, readAt: readAt, for: powerlens, login: "progresshans")
         cache.store(list, readAt: readAt, for: powerlens, login: "someone")
 
-        let entry = try #require(cache.entry(for: GitHubRepositoryName(host: "github.com", owner: "ProgressHans", name: "PowerLens"), login: "Progresshans"))
-        #expect(entry.list == list && entry.readAt == readAt)
+        let entry = try #require(cache.list(for: GitHubRepositoryName(host: "github.com", owner: "ProgressHans", name: "PowerLens"), login: "Progresshans"))
+        #expect(entry.value == list && entry.readAt == readAt)
         let attributes = try FileManager.default.attributesOfItem(atPath: cache.file(for: powerlens, login: "someone").deletingLastPathComponent().path(percentEncoded: false))
         #expect((attributes[.posixPermissions] as? Int) == 0o700)
 
         // Signing out takes what that account could see, and nothing else.
         cache.keep(only: [(host: "github.com", login: "progresshans")])
-        #expect(cache.entry(for: powerlens, login: "someone") == nil)
-        #expect(cache.entry(for: powerlens, login: "progresshans") != nil)
+        #expect(cache.list(for: powerlens, login: "someone") == nil)
+        #expect(cache.list(for: powerlens, login: "progresshans") != nil)
         cache.remove(powerlens, login: "progresshans")
-        #expect(cache.entry(for: powerlens, login: "progresshans") == nil)
+        #expect(cache.list(for: powerlens, login: "progresshans") == nil)
     }
 
     @Test func leavesFilesItDoesntKnow() throws {
@@ -463,10 +492,41 @@ struct PullRequestCacheTests {
         let file = cache.file(for: name, login: "c")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"version": 99, "readAt": "2026-09-29T08:20:00Z"}"#.utf8).write(to: file)
-        #expect(cache.entry(for: name, login: "c") == nil)
+        #expect(cache.list(for: name, login: "c") == nil)
         // No name leads out of the folder.
         let odd = cache.file(for: GitHubRepositoryName(host: "..", owner: "../..", name: ".."), login: "/")
         #expect(odd.standardizedFileURL.path().hasPrefix(folder.standardizedFileURL.path()))
         #expect(!odd.path().contains("/../"))
+    }
+
+    @Test func keepsTheOnesThatWereOpened() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "kaern-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = PullRequestCache(folder: folder)
+        let name = GitHubRepositoryName(host: "github.com", owner: "progresshans", name: "powerlens")
+        let person = HostingPerson(login: "minji-park")
+        func details(_ number: Int) -> PullRequestDetails {
+            let pull = PullRequest(number: number, title: "One", page: URL(string: "https://github.com")!, state: .open, isDraft: false, created: .distantPast, updated: .distantPast,
+                                   author: person, isYours: false, isFromFork: false, headBranch: "a", headCommit: "b", baseBranch: "c", reviewers: [], review: .noReviews, asksTeam: false)
+            return PullRequestDetails(pull: pull, repository: "progresshans/powerlens", viewer: person,
+                                      description: HostingComment(id: "PR", author: person, created: .distantPast, markdown: "", html: ""), baseCommit: "d")
+        }
+        #expect(cache.details(15, of: name, login: "a") == nil)
+        cache.store(details(15), readAt: Date(timeIntervalSince1970: 1_790_000_000), for: name, login: "a")
+        let entry = try #require(cache.details(15, of: name, login: "A"))
+        #expect(entry.value.number == 15 && entry.readAt == Date(timeIntervalSince1970: 1_790_000_000))
+        #expect(cache.details(15, of: name, login: "b") == nil)
+        // Only so many: the ones opened longest ago go.
+        for number in 100 ..< 100 + PullRequestCache.mostOpened {
+            cache.store(details(number), readAt: .now, for: name, login: "a")
+            let file = cache.openedFolder(for: name, login: "a").appending(path: "\(number).json")
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000_000_000 + Double(number))], ofItemAtPath: file.path(percentEncoded: false))
+        }
+        #expect(cache.opened(of: name, login: "a") == Set(100 ..< 100 + PullRequestCache.mostOpened))
+        cache.remove(100, of: name, login: "a")
+        #expect(cache.details(100, of: name, login: "a") == nil && cache.details(101, of: name, login: "a") != nil)
+        // They go with the repository's list.
+        cache.remove(name, login: "a")
+        #expect(cache.opened(of: name, login: "a").isEmpty)
     }
 }

@@ -35,8 +35,8 @@ enum GitHubAccess {
     }
 }
 
-/// The pull request lists on disk (`PullRequestCache`), written one after another off the main thread: a list that's being
-/// written when its account signs out is gone after, not back.
+/// The pull request lists and the opened pull requests on disk (`PullRequestCache`), written one after another off the main
+/// thread: what's being written when its account signs out is gone after, not back.
 enum PullRequestStore {
     private static let cache = PullRequestCache(folder: folder)
     nonisolated private static let queue = DispatchQueue(label: "com.progresshans.kaern.pull-requests", qos: .utility)
@@ -49,10 +49,17 @@ enum PullRequestStore {
             .appending(path: "Pull Requests", directoryHint: .isDirectory)
     }
 
-    static func entry(for repository: GitHubRepositoryName, login: String) async -> PullRequestCache.Entry? {
+    static func list(for repository: GitHubRepositoryName, login: String) async -> PullRequestCache.Entry<PullRequestList>? {
         let cache = cache
         return await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: cache.entry(for: repository, login: login)) }
+            queue.async { continuation.resume(returning: cache.list(for: repository, login: login)) }
+        }
+    }
+
+    static func details(_ number: Int, of repository: GitHubRepositoryName, login: String) async -> PullRequestCache.Entry<PullRequestDetails>? {
+        let cache = cache
+        return await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: cache.details(number, of: repository, login: login)) }
         }
     }
 
@@ -61,12 +68,22 @@ enum PullRequestStore {
         queue.async { cache.store(list, readAt: readAt, for: repository, login: login) }
     }
 
+    static func store(_ details: PullRequestDetails, readAt: Date, for repository: GitHubRepositoryName, login: String) {
+        let cache = cache
+        queue.async { cache.store(details, readAt: readAt, for: repository, login: login) }
+    }
+
     static func remove(_ repository: GitHubRepositoryName, login: String) {
         let cache = cache
         queue.async { cache.remove(repository, login: login) }
     }
 
-    /// Signing out takes the account's lists with it.
+    static func remove(_ number: Int, of repository: GitHubRepositoryName, login: String) {
+        let cache = cache
+        queue.async { cache.remove(number, of: repository, login: login) }
+    }
+
+    /// Signing out takes the account's lists and pull requests with it.
     static func keepOnlySignedIn() {
         let cache = cache
         let accounts = GitHubAccess.accounts.map { (host: $0.host, login: $0.login) }
