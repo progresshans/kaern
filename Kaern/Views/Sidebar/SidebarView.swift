@@ -384,9 +384,10 @@ struct SidebarView: View {
     private func pullRequestRows(_ pulls: PullRequestsModel) -> some View {
         let rows = pulls.openRows(matching: filter)
         let current = pulls.current?.number
+        let shown = pulls.shownPage?.number
         ForEach(rows) { pull in
             SidebarRow(icon: pull.standing.icon, iconSize: 12, iconColor: pull.standing.color, titleSize: 12.5, title: pull.title,
-                       subtitle: "#\(pull.number) · \(pull.authorTitle)",
+                       isCurrent: pull.number == shown, subtitle: "#\(pull.number) · \(pull.authorTitle)",
                        chip: PullRequestChip(pull), trailingCheck: pull.number == current)
                 .help(pull.tooltip)
                 .onTapGesture { pulls.open(pull) }

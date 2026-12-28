@@ -458,8 +458,8 @@ private struct PullRequestSkeleton: View {
     }
 }
 
-/// `.gate`: the notice in the list's place.
-private struct PullRequestNoticePage: View {
+/// `.gate`: the notice in the list's place, or a pull request's.
+struct PullRequestNoticePage: View {
     let notice: PullRequestNotice
 
     var body: some View {

@@ -12,9 +12,16 @@ What changed in each version of Kaern. A version's section is what its update wi
 - All Pull Requests (also View › Pull Requests) opens the list, as wide as the window: how each one's checks and reviews
   went, who reviews, the branches and the last update, open ones or closed ones, with a filter for number, title, author
   and branch. With nothing open it says what your branch has for a new one, and shows the ones closed last.
+- A click opens a pull request in Kaern: its conversation in the center, with tables, pictures, code and folded parts as
+  on GitHub, and what it is in the right panel, with its reviewers, checks, labels and files and where it stands.
+  Unresolved shows what's still open, Mine what you took part in. What came in since you last looked is counted, with
+  the way to it.
+- Its changes are the diff GitHub shows, made on your Mac: side by side or in one column, with the conversations under
+  their lines, all commits or one. The panel's file list, ‹ › and the arrow keys go from file to file. Nothing is
+  checked out for it, and no branch is made.
 - They're read with your GitHub sign-in (Settings › Accounts, or Sign In… in the section), again when you come back to
-  Kaern, after a push, and every few minutes. The last list stays on your Mac, so it's there at once and without a
-  connection, and signing out removes it. With a fork and its original among the remotes (`upstream`), the original's
+  Kaern, after a push, and every few minutes. The last list and the pull requests you opened stay on your Mac, so
+  they're there at once and without a connection, and signing out removes them. With a fork and its original among the remotes (`upstream`), the original's
   pull requests show, and a menu by the repository's name in the list switches to the fork's own.
 
 ## [1.0.2] - 2026-12-02

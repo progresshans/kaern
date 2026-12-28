@@ -91,18 +91,7 @@ extension RepositoryModel {
     private func makeReviewFiles() -> [ReviewFile]? {
         if let compare = review?.compare {
             guard let loaded = compareDiffs, loaded.key == compareKey(compare) else { return nil }
-            return loaded.diffs.map { diff in
-                let letter = diff.isNewFile ? "A" : diff.isDeletedFile ? "D" : diff.oldPath != nil ? "R" : "M"
-                var file = ReviewFile(path: diff.path, letter: letter, additions: diff.additions, deletions: diff.deletions)
-                file.hunks = diff.hunks.map { ReviewHunk(id: "c\($0.id)", hunk: $0, stage: .committed, path: diff.path) }
-                if diff.isBinary { file.note = "Binary file" } else if diff.hunks.isEmpty { file.note = "No line changes (mode or type only)" }
-                file.sides = FileSides(old: diff.isNewFile ? nil : .revision(compare.base),
-                                       new: diff.isDeletedFile ? nil : compare.target.map { .revision($0) } ?? .workTree,
-                                       oldPath: diff.oldPath)
-                file.special = SpecialFile.detect(path: diff.path, diff: diff)
-                file.isLFS = diff.lfsChange != nil
-                return file
-            }
+            return loaded.diffs.map { ReviewFile(committed: $0, from: compare.base, to: compare.target) }
         }
         switch selection {
         case .workingCopy:

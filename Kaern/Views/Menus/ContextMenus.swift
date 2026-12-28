@@ -20,6 +20,9 @@ enum ContextTarget: Hashable {
     case worktree(String)
     /// A pull request by its number.
     case pullRequest(Int)
+    /// A file of the pull request that's open, and a folder of its file list.
+    case pullRequestFile(path: String, number: Int)
+    case pullRequestFolder(path: String, number: Int)
 }
 
 /// Where the rows that have context menus are, in one window. Rows report their frames with
@@ -187,6 +190,8 @@ enum ContextMenus {
         case .blame(let id): menu = blameMenu(id, repository)
         case .worktree(let path): menu = worktreeMenu(path, repository)
         case .pullRequest(let number): menu = pullRequestMenu(number, repository)
+        case .pullRequestFile(let path, let number): menu = pullRequestFileMenu(path, number, repository)
+        case .pullRequestFolder(let path, let number): menu = pullRequestFolderMenu(path, number, repository)
         }
         return menu.map(fitHeader)
     }
@@ -341,10 +346,50 @@ enum ContextMenus {
         let menu = NSMenu(title: pull.title)
         menu.autoenablesItems = false
         menu.addItem(header(pull.title, "#\(number) · \(pull.authorTitle) · \(pull.headLabel) → \(pull.baseBranch)"))
-        menu.addItem(item("Open on GitHub") { pulls.open(pull) })
+        menu.addItem(item("Show Pull Request", enabled: pulls.shownPage?.number != number) { pulls.open(pull) })
+        menu.addItem(item("Open on GitHub") { pulls.openPage(pull.page) })
         menu.addItem(.separator())
         menu.addItem(item("Copy Link") { r.copy(pull.page.absoluteString, toast: "Copied the link to #\(number)") })
         menu.addItem(item("Copy Branch Name") { r.copy(pull.headBranch, toast: "Copied \(pull.headBranch)") })
+        return menu
+    }
+
+    /// A file of the pull request that's open: a commit's file menu, at the pull request's last commit.
+    static func pullRequestFileMenu(_ path: String, _ number: Int, _ r: RepositoryModel) -> NSMenu? {
+        guard let page = r.pullRequests.shownPage, page.number == number, let head = page.commit ?? page.pull?.headCommit else { return nil }
+        let menu = NSMenu(title: path)
+        menu.autoenablesItems = false
+        let name = (path as NSString).lastPathComponent
+        let directory = (path as NSString).deletingLastPathComponent
+        // Its commits are here once its changes were loaded.
+        let isHere = page.changes != nil
+        menu.addItem(header(name, (directory.isEmpty ? "" : directory + "/ · ") + "in #\(number)"))
+        let hint = isHere ? nil : "Show the changes first"
+        menu.addItem(item("Show File History", hint: hint, enabled: isHere) { r.showFileHistory(path, at: head) })
+        if isHere {
+            let opening = page.changes?.files.first { $0.path == path }?.opening ?? r.commitFileOpening(path, commit: head)
+            let version = opening.version ?? (head, path)
+            menu.addItem(item("Blame at \(String(version.commit.prefix(7)))") { r.showBlame(version.path, at: version.commit) })
+            menu.addItem(.separator())
+            openItems(opening, r).forEach(menu.addItem)
+        } else {
+            menu.addItem(item("Blame at \(String(head.prefix(7)))", hint: hint, enabled: false) {})
+            menu.addItem(.separator())
+        }
+        let file = r.existingFile(path)
+        menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
+        menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })
+        return menu
+    }
+
+    static func pullRequestFolderMenu(_ path: String, _ number: Int, _ r: RepositoryModel) -> NSMenu? {
+        guard let page = r.pullRequests.shownPage, page.number == number else { return nil }
+        let menu = NSMenu(title: path)
+        menu.autoenablesItems = false
+        let name = path.isEmpty ? "\(r.name) (root)" : String(path.dropLast())
+        let files = page.files.filter { $0.folder == path }, viewed = files.count(where: \.isViewed)
+        menu.addItem(header(name, Formatters.count(files.count, "file", "files") + (viewed > 0 ? " · \(viewed) viewed" : "")))
+        menu.addItem(item("Copy Path") { r.copy(name, toast: "Copied \(name)") })
         return menu
     }
 

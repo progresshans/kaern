@@ -108,9 +108,12 @@ extension RepositoryModel {
         reveal(ref.target)
     }
 
-    /// From the list of pull requests back to the graph: what's picked shows there, or in the panel beside it.
+    /// From the pull requests back to the graph: what's picked shows there, or in the panel beside it.
     func leavePullRequests() {
-        if screen == .pullRequests { screen = nil }
+        switch screen {
+        case .pullRequests, .pullRequest: screen = nil
+        default: break
+        }
     }
 
     /// Selects a commit and scrolls to it, reading older history first when it's further back.

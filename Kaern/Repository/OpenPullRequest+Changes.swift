@@ -1,0 +1,320 @@
+import Foundation
+import KaernKit
+
+/// The files of an open pull request: what its list shows, in folders from nine files on.
+extension OpenPullRequest {
+    struct File: Identifiable, Equatable {
+        var path: String
+        /// "M", "A", "D", "R".
+        var letter: String
+        var additions: Int
+        var deletions: Int
+        var isViewed = false
+        /// It was viewed, and changed since.
+        var changedSinceViewed = false
+        /// Conversations on it: all, the unresolved ones, and where a click on their number goes.
+        var threads = 0
+        var unresolved = 0
+        var firstThread: String?
+
+        var id: String { path }
+        var folder: String {
+            let folder = (path as NSString).deletingLastPathComponent
+            return folder.isEmpty ? "" : folder + "/"
+        }
+        var name: String { (path as NSString).lastPathComponent }
+    }
+
+    struct Folder: Identifiable, Equatable {
+        /// "Sources/Marker/"; "" is the repository's own folder.
+        var path: String
+        var count: Int
+        var viewed: Int
+        var isFolded: Bool
+
+        var id: String { "folder:" + path }
+    }
+
+    enum FileRow: Identifiable, Equatable {
+        case folder(Folder)
+        case file(File)
+
+        var id: String {
+            switch self {
+            case .folder(let folder): folder.id
+            case .file(let file): file.id
+            }
+        }
+    }
+
+    /// From nine files on they're under their folders, with a filter and Hide Viewed over them.
+    var hasManyFiles: Bool { files.count > 8 }
+    var viewedCount: Int { files.count(where: \.isViewed) }
+    /// Marking files as viewed is for reviewing: on an open pull request that isn't yours, with all of its changes showing.
+    var canMarkViewed: Bool { isOpen && pull?.isYours == false && commit == nil }
+
+    /// The rows of the file list, and how many viewed files the filter hides.
+    var fileRows: (rows: [FileRow], hidden: Int) {
+        guard hasManyFiles else { return (files.map(FileRow.file), 0) }
+        let query = fileQuery.trimmingCharacters(in: .whitespaces)
+        let current = side == .changes ? currentFile : nil
+        var hidden = 0
+        var order: [String] = [], byFolder: [String: [File]] = [:]
+        for file in files {
+            if !query.isEmpty, !file.path.localizedCaseInsensitiveContains(query) { continue }
+            if hidesViewed, file.isViewed, file.path != current {
+                hidden += 1
+                continue
+            }
+            if byFolder[file.folder] == nil { order.append(file.folder) }
+            byFolder[file.folder, default: []].append(file)
+        }
+        let all = Dictionary(grouping: files, by: \.folder)
+        var rows: [FileRow] = []
+        for path in order {
+            let isFolded = query.isEmpty && foldedFolders.contains(path)
+            rows.append(.folder(Folder(path: path, count: all[path]?.count ?? 0, viewed: all[path]?.count(where: \.isViewed) ?? 0, isFolded: isFolded)))
+            if !isFolded { rows += (byFolder[path] ?? []).map(FileRow.file) }
+        }
+        return (rows, hidden)
+    }
+
+    /// The files from what GitHub says, with their conversations; one commit's from its changes.
+    func updateFiles() {
+        updateThreadPlaces()
+        defer {
+            if side == .changes, !files.contains(where: { $0.path == currentFile }) { currentFile = files.first?.path }
+        }
+        guard let details else {
+            files = []
+            return
+        }
+        if commit != nil {
+            files = (changes?.files ?? []).map { File(path: $0.path, letter: $0.letter, additions: $0.additions, deletions: $0.deletions) }
+            return
+        }
+        var threads: [String: [ReviewThread]] = [:]
+        for thread in details.sharedThreads { threads[thread.path, default: []].append(thread) }
+        files = details.files.map { file in
+            let letter = switch file.kind {
+            case .added: "A"
+            case .deleted: "D"
+            case .renamed: "R"
+            case .copied: "A"
+            case .modified, .changed: "M"
+            }
+            let here = threads[file.path] ?? []
+            return File(path: file.path, letter: letter, additions: file.additions, deletions: file.deletions, isViewed: file.viewed == .yes,
+                        changedSinceViewed: file.viewed == .changedSince, threads: here.count, unresolved: here.count { !$0.isResolved },
+                        firstThread: (here.first { !$0.isResolved } ?? here.first)?.id)
+        }
+    }
+
+    // MARK: Going to a file
+
+    /// The changes come up at a file, from the list. One that's folded because you viewed it opens.
+    func show(file path: String) {
+        currentFile = path
+        if let file = files.first(where: { $0.path == path }), isFolded(file) { folds[path] = false }
+        side = .changes
+        fileRequest = FileRequest(path: path)
+    }
+
+    /// ‹ and › in the bar.
+    func stepFile(_ offset: Int) {
+        let index = files.firstIndex { $0.path == currentFile } ?? 0
+        if files.indices.contains(index + offset) { show(file: files[index + offset].path) }
+    }
+
+    /// ↑ and ↓ in the list: the file before or after the current one, of those it shows.
+    func step(_ offset: Int) -> String? {
+        let shown = fileRows.rows.compactMap { if case .file(let file) = $0 { file.path } else { nil } }
+        guard !shown.isEmpty else { return nil }
+        let index = side == .changes ? shown.firstIndex { $0 == currentFile } : nil
+        let next = shown[ArrowKeyStep.target(from: index, by: offset, count: shown.count)]
+        if side != .changes || next != currentFile { show(file: next) }
+        return next
+    }
+}
+
+/// A file the changes are to go to (each one is another request, so the same file can be asked for again).
+struct FileRequest: Equatable {
+    let id = UUID()
+    var path: String
+    /// A conversation in it to show.
+    var thread: String?
+}
+
+// MARK: - The changes themselves
+
+/// A pull request's changes, as git has them here: the diff GitHub shows, from where its branch left the base branch.
+struct PullRequestChanges: Equatable {
+    /// What they were made from and how, to tell whether they're still the ones to show.
+    var key: String
+    var base: String
+    var head: String
+    var files: [ReviewFile]
+}
+
+/// Which side of which line something is on.
+struct DiffPlace: Hashable {
+    var side: ReviewThread.Side
+    var line: Int
+}
+
+/// The conversations on a file, by where they go in its changes.
+struct FileThreads: Equatable {
+    /// About the file as a whole, or about lines its changes don't show.
+    var onFile: [ReviewThread] = []
+    /// About lines that changed since.
+    var outdated: [ReviewThread] = []
+    var onLines: [DiffPlace: [ReviewThread]] = [:]
+}
+
+extension OpenPullRequest {
+    enum ChangesStage: Equatable {
+        /// Not asked for yet.
+        case none
+        /// With what's being done.
+        case loading(String)
+        case ready
+        case failed(String)
+    }
+
+    /// The changes came to the center, the pull request has new commits, another commit was picked, or a diff setting changed.
+    func loadChanges() {
+        guard side == .changes || changesStage != .none, let details, let git = pulls?.git else { return }
+        let base = details.baseCommit, head = details.pull.headCommit
+        let settings = "\(DiffPreferences.ignoresWhitespace):\(AppSettings.diffContext)"
+        let key = commit.map { "commit:\($0):\(settings)" } ?? "\(base):\(head):\(settings)"
+        guard changes?.key != key, loadingChanges != key else { return }
+        changesTask?.cancel()
+        loadingChanges = key
+        // The changes from before stay until the new ones are here (more commits, another setting); another commit's don't.
+        let keepsOld = changes.map { $0.key.hasPrefix("commit:") == key.hasPrefix("commit:") && commit == nil } ?? false
+        if !keepsOld {
+            changes = nil
+            changesStage = .loading("Loading the changes…")
+        }
+        let ignoresWhitespace = DiffPreferences.ignoresWhitespace, context = AppSettings.diffContext
+        let remote = pulls?.remote, commit = commit, number = number, baseBranch = details.pull.baseBranch
+        changesTask = Task { [weak self] in
+            do {
+                let made = try await GitCommandTrigger.$current.withValue(GitCommandTrigger("Pull request › Changes")) { () async throws -> PullRequestChanges in
+                    let wanted = [head, base] + (commit.map { [$0] } ?? [])
+                    let missing = try await git.missingCommits(wanted)
+                    if !missing.isEmpty {
+                        guard let remote else { throw HostingProblem.unreachable }
+                        if self?.changes == nil { self?.changesStage = .loading("Fetching #\(number) from \(remote.title)…") }
+                        try await git.fetchCommits(missing, from: remote.address, refs: ["refs/pull/\(number)/head", "refs/heads/\(baseBranch)"])
+                    }
+                    let from: String?, to: String
+                    if let commit {
+                        from = await git.resolve(commit + "^1")
+                        to = commit
+                    } else {
+                        from = await git.mergeBase(base, head) ?? base
+                        to = head
+                    }
+                    let diffs = try await git.diffs(from: from, to: to, ignoringWhitespace: ignoresWhitespace, contextLines: context)
+                    return PullRequestChanges(key: key, base: from ?? "", head: to, files: diffs.map { ReviewFile(committed: $0, from: from, to: to) })
+                }
+                guard let self, !Task.isCancelled else { return }
+                changes = made
+                changesStage = .ready
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                // What shows from before is still what it was.
+                changesStage = changes != nil ? .ready : .failed(reason(error))
+            }
+            self?.loadingChanges = nil
+            self?.updateFiles()
+        }
+    }
+
+    private func reason(_ error: any Error) -> String {
+        if error is HostingProblem { return "None of this repository’s remotes is the one the pull request is on." }
+        guard let error = error as? GitError,
+              let failure = GitFailure.explain(arguments: error.arguments, errorOutput: error.message, status: error.status) else { return error.localizedDescription }
+        return FailureHelp.make(failure, repositoryPath: nil, repositoryName: pulls?.source?.name ?? "the repository", auto: false).message
+    }
+
+    // MARK: Where the conversations go
+
+    /// Sorts the conversations into the files and lines they're about.
+    func updateThreadPlaces() {
+        guard let details, commit == nil else {
+            if !threadPlaces.isEmpty { threadPlaces = [:] }
+            return
+        }
+        var places: [String: FileThreads] = [:]
+        let files = Dictionary((changes?.files ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        for (path, threads) in Dictionary(grouping: details.threads, by: \.path) {
+            var here = FileThreads()
+            var shown: Set<DiffPlace> = []
+            for hunk in files[path]?.hunks ?? [] {
+                for line in hunk.hunk.lines {
+                    if let number = line.oldNumber, line.kind != .addition { shown.insert(DiffPlace(side: .old, line: number)) }
+                    if let number = line.newNumber, line.kind != .deletion { shown.insert(DiffPlace(side: .new, line: number)) }
+                }
+            }
+            for thread in threads {
+                if thread.isOnFile {
+                    here.onFile.append(thread)
+                } else if thread.isOutdated || thread.line == nil {
+                    here.outdated.append(thread)
+                } else if let line = thread.line, shown.contains(DiffPlace(side: thread.side, line: line)) {
+                    here.onLines[DiffPlace(side: thread.side, line: line), default: []].append(thread)
+                } else {
+                    here.onFile.append(thread)
+                }
+            }
+            places[path] = here
+        }
+        if places != threadPlaces { threadPlaces = places }
+    }
+
+    // MARK: Folding
+
+    /// A file you viewed is folded until you open it, and any other is open until you fold it.
+    func isFolded(_ file: File) -> Bool { folds[file.path] ?? file.isViewed }
+
+    func toggleFold(_ file: File) { folds[file.path] = !isFolded(file) }
+
+    /// Goes to a conversation in the changes.
+    func show(thread: ReviewThread) {
+        if commit != nil { commit = nil }
+        currentFile = thread.path
+        folds[thread.path] = false
+        if thread.isResolved { unfoldedThreads.insert(thread.id) }
+        if thread.isOutdated { filesWithOutdated.insert(thread.path) }
+        side = .changes
+        fileRequest = FileRequest(path: thread.path, thread: thread.id)
+    }
+
+    /// Shows only what one commit changes, or all of it again.
+    func show(commit id: String?) {
+        side = .changes
+        guard id != commit else { return }
+        commit = id
+        currentFile = nil
+        folds = [:]
+        loadChanges()
+        updateFiles()
+        if let first = files.first { fileRequest = FileRequest(path: first.path) }
+    }
+}
+
+extension ReviewFile {
+    /// A file as it changes from one commit to another (`from` `nil`: all of it is new).
+    init(committed diff: FileDiff, from: String?, to: String?) {
+        let letter = diff.isNewFile ? "A" : diff.isDeletedFile ? "D" : diff.oldPath != nil ? "R" : "M"
+        self.init(path: diff.path, letter: letter, additions: diff.additions, deletions: diff.deletions)
+        hunks = diff.hunks.map { ReviewHunk(id: "c\($0.id)", hunk: $0, stage: .committed, path: diff.path) }
+        if diff.isBinary { note = "Binary file" } else if diff.hunks.isEmpty { note = "No line changes (mode or type only)" }
+        sides = FileSides(old: diff.isNewFile ? nil : from.map { .revision($0) }, new: diff.isDeletedFile ? nil : to.map { .revision($0) } ?? .workTree,
+                          oldPath: diff.oldPath)
+        special = SpecialFile.detect(path: diff.path, diff: diff)
+        isLFS = diff.lfsChange != nil
+    }
+}

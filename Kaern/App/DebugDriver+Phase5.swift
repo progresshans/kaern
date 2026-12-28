@@ -107,6 +107,7 @@ extension DebugDriver {
             case "tag": .tag(rest)
             case "worktree": repository.worktrees.first { $0.name == rest }.map { .worktree($0.path) }
             case "pull": Int(rest).map { .pullRequest($0) }
+            case "pullFile": openPullRequest.map { .pullRequestFile(path: rest, number: $0) }
             default: nil
             }
             lastTargetFrame = target.flatMap { controller.contextTracker.frame(of: $0) }

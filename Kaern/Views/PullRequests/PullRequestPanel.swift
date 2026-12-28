@@ -1,0 +1,619 @@
+import KaernKit
+import SwiftUI
+
+/// The right panel of a pull request's page: what it is, its files, and what to do about it. The same beside the
+/// conversation and the changes.
+struct PullRequestPanel: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    /// The file list has the keyboard: ↑ ↓ go to the file above or below.
+    @FocusState private var filesFocused: Bool
+    @FocusState private var filterFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let pull = page.pull {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            about(pull)
+                                .padding(.horizontal, z(14))
+                                .id("top")
+                            Section {
+                                files
+                            } header: {
+                                filesHeader
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contextClip()
+                    .arrowKeySteps($filesFocused) { page.step($0) == nil ? .ignored : .handled }
+                    // Picked, or scrolled along in the changes: its row stays in sight.
+                    .onChange(of: page.side == .changes ? page.currentFile : nil) { _, path in if let path { proxy.scrollTo(path) } }
+                    // Another one starts at its title. (The list stays the same view, so it keeps the keyboard.)
+                    .onChange(of: "\(page.number) \(page.visit)") { proxy.scrollTo("top", anchor: .top) }
+                }
+                PullRequestBottomBar(repository: repository, page: page, pull: pull)
+            } else {
+                Spacer()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(K.inspector)
+        .overlay(alignment: .leading) { K.sep.frame(width: 1) }
+    }
+
+    // MARK: What it is
+
+    private func about(_ pull: PullRequest) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(pull.title)
+                .font(KFont.weighted(15, 0.35))
+                .lineSpacing(z(2))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(.top, z(14))
+            HStack(spacing: z(6)) {
+                WordChip(text: pull.state == .merged ? "Merged" : pull.state == .closed ? "Closed" : pull.isDraft ? "Draft" : "Open",
+                         look: pull.state == .merged ? .merged : pull.state == .closed ? .closed : pull.isDraft ? .draft : .open)
+                Text("#\(pull.number)").font(KFont.hash)
+                Text("· " + pull.authorTitle).lineLimit(1).truncationMode(.tail)
+            }
+            .font(.system(size: z(11.5)))
+            .foregroundStyle(K.label2)
+            .padding(.top, z(7))
+            VStack(alignment: .leading, spacing: 0) {
+                field("From") { BranchChip(name: pull.headLabel, isHead: true) }
+                field("Into") { BranchChip(name: pull.baseBranch) }
+                field("Reviewers") { PullRequestReviewerList(repository: repository, page: page, pull: pull) }
+                field("Checks") { PullRequestCheckList(repository: repository, page: page, pull: pull) }
+                if let labels = page.details?.labels, !labels.isEmpty {
+                    field("Labels") {
+                        FlowLayout(spacing: z(5)) { ForEach(labels) { LabelChip(label: $0) } }
+                            .padding(.vertical, z(2.5))
+                    }
+                }
+            }
+            .padding(.top, z(11))
+        }
+    }
+
+    private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: z(8)) {
+            Text(title)
+                .font(.system(size: z(12)))
+                .foregroundStyle(K.label2)
+                .frame(width: z(70), height: z(25), alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) { content() }
+                .frame(maxWidth: .infinity, minHeight: z(25), alignment: .leading)
+        }
+        .font(.system(size: z(12.5)))
+    }
+
+    // MARK: Files
+
+    private var filesHeader: some View {
+        @Bindable var page = page
+        let count = page.files.isEmpty ? page.details?.fileCount : page.files.count
+        let viewed = page.viewedCount
+        return VStack(alignment: .leading, spacing: z(8)) {
+            HStack(spacing: z(6)) {
+                Text(count.map { Formatters.count($0, "file changed", "files changed") } ?? "Files")
+                LineCounts(additions: page.commit == nil ? page.details?.additions : page.files.reduce(0) { $0 + $1.additions },
+                           deletions: page.commit == nil ? page.details?.deletions : page.files.reduce(0) { $0 + $1.deletions })
+                Spacer(minLength: 0)
+                if viewed > 0, page.commit == nil {
+                    Text(viewed < page.files.count ? "\(viewed) of \(page.files.count) viewed" : viewed == 1 ? "Viewed" : "All viewed")
+                }
+            }
+            .lineLimit(1)
+            .frame(height: z(18))
+            if page.hasManyFiles {
+                HStack(spacing: z(6)) {
+                    HStack(spacing: z(6)) {
+                        Icon(Icons.search(1.4), size: 13).foregroundStyle(K.label2)
+                        TextField("Filter files", text: $page.fileQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: z(12)))
+                            .foregroundStyle(K.label)
+                            .focused($filterFocused)
+                            .onSubmit { enterList() }
+                            .onKeyPress(.downArrow) {
+                                enterList()
+                                return .handled
+                            }
+                            .onKeyPress(.escape) {
+                                page.fileQuery = ""
+                                return .handled
+                            }
+                        if !page.fileQuery.isEmpty {
+                            Button { page.fileQuery = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(K.label3) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear filter")
+                        }
+                    }
+                    .padding(.horizontal, z(9))
+                    .frame(height: z(24))
+                    .background(RoundedRectangle(cornerRadius: z(8), style: .continuous).fill(K.hover))
+                    if viewed > 0 || page.hidesViewed {
+                        ToggleButton(title: "Hide Viewed", isOn: page.hidesViewed) { page.hidesViewed.toggle() }
+                            .help(page.hidesViewed ? "Show the viewed files again" : "Show only the files you haven’t viewed")
+                    }
+                }
+                .fontWeight(.regular)
+            }
+        }
+        .font(.system(size: z(11.5), weight: .semibold))
+        .foregroundStyle(K.label2)
+        .padding(EdgeInsets(top: z(9), leading: z(14), bottom: z(8), trailing: z(14)))
+        .background(K.inspector)
+        .overlay(alignment: .bottom) { K.sep.frame(height: 1) }
+        .padding(.top, z(12))
+    }
+
+    /// Return or ↓ in the filter: the first file it shows, and the list has the keyboard.
+    private func enterList() {
+        guard let first = page.fileRows.rows.lazy.compactMap({ if case .file(let file) = $0 { file.path } else { nil } }).first else { return }
+        page.show(file: first)
+        filesFocused = true
+    }
+
+    @ViewBuilder
+    private var files: some View {
+        let (rows, hidden) = page.fileRows
+        let current = page.side == .changes ? page.currentFile : nil
+        let edges = EdgeInsets(top: 0, leading: z(14), bottom: 0, trailing: z(14))
+        Color.clear.frame(height: z(5))
+        ForEach(rows) { row in
+            Group {
+                switch row {
+                case .folder(let folder):
+                    PullRequestFolderRow(folder: folder, root: repository.name) {
+                        if folder.isFolded { page.foldedFolders.remove(folder.path) } else { page.foldedFolders.insert(folder.path) }
+                    }
+                    .contextTarget(.pullRequestFolder(path: folder.path, number: page.number), ring: ContextRing(radius: z(6), inset: 0))
+                    .padding(.top, row.id == rows.first?.id ? 0 : z(3))
+                case .file(let file):
+                    PullRequestFileRow(file: file, isCurrent: file.path == current, isInFolder: page.hasManyFiles) {
+                        filesFocused = true
+                        page.show(file: file.path)
+                    }
+                    .contextTarget(.pullRequestFile(path: file.path, number: page.number), ring: ContextRing(radius: z(6), inset: 0))
+                    .padding(.leading, page.hasManyFiles ? z(14) : 0)
+                }
+            }
+            .padding(edges)
+        }
+        Group {
+            if page.details == nil {
+                Text(page.problem == nil ? "Loading the files…" : "The files load with the rest.")
+                    .padding(.top, z(6))
+            } else if rows.isEmpty, hidden == 0 {
+                let query = page.fileQuery.trimmingCharacters(in: .whitespaces)
+                Text(query.isEmpty ? "No files" : "No files match “\(query)”")
+                    .padding(EdgeInsets(top: z(8), leading: z(10), bottom: z(8), trailing: z(10)))
+            } else if hidden > 0 {
+                Button { page.hidesViewed = false } label: {
+                    Text("Show " + Formatters.count(hidden, "viewed file", "viewed files"))
+                        .font(.system(size: z(11.5), weight: .semibold))
+                        .foregroundStyle(K.accentText)
+                        .padding(.horizontal, z(6))
+                        .frame(height: z(26))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AccentPlateStyle())
+                .padding(.leading, z(4))
+            }
+        }
+        .font(.system(size: z(12)))
+        .foregroundStyle(K.label2)
+        .padding(edges)
+        Color.clear.frame(height: z(10))
+    }
+}
+
+/// `.ghost.tog`: a small button that stays pressed.
+private struct ToggleButton: View {
+    let title: String
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: z(11.5), weight: .semibold))
+                .foregroundStyle(isOn ? K.accentText : K.label)
+                .lineLimit(1)
+                .padding(.horizontal, z(9))
+                .frame(height: z(24))
+                .background {
+                    if isOn { RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(K.accentSoft) } else { Color.clear.controlSurface(radius: z(7)) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// `.fdr`: a folder with how many files in it changed; a click folds it.
+private struct PullRequestFolderRow: View {
+    let folder: OpenPullRequest.Folder
+    let root: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let isDone = folder.viewed == folder.count
+        Button(action: action) {
+            HStack(spacing: z(6)) {
+                Icon(Icons.chevronDown, size: 10)
+                    .foregroundStyle(K.label2)
+                    .rotationEffect(.degrees(folder.isFolded ? -90 : 0))
+                    .opacity(isDone ? 0.5 : 1)
+                Text(folder.path.isEmpty ? "\(root) (root)" : String(folder.path.dropLast()))
+                    .font(.system(size: z(12)))
+                    .foregroundStyle(K.label2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .opacity(isDone ? 0.5 : 1)
+                Text(folder.count.formatted())
+                    .font(.system(size: z(10.5), weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(K.label2)
+                    .padding(.horizontal, z(5))
+                    .frame(minWidth: z(17), minHeight: z(15))
+                    .background(Capsule().fill(K.chip2))
+                    .opacity(isDone ? 0.6 : 1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, z(4))
+            .padding(.trailing, z(6))
+            .frame(height: KMetric.fileRow)
+            .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(hovering ? K.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(folder.path + " · " + Formatters.count(folder.count, "file", "files") + (isDone ? ", all viewed" : folder.viewed > 0 ? ", \(folder.viewed) viewed" : ""))
+        .accessibilityValue(folder.isFolded ? "Folded" : "Shown")
+    }
+}
+
+/// `.file`: a file of the pull request, like a commit's: its kind (a check once you viewed it), its path, the conversations on
+/// it, its lines.
+private struct PullRequestFileRow: View {
+    let file: OpenPullRequest.File
+    let isCurrent: Bool
+    let isInFolder: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let isDim = file.isViewed && !isCurrent
+        Button(action: action) {
+            HStack(spacing: z(7)) {
+                if file.isViewed {
+                    Icon(Icons.check, size: 13)
+                        .foregroundStyle(isCurrent ? .white : K.label2)
+                        .frame(width: z(16), height: z(16))
+                        .accessibilityLabel("Viewed")
+                } else {
+                    StatusTile(letter: file.letter, selected: isCurrent)
+                }
+                FilePathText(path: file.path, showsDirectory: !isInFolder, selected: isCurrent)
+                    .opacity(isDim ? 0.5 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if file.threads > 0 {
+                    HStack(spacing: z(3)) {
+                        Icon(Icons.bubble, size: 12)
+                        Text((file.unresolved > 0 ? file.unresolved : file.threads).formatted()).font(KFont.weighted(11, 0.35)).monospacedDigit()
+                    }
+                    .foregroundStyle(isCurrent ? .white : file.unresolved > 0 ? K.mod : K.label2)
+                    .help(file.unresolved > 0 ? Formatters.count(file.unresolved, "unresolved conversation", "unresolved conversations") : "All conversations resolved")
+                    .accessibilityElement(children: .combine)
+                }
+                LineCounts(additions: file.additions, deletions: file.deletions, selected: isCurrent)
+                    .opacity(isDim ? 0.5 : 1)
+            }
+            .padding(.horizontal, z(6))
+            .frame(height: KMetric.fileRow)
+            .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(isCurrent ? K.sel : hovering ? K.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(file.path + (file.changedSinceViewed ? "\nChanged since you viewed it" : ""))
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+}
+
+// MARK: - Reviewers and checks
+
+/// Who reviews it, and how each one's review stands.
+struct PullRequestReviewerList: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    let pull: PullRequest
+
+    var body: some View {
+        ForEach(pull.reviewers, id: \.person.login) { reviewer in
+            row(StateMark(reviewer.verdict), page.details?.title(of: reviewer.person) ?? reviewer.person.displayName, Self.state(reviewer.verdict))
+        }
+        if pull.asksTeam { row(StateMark(.asked), "A team", "review requested") }
+        if pull.reviewers.isEmpty, !pull.asksTeam {
+            Text(pull.isDraft ? "No one asked yet" : "No reviews yet").foregroundStyle(K.label2).frame(height: z(25))
+        }
+    }
+
+    private func row(_ mark: StateMark, _ name: String, _ state: String) -> some View {
+        HStack(spacing: z(7)) {
+            mark
+            Text(name).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+            Spacer(minLength: 0)
+            Text(state).font(.system(size: z(11.5))).foregroundStyle(K.label2).lineLimit(1)
+        }
+        .frame(height: z(25))
+        .accessibilityElement(children: .combine)
+    }
+
+    static func state(_ verdict: PullRequest.Reviewer.Verdict) -> String {
+        switch verdict {
+        case .requested: "review requested"
+        case .approved: "approved"
+        case .changesRequested: "changes requested"
+        case .commented: "commented"
+        }
+    }
+}
+
+/// The checks in one line, with the list under it. Failing ones show without a click, and each opens its log.
+struct PullRequestCheckList: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    let pull: PullRequest
+    @State private var isOpen = false
+    @State private var isShut = false
+
+    var body: some View {
+        if let checks = page.checks, !checks.isEmpty {
+            let failing = checks.filter { $0.outcome == .failed }
+            let rows = isOpen ? Self.sorted(checks) : isShut ? [] : failing
+            Button {
+                // The failing ones show by themselves: the first click brings the others, the next puts all away.
+                if isOpen { (isOpen, isShut) = (false, true) } else { (isOpen, isShut) = (true, false) }
+            } label: {
+                HStack(spacing: z(7)) {
+                    StateMark(Self.mark(ChecksSummary(checks)))
+                    Text(Self.title(checks)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Icon(Icons.arrowRight, size: 10).foregroundStyle(K.label2).rotationEffect(.degrees(isOpen ? 90 : 0))
+                }
+                .padding(.horizontal, z(6))
+                .frame(height: z(25))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HoverPlateStyle(radius: z(6)))
+            .padding(.horizontal, -z(6))
+            .help(isOpen ? "Hide the checks" : "Show the checks")
+            .accessibilityValue(isOpen ? "Open" : "Folded")
+            ForEach(rows) { check in CheckRow(check: check) { page.pulls?.openPage(check.page) } }
+        } else if page.details != nil {
+            Text(page.checks == nil ? "This token can’t read checks" : "No checks").foregroundStyle(K.label2).lineLimit(1).frame(height: z(25))
+        } else if pull.checks?.total == 0 {
+            Text("No checks").foregroundStyle(K.label2).frame(height: z(25))
+        } else {
+            PullRequestChecksLabel(checks: pull.checks).frame(height: z(25))
+        }
+    }
+
+    static func mark(_ summary: ChecksSummary) -> StateMark.Kind { summary.failed > 0 ? .failed : summary.pending > 0 ? .running : .passed }
+
+    /// "All 4 passed", "Running · 2 of 4 done", "1 failing".
+    static func title(_ checks: [HostingCheck]) -> String {
+        let summary = ChecksSummary(checks)
+        if summary.failed > 0 { return "\(summary.failed) failing" }
+        if summary.pending > 0 { return "Running · \(summary.passed) of \(summary.total) done" }
+        return summary.total == 0 ? "Skipped" : "All \(summary.total) passed"
+    }
+
+    /// What needs a look first.
+    static func sorted(_ checks: [HostingCheck]) -> [HostingCheck] {
+        let order: [HostingCheck.Outcome] = [.failed, .running, .waiting, .passed, .skipped]
+        return order.flatMap { outcome in checks.filter { $0.outcome == outcome } }
+    }
+
+    private struct CheckRow: View {
+        let check: HostingCheck
+        let open: () -> Void
+
+        var body: some View {
+            Button(action: open) {
+                HStack(spacing: z(7)) {
+                    StateMark(check.outcome)
+                    Text(check.name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Text(state).font(.system(size: z(11.5))).foregroundStyle(K.label2).lineLimit(1).fixedSize()
+                }
+                .padding(.leading, z(22))
+                .padding(.trailing, z(6))
+                .frame(height: z(25))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HoverPlateStyle(radius: z(6)))
+            .padding(.horizontal, -z(6))
+            .disabled(check.page == nil)
+            .help((check.workflow.map { "\($0) · " } ?? "") + check.name + (check.page == nil ? "" : "\nOpen its log on GitHub"))
+        }
+
+        /// How long it took or has been running, or why there's nothing to say about that.
+        private var state: String {
+            if let note = check.note { return note }
+            switch check.outcome {
+            case .waiting: return "queued"
+            case .skipped: return "skipped"
+            case .running: return check.started.map { "running · " + Self.duration(Date.now.timeIntervalSince($0)) } ?? "running"
+            case .passed, .failed:
+                guard let started = check.started, let finished = check.finished, finished >= started else { return "" }
+                return Self.duration(finished.timeIntervalSince(started))
+            }
+        }
+
+        /// "42s", "3m 12s", "1h 04m".
+        private static func duration(_ seconds: TimeInterval) -> String {
+            let seconds = Int(max(0, seconds))
+            if seconds < 60 { return "\(seconds)s" }
+            if seconds < 3_600 { return "\(seconds / 60)m " + String(format: "%02ds", seconds % 60) }
+            return "\(seconds / 3_600)h " + String(format: "%02dm", seconds / 60 % 60)
+        }
+    }
+}
+
+// MARK: - The bottom
+
+/// Where a pull request stands, in a line, and the one thing that moves it on.
+struct PullRequestStand {
+    enum Step {
+        case merge
+        case onGitHub
+    }
+
+    var mark: StateMark.Kind
+    var title: String
+    var detail: String
+    var step: Step?
+
+    init(_ pull: PullRequest, _ details: PullRequestDetails?, files: [OpenPullRequest.File] = [], hasLocalBranch: Bool = false) {
+        let base = pull.baseBranch
+        mark = .waiting
+        detail = switch details?.merging {
+        case .unknown: "Checking for conflicts with \(base)…"
+        case .conflicts: ""
+        case .clean, .blocked, .behind: "No conflicts with \(base)"
+        case nil: ""
+        }
+        switch pull.state {
+        case .merged:
+            mark = .approved
+            title = "Merged into \(base)"
+            let commit = details?.mergeCommit.map { "as \($0.prefix(7))" }
+            let branch = hasLocalBranch ? "your local branch can go" : details?.hasHeadBranch == false ? "its branch is gone from GitHub" : nil
+            detail = [commit, branch].compactMap(\.self).joined(separator: " · ")
+            return
+        case .closed:
+            mark = .changesRequested
+            title = "Closed without merging"
+            detail = details.map { $0.hasHeadBranch ? "\(pull.headLabel) is still there" : "Its branch is gone from GitHub" } ?? ""
+            return
+        case .open: break
+        }
+        let failed = pull.checks?.failed ?? 0, pending = pull.checks?.pending ?? 0
+        let isApproved = pull.review == .approved || (pull.isYours && (pull.review == .noReviews || pull.review == .commented))
+        if details?.merging == .conflicts {
+            mark = .failed
+            title = "Conflicts with \(base)"
+            detail = "They have to be resolved before it can go in"
+        } else if pull.isDraft {
+            title = "Draft"
+            if pull.isYours { detail = "Mark it as ready to ask for reviews" }
+        } else if details?.mergesItself == true {
+            mark = .running
+            title = "Merges by itself"
+            detail = "Once its checks and reviews are in"
+        } else if pull.review == .changesRequested {
+            mark = .changesRequested
+            title = "Changes requested"
+        } else if failed > 0 {
+            mark = .failed
+            title = failed == 1 ? "A check is failing" : "\(failed) checks are failing"
+        } else if pending > 0 {
+            mark = .running
+            title = "Waiting for the checks"
+        } else if pull.waitsOnYou {
+            mark = .asked
+            title = "Waiting on your review"
+            if !files.isEmpty, files.allSatisfy(\.isViewed) {
+                detail = files.count == 1 ? "You’ve viewed the only file" : "You’ve viewed all \(files.count) files"
+            }
+        } else if isApproved, details?.merging == .behind {
+            title = "Behind \(base)"
+            detail = "\(base) wants its last commits in here first"
+            step = .onGitHub
+        } else if isApproved, details?.merging == .blocked {
+            title = "Not ready to merge"
+            detail = "\(base) has rules this doesn’t meet yet"
+            step = .onGitHub
+        } else if isApproved {
+            mark = .passed
+            title = "Ready to merge"
+            if let details, details.access == .write { step = .merge }
+        } else {
+            title = "Waiting for reviews"
+        }
+    }
+}
+
+/// `.prbar`: where it stands, and what to do.
+struct PullRequestBottomBar: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    let pull: PullRequest
+
+    var body: some View {
+        let stand = PullRequestStand(pull, page.details, files: page.files)
+        VStack(alignment: .leading, spacing: z(9)) {
+            HStack(alignment: .top, spacing: z(7)) {
+                StateMark(stand.mark).padding(.top, z(1))
+                VStack(alignment: .leading, spacing: z(1)) {
+                    Text(stand.title).font(KFont.weighted(12.5, 0.35))
+                    if !stand.detail.isEmpty { Text(stand.detail).font(.system(size: z(11.5))).foregroundStyle(K.label2) }
+                }
+                .frame(maxWidth: .infinity, minHeight: z(32), alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                switch stand.step {
+                case .merge: PrimaryButton(title: "Merge on GitHub", height: 26, fontSize: 12) { page.pulls?.openPage(pull.page) }.padding(.top, z(3))
+                case .onGitHub: GhostButton(title: "Open on GitHub") { page.pulls?.openPage(pull.page) }.padding(.top, z(4))
+                case nil: EmptyView()
+                }
+            }
+            .accessibilityElement(children: .contain)
+            HStack(spacing: z(6)) {
+                Spacer(minLength: 0)
+                PullRequestMoreMenu(repository: repository, page: page, pull: pull)
+            }
+        }
+        .padding(EdgeInsets(top: z(10), leading: z(14), bottom: z(12), trailing: z(14)))
+        .overlay(alignment: .top) { K.sep.frame(height: 1) }
+    }
+}
+
+/// `⋯` in the bottom bar.
+struct PullRequestMoreMenu: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    let pull: PullRequest
+
+    var body: some View {
+        Menu {
+            Button("Copy Link") { repository.copy(pull.page.absoluteString, toast: "Copied the link to #\(pull.number)") }
+            Button("Copy Branch Name") { repository.copy(pull.headBranch, toast: "Copied \(pull.headBranch)") }
+            Divider()
+            Button("Open on GitHub") { page.pulls?.openPage(pull.page) }
+            Button("Refresh") { page.refresh() }.disabled(page.isReading)
+        } label: {
+            Text("⋯")
+                .font(.system(size: z(12), weight: .semibold))
+                .foregroundStyle(K.label)
+                .padding(.horizontal, z(11))
+                .frame(height: z(26))
+                .controlSurface(radius: z(7))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("More about this pull request")
+    }
+}

@@ -341,18 +341,18 @@ struct PullRequestNotice {
         }
     }
 
-    /// `nil`: nothing is in the way.
-    init?(pulls: PullRequestsModel, source: GitHubRepositoryName) {
+    /// `nil`: nothing is in the way. `page`: of this pull request, not the list.
+    init?(pulls: PullRequestsModel, source: GitHubRepositoryName, page: OpenPullRequest? = nil) {
         let service = source.host == "github.com" ? "GitHub" : source.host
         let name = source.fullName
         let signIn = { pulls.isSigningIn = true }
         let showList = Action(title: "Show") { pulls.showList() }
-        let tryAgain = Action(title: "Try Again", isMain: true) { pulls.refresh() }
+        let tryAgain = Action(title: "Try Again", isMain: true) { if let page { page.refresh() } else { pulls.refresh() } }
         func tokenPage(fineGrained: Bool) -> URL? {
             URL(string: "https://\(source.host)/settings/" + (fineGrained ? "personal-access-tokens" : "tokens"))
         }
 
-        switch (pulls.isSignedIn, pulls.problem) {
+        switch (pulls.isSignedIn, page.map(\.problem) ?? pulls.problem) {
         case (false, _):
             kind = .signIn
             title = "Sign in to \(service) to see pull requests"
@@ -431,6 +431,22 @@ struct PullRequestNotice {
     }
 }
 
+extension PullRequestNotice {
+    /// Where the page of a pull request would be that was never opened: Kaern has nothing of it to show.
+    func forPage(_ number: Int, tryAgain: @escaping () -> Void, showList: @escaping () -> Void) -> PullRequestNotice {
+        switch kind {
+        case .signIn, .key: return self
+        case .limit, .offline, .away: break
+        }
+        var notice = self
+        notice.title = "This pull request isn’t on your Mac yet"
+        notice.text = title + ". Kaern keeps the ones you’ve opened; #\(number) loads as soon as it can ask GitHub again."
+        notice.note = nil
+        notice.actions = [Action(title: "Try Again", isMain: true, run: tryAgain), Action(title: "Back to Pull Requests", run: showList)]
+        return notice
+    }
+}
+
 /// The sign-in sheet over the window, for the repository's server. The list is there once it closes.
 struct PullRequestSignIn: ViewModifier {
     @Bindable var pulls: PullRequestsModel
@@ -475,6 +491,8 @@ struct PullRequestNoticeBox: View {
 struct PullRequestNoticeBand: View {
     let notice: PullRequestNotice
     let readAt: Date?
+    /// Over a pull request's page, not the list.
+    var isPage = false
 
     var body: some View {
         HStack(spacing: z(8)) {
@@ -498,7 +516,7 @@ struct PullRequestNoticeBand: View {
     }
 
     private var text: String {
-        let from = readAt.map { "This list is from \(Self.time($0))." } ?? ""
+        let from = readAt.map { isPage ? "This is from \(Self.time($0)). What you write stays as a draft." : "This list is from \(Self.time($0))." } ?? ""
         return switch notice.kind {
         case .limit: notice.text + " " + from
         case .away: from + " " + notice.text

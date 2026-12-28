@@ -392,7 +392,12 @@ struct RepositoryScreen: View {
         .onChange(of: tier >= .sidebarRail) { _, folded in if !folded { window.sidebarFlyout = nil } }
         .onChange(of: panelOverlay) { _, overlay in if !overlay { window.overlayPanelOpen = false } }
         // Opened from the sidebar over the center (a narrow window): that goes, and the list shows.
-        .onChange(of: repository.screen) { _, screen in if screen == .pullRequests { window.sidebarFlyout = nil } }
+        .onChange(of: repository.screen) { _, screen in
+            switch screen {
+            case .pullRequests, .pullRequest: window.sidebarFlyout = nil
+            default: break
+            }
+        }
         .modifier(PullRequestSignIn(pulls: repository.pullRequests))
         .alert(item: $repository.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
@@ -413,9 +418,13 @@ struct RepositoryScreen: View {
         case .stash: StashPanel(repository: repository)
         case .explore: ExplorePanel(repository: repository)
         case .pullRequests: EmptyView()
+        case .pullRequest: if let page = repository.pullRequests.shownPage { PullRequestPanel(repository: repository, page: page) }
         case nil: DetailsPanel(repository: repository)
         }
     }
+
+    /// The right panel is there: beside the center, or over it.
+    private var showsPanel: Bool { (tier >= .panelOverlay ? window.overlayPanelOpen : window.showsDetails) && !window.isFocused }
 
     @ViewBuilder
     private var center: some View {
@@ -429,6 +438,10 @@ struct RepositoryScreen: View {
                 ExploreView(repository: repository)
             } else if repository.screen == .pullRequests {
                 PullRequestListView(repository: repository)
+            } else if let page = repository.pullRequests.shownPage {
+                PullRequestPageView(repository: repository, page: page, isPanelHidden: !showsPanel) {
+                    if tier >= .panelOverlay { window.overlayPanelOpen = true } else { window.showsDetails = true }
+                }
             } else if repository.review != nil {
                 ReviewView(repository: repository)
             } else {

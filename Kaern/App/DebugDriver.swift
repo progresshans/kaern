@@ -466,6 +466,8 @@ final class DebugDriver {
                 return commitID(spec.dropFirst().first).map { .commitFile(path: spec.dropFirst(2).joined(separator: " "), commit: $0) }
             case "worktree": return repository.worktrees.first { $0.name == name }.map { .worktree($0.path) }
             case "pull": return Int(name).map { .pullRequest($0) }
+            case "pullFile": return openPullRequest.map { .pullRequestFile(path: name, number: $0) }
+            case "pullFolder": return openPullRequest.map { .pullRequestFolder(path: name, number: $0) }
             default: return nil
             }
         }

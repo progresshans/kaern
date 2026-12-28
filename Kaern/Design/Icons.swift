@@ -141,6 +141,29 @@ enum Icons {
         .circle(6, 6, 6, fill: .current),
         .path("M4.5 3.3v5.4M4.5 5c0 1.7 3 1.3 3 3.2", width: 1.3, cap: .round, stroke: .white),
     ])
+    // What happened to a pull request, in its conversation.
+    static let eventCommit = SVGIcon(14, [.circle(7, 7, 2.6, width: 1.5), .path("M1 7h3.4M9.6 7H13", width: 1.5, cap: .round)])
+    static let eventPush = SVGIcon(14, [.path("M7 10.2V3.4M4.2 6.1L7 3.3l2.8 2.8M3.4 12.2h7.2", width: 1.5, cap: .round, join: .round)])
+    static let eventReview = SVGIcon(16, [
+        .path("M1.5 8C1.5 8 3.9 3.5 8 3.5C12.1 3.5 14.5 8 14.5 8C14.5 8 12.1 12.5 8 12.5C3.9 12.5 1.5 8 1.5 8z", width: 1.5, join: .round), .circle(8, 8, 2, width: 1.5),
+    ])
+    static let eventCheck = SVGIcon(14, [.path("M3.4 7.3l2.4 2.4 4.8-5.2", width: 1.8, cap: .round, join: .round)])
+    static let eventClose = SVGIcon(14, [.path("M4.4 4.4l5.2 5.2M9.6 4.4l-5.2 5.2", width: 1.7, cap: .round)])
+    /// Changes requested: plus and minus.
+    static let eventChanges = SVGIcon(14, [.path("M7 2.6v5M4.5 5.1h5M4.5 10.8h5", width: 1.6, cap: .round)])
+    static let eventComment = SVGIcon(14, [.path(
+        "M3.2 2.8h7.6c.7 0 1.2.5 1.2 1.2v4.5c0 .7-.5 1.2-1.2 1.2H7.3l-2.6 2.1V9.7H3.2c-.7 0-1.2-.5-1.2-1.2V4c0-.7.5-1.2 1.2-1.2z", width: 1.4, join: .round
+    )])
+    static let eventMerge = SVGIcon(14, [
+        .circle(4, 3.2, 1.5, width: 1.4), .circle(4, 10.8, 1.5, width: 1.4), .circle(10.4, 7.4, 1.5, width: 1.4),
+        .path("M4 4.7v4.6M4 5c.4 1.6 2.2 2.4 4.9 2.4", width: 1.4, cap: .round),
+    ])
+    static let eventDot = SVGIcon(14, [.circle(7, 7, 3, fill: .current)])
+    static let eventEdit = SVGIcon(14, [.path("M3 11l.6-2.6 5.6-5.6a1.1 1.1 0 0 1 1.6 0l.4.4a1.1 1.1 0 0 1 0 1.6L5.6 10.4z", width: 1.4, join: .round)])
+    /// A conversation on a line that isn't resolved (a file's row).
+    static let bubble = SVGIcon(14, [.filled(
+        "M3 2.3h8A1.6 1.6 0 0 1 12.6 3.9v4.6A1.6 1.6 0 0 1 11 10.1H7.4l-2.9 2.3v-2.3H3A1.6 1.6 0 0 1 1.4 8.5V3.9A1.6 1.6 0 0 1 3 2.3z"
+    )])
     /// Nothing comes from the server: no network, or no answer.
     static func cloudOff(_ width: CGFloat) -> SVGIcon {
         SVGIcon(16, [.path(

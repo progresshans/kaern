@@ -414,6 +414,7 @@ extension RepositoryModel {
         commitDiffs = nil
         compareDiffs = nil
         refreshDiffsIfNeeded()
+        pullRequests.shownPage?.loadChanges()
     }
 
     // MARK: Search
