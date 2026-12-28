@@ -4,7 +4,7 @@ section and the list.
 The section has a row for each open one, newest first, between All · Mine · Review above and All Pull Requests below, and
 those two stay in view when the rows scroll. The list is as wide as the center and the right panel, the last updated first,
 with the same All · Mine · Review, Open · Closed and a filter field; the arrow keys walk it. The checked-out branch's own
-has a ✓. A click opens one on GitHub. Nothing open: what the branch has for a new one, and the ones closed last. A
+has a ✓. A click opens one's page (t_pullpage). Nothing open: what the branch has for a new one, and the ones closed last. A
 repository that isn't on GitHub has no section."""
 import os, subprocess, sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -12,11 +12,9 @@ from pullsample import *
 mode = sys.argv[1] if len(sys.argv) > 1 else 'light'
 hub = GitHub(REPOSITORY)
 hub.pulls = board()
-PAGE = 'link https://github.com/%s/pull/' % REPOSITORY
 SPOT = 'sidebar Pull Requests'
 
 
-def opened(d): return d['driver']['opened']
 def spot(d): return d['phase6']['stacks']['frames'][SPOT]
 def section(d): return next(s for s in d['phase6']['stacks']['sidebar'] if s['name'] == 'pullRequests')
 
@@ -87,7 +85,9 @@ try:
 
     # --- Keys: ↓ walks the rows, Return opens one; ⌘F is the list's own field, and Esc leaves it, then the list.
     k('press', 'down'); k('press', 'down'); k('press', 'return')
-    d = until(lambda d: opened(d) and opened(d)[-1] == PAGE + '16', label='Return opening the second row')
+    d = until(lambda d: shown(d) and shown(d)['number'] == 16, label='Return opening the second row')
+    k('press', 'escape')
+    d = settle(lambda d: d['active']['phase4']['screen'] == 'pullRequests', label='Esc going back to the list')
     k('key', 'f', 'cmd')
     type_text('minji', into='Filter by #')
     d = until(lambda d: numbers(d) == [14, 11], label='what was typed filtering the list')
@@ -98,16 +98,15 @@ try:
     d = settle(lambda d: d['active']['phase4']['screen'] == '', label='Esc going back to the graph')
 
     # --- Clicks: on a row in the sidebar, and on one in the list.
-    n = len(opened(d))
     fx, fy, fw, fh = target_frame('pull', '16')
     k('click', fx + 80, fy + fh / 2)
-    until(lambda d: opened(d)[n:] == [PAGE + '16'], label='a click on a sidebar row')
+    until(lambda d: shown(d) and shown(d)['number'] == 16, label='a click on a sidebar row')
     k('pulls', 'list'); k('sidebar', 'off')
     settle(lambda d: d['active']['phase4']['screen'] == 'pullRequests')
     fx, fy, fw, fh = target_frame('pull', '11')
     assert fw > 1500, 'the list is as wide as the window: %s' % fw
     k('click', fx + 700, fy + fh / 2)
-    until(lambda d: opened(d)[n + 1:] == [PAGE + '11'], label='a click on a row of the list')
+    until(lambda d: shown(d) and shown(d)['number'] == 11, label='a click on a row of the list')
     k('sidebar', 'on')
 
     # What is picked in the sidebar shows in the graph: the list makes way.

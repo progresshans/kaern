@@ -1,0 +1,140 @@
+"""t_pullchanges.py [light|dark] — the changes of a pull request, made by git here (github.py answers for GitHub, and a stand-in
+for ssh leads to the sample's remote).
+
+They come when they're asked for: the commits are fetched once, by their ids, and nothing that shows is written. The diff goes
+from where the branch left its base, as GitHub's does. Every conversation is under its line, or at the top of its file when the
+line is gone. The panel's list, ‹ › and the arrow keys go from file to file, and scrolling moves the list along. One commit can
+be looked at by itself. New commits come in with the next read. From nine files on they're under their folders, with a filter.
+Without a connection it says why there are none."""
+import os, sys
+sys.path.insert(0, os.path.dirname(__file__))
+from pullsample import *
+mode = sys.argv[1] if len(sys.argv) > 1 else 'light'
+hub = GitHub(REPOSITORY)
+hub.pulls = board()
+made = {}
+
+
+def refs(): return git('for-each-ref', '--format=%(refname) %(objectname)')
+def ready(d): return shown(d)['changes'] == 'ready' and not shown(d)['reading']
+
+
+def many():
+    """#11: 24 files in four folders, one of them a picture, on a branch of its own."""
+    branch = Branch()
+    base = branch.at()
+    files = {'Sources/PowerLens/Settings/Pane%02d.swift' % i: 'struct Pane%02d {\n    let id = %d\n}\n' % (i, i) for i in range(12)}
+    files.update({'Sources/PowerLens/Release/Step%d.swift' % i: 'enum Step%d {}\n' % i for i in range(5)})
+    files.update({'Tests/PowerLensTests/Settings%dTests.swift' % i: 'import Testing\n' for i in range(5)})
+    files['NOTES.md'] = '# Notes\n' + ''.join('line %d\n' % i for i in range(400))
+    files['Packaging/icon.png'] = bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc000000301010018dd8db00000000049454e44ae426082')
+    head = branch.commit('feat: reorganize settings navigation', files, 'minji-park', 2000)
+    branch.push('refs/pull/11/head')
+    hub.pages[11] = page(head=head, base=base, files=changed(branch.root, base, head), timeline=[commit(head, 'feat: reorganize settings navigation', 'minji-park', 2000)])
+
+
+launch_prepared(mode, prepare=on_ssh(then=lambda: (made.update(board_page(hub)), many())), extra=hub.arguments)
+try:
+    k('fakeAccount', 'progresshans', 'github.com', 'Han', 'Hyeonjin')
+    show_tab('powerlens')
+    k('resize', '1577', '978')
+    settle(lambda d: pulls(d)['stage'] == 'ready', label='the list')
+    before = refs()
+    open_page(15)
+
+    # --- They come with the first look at them: one fetch, of commits only.
+    k('pulls', 'side', 'changes')
+    d = settle(ready, label='the changes')
+    p = shown(d)
+    print('changed:', p['changed'])
+    assert [c.split(' +')[0] for c in p['changed']] == ['M ' + TRACKER, 'M ' + MARKER, 'A ' + RECOVERY], p['changed']
+    assert fetches() == ["git-upload-pack 'progresshans/powerlens.git'"], fetches()
+    assert refs() == before, 'no ref was written'
+    assert not os.path.exists(os.path.join(PL, '.git', 'FETCH_HEAD')) or made['head'] not in open(os.path.join(PL, '.git', 'FETCH_HEAD')).read()
+    # The base branch went on since (docs/POWER.md): that isn't part of it.
+    assert all('POWER.md' not in c for c in p['changed'])
+
+    # --- The conversations: two under their lines, the outdated one at the top of its file.
+    a, b, c = p['threads']
+    assert p['places'][TRACKER] == {'file': [], 'outdated': [], 'lines': ['RIGHT%d %s' % (made['tracker'], a), 'RIGHT%d %s' % (made['constant'], b)]}, p['places']
+    assert p['places'][MARKER] == {'file': [], 'outdated': [c], 'lines': []}, p['places']
+    snap('pullchanges', mode)
+    set_setting('KaernDiffLayout', 'unified'); time.sleep(0.4); snap('pullchanges-unified', mode); set_setting('KaernDiffLayout', 'split')
+
+    # From a conversation to its line, and to an outdated one, which opens.
+    k('pulls', 'side', 'conversation'); k('pulls', 'thread', c)
+    d = until(lambda d: shown(d)['side'] == 'changes' and shown(d)['file'] == MARKER, label='the outdated conversation in the changes')
+    snap('pullchanges-outdated', mode)
+
+    # --- From file to file: the list's rows, ‹ ›, and the arrow keys once a row was clicked.
+    fx, fy, fw, fh = target_frame('pullFile', RECOVERY)
+    k('click', fx + 60, fy + fh / 2)
+    until(lambda d: shown(d)['file'] == RECOVERY, label='a click on a file')
+    k('press', 'up'); until(lambda d: shown(d)['file'] == MARKER, label='↑ going to the file above')
+    k('press', 'up'); k('press', 'up'); until(lambda d: shown(d)['file'] == TRACKER, label='↑ stopping at the first')
+    k('pulls', 'step', '1'); until(lambda d: shown(d)['file'] == MARKER, label='› going to the next')
+    # Folded and opened again.
+    k('pulls', 'fold', MARKER); until(lambda d: shown(d)['folded'] == [MARKER], label='folding a file')
+    k('pulls', 'file', MARKER); until(lambda d: shown(d)['folded'] == [], label='a folded file opening when it is picked')
+
+    # --- One commit's part of it, then all again.
+    k('pulls', 'commit', made['head'][:7])
+    d = settle(lambda d: ready(d) and shown(d)['commit'] == made['head'], label='one commit')
+    assert shown(d)['changed'] == ['A ' + RECOVERY + ' +14 -0'] and shown(d)['rows'] == [RECOVERY] and shown(d)['places'] == {}, shown(d)['changed']
+    snap('pullchanges-commit', mode)
+    k('pulls', 'commit', 'all')
+    d = settle(lambda d: ready(d) and shown(d)['commit'] == '' and len(shown(d)['changed']) == 3, label='all of it again')
+    assert len(fetches()) == 1, 'everything was here: %s' % fetches()
+
+    # --- A new commit is pushed: the next read brings it, and the changes with it.
+    branch = Branch()
+    g(branch.root, 'fetch', '-q', 'origin', 'refs/pull/15/head')
+    branch.go(made['head'])
+    last = branch.commit('refactor: name the count', {TRACKER: TRACKER_NEW.replace('recovering', 'returning')}, minutes=2)
+    branch.push('refs/pull/15/head')
+    hub.pages[15].update(head=last, files=changed(branch.root, made['base'], last))
+    hub.pages[15]['timeline'].append(commit(last, 'refactor: name the count', 'sungho-lee', 2))
+    k('pulls', 'reload')
+    d = settle(lambda d: ready(d) and len(fetches()) == 2, label='the new commit')
+    until(lambda d: shown(d)['files'][0].startswith('M ' + TRACKER) and shown(d)['changed'][0] == shown(d)['files'][0].rsplit(' ', 1)[0], label='the new changes')
+    # The conversation is still under its line: GitHub says where that is now.
+    assert shown(settle(ready))['places'][TRACKER]['lines'], 'the conversations are placed again'
+
+    # --- Many files: in folders, a filter, and a list that follows the scrolling.
+    open_page(11)
+    k('pulls', 'side', 'changes')
+    d = settle(lambda d: ready(d) and len(shown(d)['changed']) == 24, label='24 files')
+    rows = shown(d)['rows']
+    print('folders:', [r for r in rows if r[:2] in ('v ', '> ')])
+    assert [r for r in rows if r.startswith('v ')] == ['v  1 0', 'v Packaging/ 1 0', 'v Sources/PowerLens/Release/ 5 0', 'v Sources/PowerLens/Settings/ 12 0', 'v Tests/PowerLensTests/ 5 0'], rows
+    snap('pullchanges-many', mode)
+    k('pulls', 'files', 'step')
+    until(lambda d: shown(d)['rows'] == ['v Sources/PowerLens/Release/ 5 0'] + ['Sources/PowerLens/Release/Step%d.swift' % i for i in range(5)], label='the filter')
+    k('pulls', 'files')
+    k('pulls', 'file', 'Tests/PowerLensTests/Settings4Tests.swift')
+    until(lambda d: shown(d)['file'].endswith('Settings4Tests.swift'), label='the last file')
+    time.sleep(0.6); snap('pullchanges-last', mode)
+    x, y = 700, 600
+    k('scrollRun', x, y, 1500, 16)
+    until(lambda d: shown(d)['file'] == 'NOTES.md', label='scrolled to the top: the first file is marked')
+    k('scrollRun', x, y, -900, 12)
+    until(lambda d: shown(d)['file'] not in ('NOTES.md', ''), label='scrolled on: the list follows')
+
+    # --- No way to the remote, and commits that aren't here.
+    ssh_down()
+    lost = Branch()
+    gone = lost.commit('docs: elsewhere', {'docs/ELSEWHERE.md': 'x\n'}, 'minji-park', 5)
+    lost.push('refs/pull/14/head')
+    hub.pages[14] = page(head=gone, base=made['base'], files=[file('docs/ELSEWHERE.md', 1, 0, 'ADDED')])
+    open_page(14)
+    k('pulls', 'side', 'changes')
+    d = settle(lambda d: shown(d)['changes'].startswith('failed'), label='no way to the remote')
+    print('says:', shown(d)['changes'][:160])
+    assert 'couldn’t reach github.com' in shown(d)['changes']
+    snap('pullchanges-failed', mode)
+    ssh_down(False)
+    k('pulls', 'side', 'conversation'); k('pulls', 'side', 'changes')
+    settle(lambda d: ready(d) and shown(d)['changed'] == ['A docs/ELSEWHERE.md +1 -0'], label='again, with a connection')
+finally:
+    quit_app()
+print('PULLCHANGES OK')

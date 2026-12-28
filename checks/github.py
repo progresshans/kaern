@@ -6,7 +6,8 @@ instead of GitHub. A check says what there is (`hub.pulls`), who is asking (`hub
     hub.pulls = [pull(15, 'fix: …', author='sungho-lee', asked=['progresshans']), …]
     launch_prepared(…, prepare=hub.prepare(remotes…), extra=hub.arguments)
 """
-import http.server, json, threading, time
+import http.server, json, re, threading, time
+from pullpages import check, html, page
 
 NAMES = {'progresshans': 'Han Hyeonjin', 'minji-park': 'Minji Park', 'sungho-lee': 'Sungho Lee', 'yuna-seo': 'Yuna Seo'}
 BOTS = {'dependabot', 'review-bot'}
@@ -29,6 +30,7 @@ class GitHub:
     def __init__(self, repository, viewer='progresshans', default='develop'):
         self.repository, self.viewer, self.default = repository, viewer, default
         self.pulls = []
+        self.pages = {}             # what is on a pull request's page, by its number (pullpages.page)
         self.others = {}            # another repository's pull requests by its name
         self.tokens = {'ghp_check'}  # the tokens it takes
         self.trouble = None          # (status, headers, body) for every answer, or 'silence' (it hangs up)
@@ -55,7 +57,8 @@ class GitHub:
         length = int(request.headers.get('Content-Length') or 0)
         body = json.loads(request.rfile.read(length) or b'{}')
         query = body.get('query', '')
-        name = query.split('query ', 1)[1].split('(')[0].strip() if 'query ' in query else request.path.rsplit('/', 1)[-1]
+        named = re.match(r'\s*(?:query|mutation) (\w+)', query)
+        name = named.group(1) if named else request.path.rsplit('/', 1)[-1]
         self.asked.append((name, body.get('variables') or {}))
         self.hold.wait(60)
         if self.trouble == 'silence':
@@ -89,6 +92,7 @@ class GitHub:
         if pulls is None:
             return 200, {}, {'data': {'viewer': viewer, 'repository': None}, 'errors': [
                 {'type': 'NOT_FOUND', 'path': ['repository'], 'message': "Could not resolve to a Repository with the name '%s'." % asked}]}
+        if 'number' in variables: return self._page_reply(name, variables, viewer, asked, pulls)
         opened, closed = [p for p in pulls if p['state'] == 'OPEN'], [p for p in pulls if p['state'] != 'OPEN']
         if name == 'PullRequestPage':
             # The query's text says which: the variables are the same for both.
@@ -105,15 +109,110 @@ class GitHub:
         return {'totalCount': len(pulls), 'pageInfo': {'hasNextPage': end < len(pulls), 'endCursor': str(end)},
                 'nodes': [self._row(p) for p in pulls[start:end]]}
 
+    # --- a pull request's page
+
+    def page(self, number):
+        """What is on a pull request's page (a plain one, until a check says more)."""
+        return self.pages.setdefault(number, page())
+
+    def _page_reply(self, name, variables, viewer, asked, pulls):
+        p = next((p for p in pulls if p['number'] == variables['number']), None)
+        if p is None:
+            return 200, {}, {'data': {'viewer': viewer, 'repository': {'nameWithOwner': asked, 'viewerPermission': 'WRITE', 'pullRequest': None}}, 'errors': [
+                {'type': 'NOT_FOUND', 'path': ['repository', 'pullRequest'], 'message': 'Could not resolve to a PullRequest with the number of %d.' % variables['number']}]}
+        page, after = self.page(p['number']), int(variables.get('after') or 0)
+        def part(items, size, make):
+            return {'totalCount': len(items), 'pageInfo': {'hasNextPage': after + size < len(items), 'endCursor': str(after + size)},
+                    'nodes': [make(i) for i in items[after:after + size]]}
+        def checks():
+            # Without checks of its own, a page has the ones the row counts.
+            some = page['checks'] if page['checks'] is not None else [
+                check('job %s %d' % (state.lower(), i), **({'status': 'IN_PROGRESS'} if state == 'IN_PROGRESS' else {'conclusion': state}))
+                for state, count in (p['checks'] or {}).items() for i in range(count)]
+            return {'contexts': part(some, 100, self._check)} if some else None
+        def files(): return part(page['files'], 100, self._file)
+        if name == 'PullRequestTimeline': answer = {'timelineItems': part(page['timeline'], 100, self._event)}
+        elif name == 'PullRequestThreads': answer = {'reviewThreads': part(page['threads'], 40, self._thread)}
+        elif name == 'PullRequestFiles': answer = {'files': files()}
+        elif name == 'PullRequestChecks': answer = {'checks': checks()}
+        else:
+            row = self._row(p)
+            ended = p['state'] != 'OPEN'
+            words = self._text(dict(page['text'], author=p['author'], id='PR_%d' % p['number']))
+            words.update(url=row['url'], createdAt=p['opened'], viewerCanUpdate=self._writes(page) or p['author'] == self.viewer)
+            return 200, {}, {'data': {'viewer': viewer, 'repository': {'nameWithOwner': asked, 'viewerPermission': page['permission'], 'pullRequest': {
+                **row, **words, 'viewerCanReact': not page['locked'], 'locked': page['locked'], 'baseRefOid': page['base'] or '%040x' % 1,
+                'mergeable': 'UNKNOWN' if ended else page['mergeable'], 'mergeStateStatus': 'UNKNOWN' if ended else page['status'], 'isInMergeQueue': False,
+                'additions': sum(f['additions'] for f in page['files']), 'deletions': sum(f['deletions'] for f in page['files']), 'changedFiles': len(page['files']),
+                'autoMergeRequest': None, 'headRef': {'name': p['head']} if page['has_branch'] else None,
+                'headRepository': {'nameWithOwner': row['headRepositoryOwner']['login'] + '/' + asked.split('/')[1]},
+                'mergeCommit': page['merged_as'] and {'oid': page['merged_as']}, 'mergedBy': page['merged_by'] and self._person(page['merged_by']),
+                'labels': {'nodes': [dict(zip(('name', 'color', 'description'), label)) for label in page['labels']]},
+                'suggestedReviewers': [{'isAuthor': a, 'isCommenter': c, 'reviewer': self._person(login)} for login, a, c in page['suggested']],
+                'pending': {'nodes': [{'id': page['pending']['id'], 'body': page['pending']['body']}] if page['pending'] else []},
+                'checks': checks(), 'files': files()}}}}
+        return 200, {}, {'data': {'repository': {'pullRequest': answer}}}
+
+    def _writes(self, page): return page['permission'] in ('WRITE', 'MAINTAIN', 'ADMIN')
+
+    def _person(self, login): return login and {'__typename': 'Bot' if login in BOTS else 'User', 'login': login, 'name': NAMES.get(login)}
+
+    def _text(self, t):
+        mine = t['author'] == self.viewer
+        return {'id': t['id'], 'url': 'https://github.com/%s/pull/1#%s' % (self.repository, t['id']), 'createdAt': ago(t['at']),
+                'lastEditedAt': ago(t['edited']) if t['edited'] is not None else None, 'body': t['body'], 'bodyHTML': html(t['body']) if t['body'] else '',
+                'viewerDidAuthor': mine, 'viewerCanUpdate': mine, 'viewerCanDelete': mine, 'isMinimized': t['hidden'] is not None,
+                'minimizedReason': t['hidden'], 'author': self._person(t['author']), 'reactionGroups': [
+                    {'content': kind, 'viewerHasReacted': self.viewer in who, 'reactors': {'totalCount': len(who), 'nodes': [self._person(w) for w in who[:10]]}}
+                    for kind, who in t['reactions'].items()]}
+
+    def _thread(self, t):
+        done = t['resolved'] is not None
+        comments = [dict(self._text(c), state=c['state']) for c in t['comments']]
+        return {'id': t['id'], 'isResolved': done, 'isOutdated': t['outdated'], 'path': t['path'], 'line': None if t['outdated'] or t['on_file'] else t['line'],
+                'startLine': None if t['outdated'] else t['first'], 'originalLine': None if t['on_file'] else t['original'], 'originalStartLine': t['first'],
+                'diffSide': t['side'], 'startDiffSide': t['first'] and t['side'], 'subjectType': 'FILE' if t['on_file'] else 'LINE', 'viewerCanReply': True,
+                'viewerCanResolve': not done, 'viewerCanUnresolve': done, 'resolvedBy': self._person(t['resolved']),
+                'start': {'nodes': [{'diffHunk': t['hunk'], 'pullRequestReview': t['review'] and {'id': t['review']}, 'originalCommit': {'oid': 'c' * 40}}]},
+                'comments': {'totalCount': len(comments), 'nodes': comments[:50]}}
+
+    def _file(self, f):
+        return {'path': f['path'], 'additions': f['additions'], 'deletions': f['deletions'], 'changeType': f['kind'], 'viewerViewedState': f['viewed']}
+
+    def _check(self, c):
+        done = c['status'] == 'COMPLETED'
+        return {'__typename': 'CheckRun', 'name': c['name'], 'status': c['status'], 'conclusion': c['conclusion'], 'startedAt': ago(c['started']) if c['status'] != 'QUEUED' else None,
+                'completedAt': ago(c['started'] - c['took'] / 60) if done else None, 'permalink': 'https://github.com/%s/actions/runs/%d/job/1' % (self.repository, c['run']),
+                'checkSuite': {'workflowRun': {'databaseId': c['run'], 'event': 'pull_request', 'workflow': {'name': c['workflow']}}}}
+
+    def _event(self, item):
+        kind, e = item
+        if kind in ('IssueComment', 'PullRequestReview'):
+            answer = dict(self._text(e), __typename=kind)
+            if kind == 'PullRequestReview': answer.update(state=e['state'], submittedAt=ago(e['at']))
+            return answer
+        if kind == 'PullRequestCommit':
+            return {'__typename': kind, 'id': e['id'], 'commit': {'oid': e['oid'], 'messageHeadline': e['summary'], 'committedDate': ago(e['at']),
+                                                                  'author': {'name': NAMES.get(e['author'], e['author']), 'user': self._person(e['author'])}}}
+        answer = {'__typename': kind, 'id': e['id'], 'createdAt': ago(e['at']), 'actor': self._person(e['actor'])}
+        for key, value in e.items():
+            if key in ('id', 'at', 'actor'): continue
+            if key in ('beforeCommit', 'afterCommit', 'commit'): value = {'oid': value}
+            elif key == 'requestedReviewer': value = self._person(value)
+            elif key == 'review': value = {'author': self._person(value)}
+            answer[key] = value
+        return answer
+
     def _row(self, p):
-        def person(login): return {'__typename': 'Bot' if login in BOTS else 'User', 'login': login, 'name': NAMES.get(login)}
+        person = self._person
         reviews = [dict(state=state, author=person(login)) for login, state in (r.split() for r in p['reviews'])]
         ended = None if p['state'] == 'OPEN' else p['updated']
         return {
             'number': p['number'], 'title': p['title'], 'url': 'https://github.com/%s/pull/%d' % (self.repository, p['number']),
             'state': p['state'], 'isDraft': p['draft'], 'createdAt': p['opened'], 'updatedAt': p['updated'], 'closedAt': ended,
             'mergedAt': ended if p['state'] == 'MERGED' else None, 'author': person(p['author']), 'viewerDidAuthor': p['author'] == self.viewer,
-            'isCrossRepository': p['fork'], 'headRefName': p['head'], 'headRefOid': '%040x' % p['number'], 'baseRefName': p['base'],
+            'isCrossRepository': p['fork'], 'headRefName': p['head'], 'baseRefName': p['base'],
+            'headRefOid': self.pages.get(p['number'], {}).get('head') or '%040x' % p['number'],
             'headRepositoryOwner': {'login': p['author'] if p['fork'] else self.repository.split('/')[0]}, 'reviewDecision': p['decision'],
             'reviewRequests': {'nodes': [{'requestedReviewer': None if a == '?' else person(a)} for a in p['asked']]},
             'latestReviews': {'nodes': reviews}, 'latestOpinionatedReviews': {'nodes': [r for r in reviews if r['state'] != 'COMMENTED']},
