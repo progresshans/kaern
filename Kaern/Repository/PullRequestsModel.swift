@@ -1,0 +1,514 @@
+import AppKit
+import KaernKit
+
+/// The pull requests of an open repository: what the sidebar's section and the list show.
+///
+/// The list read last is kept on disk, so it shows at once, and GitHub is asked again
+/// - when the tab shows, and when Kaern comes to the front, if the list is older than a minute;
+/// - after a push or a fetch;
+/// - every few minutes while the tab shows (as often as Settings › General fetches in the background, and not at all when
+///   that's off), and every minute while checks run and Kaern is in front.
+@MainActor @Observable
+final class PullRequestsModel {
+    enum Filter: String, CaseIterable {
+        case all, mine, review
+    }
+
+    /// What the section and the list have to show.
+    enum Stage: Equatable {
+        case signedOut
+        /// The first answer is on its way, and nothing was kept from before.
+        case waiting
+        /// GitHub refused, or didn't answer, and there's nothing kept to show.
+        case refused(HostingProblem)
+        case ready
+    }
+
+    @ObservationIgnored private weak var repository: RepositoryModel?
+
+    /// The GitHub repository whose pull requests these are; `nil`: the remotes name none, and there's no section.
+    private(set) var source: GitHubRepositoryName?
+    /// All that the remotes name (more than one: a fork, and the repository it was made from).
+    private(set) var sources: [GitHubRepositoryName] = []
+    private(set) var isSignedIn = false
+    private(set) var list: PullRequestList?
+    /// When GitHub gave `list`.
+    private(set) var readAt: Date?
+    /// Why the last read gave no list: `list` is the one from before.
+    private(set) var problem: HostingProblem?
+    private(set) var isReading = false
+    /// The merged and closed ones, read when the list shows them.
+    private(set) var closed: PullRequestPage?
+    private(set) var isReadingMore = false
+
+    /// Shared by the sidebar's section and the list.
+    var filter = Filter.all
+    // The list's own.
+    var showsClosed = false {
+        didSet { if showsClosed != oldValue { readClosedIfShown() } }
+    }
+    var query = ""
+    var oldestFirst = false
+    /// Asks the list's filter field to take the keyboard (⌘F).
+    var filterFocusRequest = 0
+    /// The sign-in sheet over the window.
+    var isSigningIn = false
+    /// Commits on the checked-out branch that the default branch doesn't have, for Create Pull Request…
+    private(set) var unmerged: Unmerged?
+
+    struct Unmerged: Equatable {
+        var branch: String
+        var head: String
+        var base: String
+        /// Where the default branch was on the remote.
+        var baseTip: String
+        var count: Int
+    }
+
+    /// The account `list` was read with.
+    @ObservationIgnored private var login: String?
+    @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored private var moreTask: Task<Void, Never>?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var laterTask: Task<Void, Never>?
+    /// Waits for the end of GitHub's limit (up to an hour).
+    @ObservationIgnored private var limitTask: Task<Void, Never>?
+    @ObservationIgnored private var unmergedTask: Task<Void, Never>?
+    /// Asked for while a read was under way that may have begun too early for it (after a push, Refresh).
+    @ObservationIgnored private var readsAgain = false
+    /// Counts the sources and accounts there were, so an answer about an earlier one isn't shown.
+    @ObservationIgnored private var generation = 0
+
+    init(repository: RepositoryModel) {
+        self.repository = repository
+    }
+
+    var stage: Stage {
+        if !isSignedIn { return .signedOut }
+        if list != nil { return .ready }
+        return problem.map(Stage.refused) ?? .waiting
+    }
+
+    /// A read is under way (the debug dump: checks wait for this to clear).
+    var isBusy: Bool { readTask != nil || moreTask != nil || laterTask != nil }
+
+    // MARK: Which repository
+
+    /// The remotes were read, the accounts changed, or another repository was chosen.
+    func updateSource() {
+        guard let repository else { return }
+        let servers = Set(GitHubAccess.accounts.map { $0.host.lowercased() })
+        let found = GitHubRepositoryName.all(in: repository.remotes, servers: servers)
+        if found != sources { sources = found }
+        let chosen = Self.choice(for: repository.path)
+        let next = found.first { $0.fullName == chosen } ?? found.first
+        let accounts = next.map(GitHubAccess.accounts(for:)) ?? []
+        let isSame = next == source && isSignedIn == !accounts.isEmpty && (login == nil || accounts.contains { $0.login == login })
+        guard !isSame else { return }
+        startOver()
+        source = next
+        isSignedIn = !accounts.isEmpty
+        // The remote that had them is gone.
+        if next == nil { repository.leavePullRequests() }
+        guard let next, !accounts.isEmpty else { return }
+        let generation = generation
+        readTask = Task { [weak self] in
+            // What was kept, then what GitHub has now.
+            for account in accounts {
+                guard let kept = await PullRequestStore.entry(for: next, login: account.login) else { continue }
+                guard let self, self.generation == generation else { return }
+                self.list = kept.list
+                self.readAt = kept.readAt
+                self.login = account.login
+                break
+            }
+            guard let self, self.generation == generation else { return }
+            self.readTask = nil
+            let asked = self.readsAgain
+            self.readsAgain = false
+            if self.repository?.isVisible == true { self.refresh(olderThan: asked ? 0 : Self.freshFor) }
+        }
+    }
+
+    /// An account signed in or out, or signed in again with another token.
+    func accountsChanged() {
+        updateSource()
+        if problem != nil, repository?.isVisible == true { refresh() }
+    }
+
+    /// Shows another of the remotes' repositories, and keeps the choice for this folder.
+    func choose(_ name: GitHubRepositoryName) {
+        guard let repository, name != source else { return }
+        var choices = UserDefaults.kaern.dictionary(forKey: SettingsKey.pullRequestSources) as? [String: String] ?? [:]
+        choices[repository.path] = name.fullName
+        UserDefaults.kaern.set(choices, forKey: SettingsKey.pullRequestSources)
+        updateSource()
+    }
+
+    private static func choice(for path: String) -> String? {
+        (UserDefaults.kaern.dictionary(forKey: SettingsKey.pullRequestSources) as? [String: String])?[path]
+    }
+
+    private func startOver() {
+        generation += 1
+        for task in [readTask, moreTask, laterTask, limitTask, unmergedTask] { task?.cancel() }
+        readTask = nil
+        moreTask = nil
+        laterTask = nil
+        readsAgain = false
+        isReading = false
+        isReadingMore = false
+        list = nil
+        readAt = nil
+        problem = nil
+        closed = nil
+        login = nil
+        unmerged = nil
+        showsClosed = false
+        query = ""
+    }
+
+    // MARK: Reading
+
+    /// How old a list may be when its tab shows or Kaern comes to the front.
+    private static let freshFor: TimeInterval = 60
+
+    /// The tab shows, or doesn't anymore.
+    func visibilityChanged() {
+        timer?.cancel()
+        timer = nil
+        guard let repository, repository.isVisible else { return }
+        refresh(olderThan: Self.freshFor)
+        timer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60), tolerance: .seconds(10))
+                guard !Task.isCancelled else { return }
+                self?.refreshIfDue()
+            }
+        }
+    }
+
+    /// Kaern came to the front, maybe from the browser where a pull request was merged.
+    func appBecameActive() {
+        if repository?.isVisible == true { refresh(olderThan: Self.freshFor) }
+    }
+
+    private func refreshIfDue() {
+        guard AppSettings.autoFetch, AutoFetcher.shared.isOnline else { return }
+        // What the account may not open isn't asked for by the clock: that's set right on GitHub, and Kaern looks again
+        // when it comes to the front after.
+        if let problem, problem.isRefusal { return }
+        let runs = NSApp.isActive && (list?.open.items.contains { ($0.checks?.pending ?? 0) > 0 } ?? false)
+        // A little under the minutes: the timer wakes a moment early or late.
+        refresh(olderThan: (runs ? 60 : Double(AppSettings.autoFetchMinutes) * 60) - 15)
+    }
+
+    /// A push or a fetch ended. GitHub takes a moment to see what was pushed and to start its checks.
+    func remoteChanged(pushed: Bool) {
+        guard pushed else {
+            refresh(olderThan: 30)
+            return
+        }
+        guard source != nil, isSignedIn else { return }
+        laterTask?.cancel()
+        laterTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            laterTask = nil
+            refresh()
+        }
+    }
+
+    /// The Mac has a network again.
+    func cameOnline() {
+        if problem == .unreachable, repository?.isVisible == true { refresh() }
+    }
+
+    /// Asks GitHub again, unless the list is from the last `age` seconds.
+    func refresh(olderThan age: TimeInterval = 0) {
+        guard let source, isSignedIn else { return }
+        if age > 0 {
+            switch problem {
+            case nil:
+                if let readAt, Date.now.timeIntervalSince(readAt) < age { return }
+            case .limit(let until?) where until > .now:
+                // The hour's requests are used up: asking before it's over gives the same answer.
+                return
+            case .signInTurnedDown:
+                // Only signing in again helps, and GitHub locks out an account that keeps trying a dead token.
+                return
+            default:
+                break
+            }
+        }
+        guard readTask == nil else {
+            if age == 0 { readsAgain = true }
+            return
+        }
+        let generation = generation
+        isReading = true
+        readTask = Task { [weak self] in
+            await self?.read(source, generation: generation)
+            guard let self, self.generation == generation else { return }
+            readTask = nil
+            isReading = false
+            if readsAgain {
+                readsAgain = false
+                refresh()
+            }
+        }
+    }
+
+    private func read(_ source: GitHubRepositoryName, generation: Int) async {
+        // As many as were loaded with Load More, so a refresh takes none of them away.
+        let loaded = list?.open.items.count ?? 0
+        let searched = list.flatMap { $0.open.next != nil || !$0.beyond.isEmpty ? $0.repository : nil }
+        let wantsClosed = showsClosedOnes
+        do {
+            let answer = try await Self.ask(source, preferring: login) { client in
+                async let closed = wantsClosed ? client.pullRequestPage(of: source.fullName, closed: true) : nil
+                let first = try await client.pullRequests(of: source.fullName, searching: searched)
+                var list = first
+                while list.open.items.count < loaded, let next = list.open.next {
+                    let page = try await client.pullRequestPage(of: source.fullName, closed: false, after: next)
+                    list.open = list.open.appending(page)
+                    if page.items.isEmpty { break }
+                }
+                return (first, list, try await closed)
+            }
+            guard self.generation == generation, !Task.isCancelled else { return }
+            let (first, list, closed) = answer.value
+            let now = Date.now
+            if list != self.list { self.list = list }
+            readAt = now
+            problem = nil
+            login = answer.login
+            self.closed = closed.map { self.closed?.refreshed(with: $0) ?? $0 }
+            PullRequestStore.store(first, readAt: now, for: source, login: answer.login)
+            updateUnmerged()
+            // There was something open before, and there isn't now: the page shows the ones closed last.
+            if !wantsClosed { readClosedIfShown() }
+        } catch {
+            guard self.generation == generation, !Task.isCancelled, let problem = error as? HostingProblem else { return }
+            self.problem = problem
+            if problem.isRefusal {
+                // This account can't open the repository (anymore): neither can it here.
+                list = nil
+                readAt = nil
+                closed = nil
+                if let login { PullRequestStore.remove(source, login: login) }
+            }
+            if case .limit(let until) = problem { goOn(at: until) }
+        }
+    }
+
+    /// Asks with the accounts on the repository's server, one after another: a private repository is there for the ones
+    /// that may see it. When none may, what the first one was told is what counts.
+    private static func ask<T: Sendable>(_ source: GitHubRepositoryName, preferring login: String?,
+                                         _ request: (GitHubClient) async throws -> T) async throws -> (value: T, login: String) {
+        let accounts = GitHubAccess.accounts(for: source).sorted { $0.login == login && $1.login != login }
+        var refusal: HostingProblem?
+        for account in accounts {
+            do {
+                return (try await request(try await GitHubAccess.client(for: account)), account.login)
+            } catch let problem as HostingProblem where problem.isRefusal || problem == .signInTurnedDown {
+                refusal = refusal ?? problem
+            }
+        }
+        throw refusal ?? .signInTurnedDown
+    }
+
+    /// Goes on by itself when GitHub's limit ends.
+    private func goOn(at date: Date?) {
+        limitTask?.cancel()
+        guard let date, date > .now else { return }
+        let generation = generation
+        limitTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(date.timeIntervalSinceNow + 1))
+            guard let self, !Task.isCancelled, self.generation == generation, repository?.isVisible == true else { return }
+            refresh()
+        }
+    }
+
+    // MARK: Closed ones, and more
+
+    /// The list shows closed ones: with Closed chosen, or because nothing is open.
+    private var showsClosedOnes: Bool {
+        repository?.screen == .pullRequests && (showsClosed || (list.map { $0.open.total == 0 && $0.closedTotal > 0 } ?? false))
+    }
+
+    /// Reads the first page of the closed ones once the list shows them.
+    func readClosedIfShown() {
+        guard showsClosedOnes, closed == nil, isSignedIn else { return }
+        readPage(closed: true, after: nil)
+    }
+
+    /// The next page of what the list shows.
+    func readMore() {
+        if let next = (showsClosed ? closed : list?.open)?.next { readPage(closed: showsClosed, after: next) }
+    }
+
+    private func readPage(closed isClosed: Bool, after cursor: String?) {
+        guard let source, moreTask == nil else { return }
+        let generation = generation, login = login
+        isReadingMore = true
+        moreTask = Task { [weak self] in
+            let result: Result<PullRequestPage, any Error>
+            do {
+                result = .success(try await Self.ask(source, preferring: login) {
+                    try await $0.pullRequestPage(of: source.fullName, closed: isClosed, after: cursor)
+                }.value)
+            } catch {
+                result = .failure(error)
+            }
+            guard let self, self.generation == generation else { return }
+            moreTask = nil
+            isReadingMore = false
+            switch result {
+            case .success(let page):
+                if isClosed {
+                    closed = cursor == nil ? page : closed?.appending(page)
+                } else if let list, list.open.next == cursor {
+                    // (A refresh in between brought other pages: this one's place is gone.)
+                    self.list?.open = list.open.appending(page)
+                }
+            case .failure(let error):
+                if let problem = error as? HostingProblem { self.problem = problem }
+            }
+            // Closed was chosen while another page was being read.
+            readClosedIfShown()
+        }
+    }
+
+    // MARK: What shows
+
+    /// Open ones that are known: the page, and yours and the ones waiting on you beyond it.
+    private var known: [PullRequest] { list.map { $0.open.items + $0.beyond } ?? [] }
+
+    func pullRequest(_ number: Int) -> PullRequest? {
+        known.first { $0.number == number } ?? closed?.items.first { $0.number == number }
+    }
+
+    private func passes(_ pull: PullRequest, _ filter: Filter) -> Bool {
+        switch filter {
+        case .all: true
+        case .mine: pull.isYours
+        case .review: pull.waitsOnYou
+        }
+    }
+
+    /// The sidebar's rows, newest first, so they keep their places while others are updated. `text`: the sidebar's filter,
+    /// which looks through all of them.
+    func openRows(matching text: String = "") -> [PullRequest] {
+        guard let list else { return [] }
+        let rows = text.isEmpty ? (filter == .all ? list.open.items : known.filter { passes($0, filter) }) : known.filter { $0.matches(text) }
+        return rows.sorted { $0.number > $1.number }
+    }
+
+    /// The list's rows.
+    var rows: [PullRequest] {
+        guard let list else { return [] }
+        let from = showsClosed ? closed?.items ?? [] : filter == .all ? list.open.items : known
+        return from.filter { passes($0, filter) && $0.matches(query) }
+            .sorted { oldestFirst ? ($0.updated, $0.number) < ($1.updated, $1.number) : ($0.updated, $0.number) > ($1.updated, $1.number) }
+    }
+
+    /// The closed ones that show below "No open pull requests", the last closed first.
+    var recentlyClosed: [PullRequest] {
+        (closed?.items ?? []).sorted { ($0.ended ?? $0.updated) > ($1.ended ?? $1.updated) }
+    }
+
+    /// How many a filter shows. `nil`: not known before every closed one is read.
+    func count(_ filter: Filter, closed isClosed: Bool = false) -> Int? {
+        guard let list else { return nil }
+        guard isClosed else { return filter == .all ? list.open.total : known.count { passes($0, filter) } }
+        switch filter {
+        case .all: return list.closedTotal
+        case .review: return 0
+        case .mine: return closed.flatMap { $0.next == nil ? $0.items.count { $0.isYours } : nil }
+        }
+    }
+
+    // MARK: Branches
+
+    /// The open pull request of the checked-out branch.
+    var current: PullRequest? { repository?.currentBranch.flatMap(pullRequest(ofBranch:)) }
+
+    /// The open pull request a local branch belongs to: the one from the branch it tracks on GitHub, or from the branch
+    /// with its name when it tracks none.
+    func pullRequest(ofBranch name: String) -> PullRequest? {
+        guard let repository, let source, let list else { return nil }
+        // (The owner as GitHub has it: a repository that moved keeps its old address in the remote.)
+        var owner = list.repository.split(separator: "/").first.map(String.init) ?? source.owner, branch = name
+        if let upstream = repository.refs.localBranch(named: name)?.upstream,
+           let remote = repository.remotes.filter({ upstream.hasPrefix($0.name + "/") }).max(by: { $0.name.count < $1.name.count }) {
+            guard let place = RemoteURL(remote.fetchURL).flatMap({ GitHubRepositoryName($0, servers: [source.host]) }), place.host == source.host else { return nil }
+            if !place.isSame(as: source) { owner = place.owner }
+            branch = String(upstream.dropFirst(remote.name.count + 1))
+        }
+        return known.first { $0.headBranch == branch && ($0.headOwner ?? "").caseInsensitiveCompare(owner) == .orderedSame }
+    }
+
+    /// Counts what the checked-out branch has and GitHub's default branch doesn't, for the page without open pull requests.
+    /// (Also after each refresh of the repository: a commit, a fetch.)
+    func updateUnmerged() {
+        guard let repository, let git = repository.repository, let source, repository.screen == .pullRequests, list?.open.total == 0,
+              let base = list?.defaultBranch, let branch = repository.currentBranch, branch != base, let head = repository.status.headID,
+              let remote = repository.remotes.first(where: { remote in
+                  RemoteURL(remote.fetchURL).flatMap { GitHubRepositoryName($0, servers: [source.host]) }?.isSame(as: source) == true
+              }), let baseTip = repository.refs.remoteBranch(named: "\(remote.name)/\(base)")?.target else {
+            if unmerged != nil { unmerged = nil }
+            return
+        }
+        if let unmerged, unmerged.branch == branch, unmerged.head == head, unmerged.base == base, unmerged.baseTip == baseTip { return }
+        unmergedTask?.cancel()
+        unmergedTask = Task { [weak self] in
+            let count = await GitCommandTrigger.$current.withValue(.background("Pull requests")) {
+                await git.countCommits(from: baseTip, to: head)
+            }
+            guard let self, !Task.isCancelled else { return }
+            unmerged = Unmerged(branch: branch, head: head, base: base, baseTip: baseTip, count: count)
+        }
+    }
+
+    // MARK: Actions
+
+    /// Shows the list in the center.
+    func showList() {
+        guard let repository, source != nil else { return }
+        repository.review = nil
+        repository.clearPicks()
+        repository.screen = .pullRequests
+    }
+
+    /// The list came to the center.
+    func listShown() {
+        refresh(olderThan: Self.freshFor)
+        readClosedIfShown()
+        updateUnmerged()
+    }
+
+    /// A pull request's page on GitHub.
+    func open(_ pull: PullRequest) {
+        openPage(pull.page)
+    }
+
+    func openPage(_ page: URL?) {
+        // The address came from the server: a web page, whatever else it may say.
+        guard let page, page.scheme == "https" || page.scheme == "http" else { return }
+        OpenIn.openLink(page)
+    }
+
+    func signedIn(_ account: HostingAccount) {
+        var accounts = HostingAccount.all
+        accounts.removeAll { $0.id == account.id }
+        accounts.append(account)
+        // Every open repository hears of it (`AppModel.observeSettings`).
+        HostingAccount.all = accounts
+    }
+
+    func close() {
+        timer?.cancel()
+        startOver()
+    }
+}

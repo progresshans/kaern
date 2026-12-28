@@ -4,6 +4,19 @@ What changed in each version of Kaern. A version's section is what its update wi
 
 ## [Unreleased]
 
+### New
+
+- Pull requests: a repository on GitHub has a Pull Requests section in the sidebar, with All, Mine, and Review for the
+  ones waiting on your review. Each says where it stands by its color: something failed, it waits, or nothing is in its
+  way. The one from the branch you're on has a ✓.
+- All Pull Requests (also View › Pull Requests) opens the list, as wide as the window: how each one's checks and reviews
+  went, who reviews, the branches and the last update, open ones or closed ones, with a filter for number, title, author
+  and branch. With nothing open it says what your branch has for a new one, and shows the ones closed last.
+- They're read with your GitHub sign-in (Settings › Accounts, or Sign In… in the section), again when you come back to
+  Kaern, after a push, and every few minutes. The last list stays on your Mac, so it's there at once and without a
+  connection, and signing out removes it. With a fork and its original among the remotes (`upstream`), the original's
+  pull requests show, and a menu by the repository's name in the list switches to the fork's own.
+
 ## [1.0.2] - 2026-12-02
 
 Open in your editor, an agent or a terminal, colored code in diffs, ssh's questions in a window, deleting tags and

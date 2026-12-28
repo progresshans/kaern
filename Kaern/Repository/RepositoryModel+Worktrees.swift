@@ -128,6 +128,7 @@ extension RepositoryModel {
         }
         clearPicks()
         review = nil
+        leavePullRequests()
         selectedWorktree = worktree.path
         Task { await loadWorktreeDetails(worktree.path) }
     }

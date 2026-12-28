@@ -126,6 +126,8 @@ struct MainToolbar: View {
                     // A narrow window opens the panel over the graph instead.
                     if tier >= .panelOverlay, !window.isFocused { window.overlayPanelOpen.toggle() } else { window.toggleDetails() }
                 }
+                // The list of pull requests is as wide as both.
+                .disabled(repository.screen == .pullRequests)
             }
             if foldsMake {
                 ToolbarGroupSeparator()

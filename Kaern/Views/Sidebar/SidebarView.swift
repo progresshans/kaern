@@ -41,6 +41,7 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 0) {
                 localSection(column)
                 remoteSection(column)
+                pullRequestSection(column)
                 tagSection(column)
                 stashSection(column)
                 worktreeSection(column)
@@ -75,18 +76,17 @@ struct SidebarView: View {
 
     // MARK: Heights
 
-    /// The sections shown (Submodules only in a repository that has some).
-    private var shownSections: [SidebarSection] {
-        SidebarSection.allCases.filter { $0 != .submodules || !repository.submoduleItems.isEmpty }
-    }
+    private var shownSections: [SidebarSection] { repository.sidebarSections }
 
     /// The open sections' heights, each scrolling on its own under its header.
     private var column: StackedColumn {
         let shown = shownSections
         let open = shown.filter(isOpen)
         let room = columnHeight - SidebarMetric.columnTop - SidebarMetric.columnBottom - CGFloat(shown.count) * SidebarMetric.sectionChrome
+            - (open.contains(.pullRequests) ? pullRequestPins.height : 0)
         let column = StackedColumn(ids: open.map(\.rawValue), items: open.map { section in
-            StackedLists.Item(content: repository.sidebar.contentHeights[section] ?? 0, row: KMetric.sidebarRow,
+            StackedLists.Item(content: repository.sidebar.contentHeights[section] ?? 0,
+                              row: section == .pullRequests ? SidebarMetric.pullRequestRow : KMetric.sidebarRow,
                               weight: weights.weight(section.rawValue))
         }, room: room)
         #if DEBUG
@@ -336,6 +336,77 @@ struct SidebarView: View {
         return url.host
     }
 
+    // MARK: Pull requests
+
+    /// What stays in view while the pull requests scroll: All · Mine · Review above them, and the way to the list below.
+    private struct PullRequestPins {
+        let segments: Bool
+        let link: Bool
+
+        var height: CGFloat { (segments ? z(2) + z(26) + z(6) : 0) + (link ? KMetric.sidebarRow : 0) }
+    }
+
+    private var pullRequestPins: PullRequestPins {
+        let isListed = repository.pullRequests.stage == .ready && filter.isEmpty
+        return PullRequestPins(segments: isListed && repository.pullRequests.count(.all) != 0, link: isListed)
+    }
+
+    /// The open pull requests between their pins. Without a list (not signed in, or GitHub said no): why, in a sentence
+    /// with a button. Nothing for a repository that isn't on GitHub.
+    @ViewBuilder
+    private func pullRequestSection(_ column: StackedColumn) -> some View {
+        let pulls = repository.pullRequests
+        if let source = pulls.source {
+            let tile = SidebarSection.pullRequests.tile
+            let pins = pullRequestPins
+            SidebarSectionView(
+                title: SidebarSection.pullRequests.title, tile: tile.icon, tileSize: tile.size, color: tile.color,
+                count: pulls.count(.all), isOpen: isOpen(.pullRequests), place: place(.pullRequests, column),
+                toggle: { toggle(.pullRequests) },
+                above: pins.segments ? AnyView(PullRequestSegments(pulls: pulls, fills: true).padding(.top, z(2)).padding(.bottom, z(6))) : nil,
+                below: pins.link ? AnyView(allPullRequests(pulls)) : nil
+            ) {
+                switch pulls.stage {
+                case .signedOut, .refused:
+                    if filter.isEmpty, let notice = PullRequestNotice(pulls: pulls, source: source) {
+                        PullRequestNoticeBox(notice: notice)
+                    }
+                case .waiting:
+                    SidebarRow(title: "Loading…", flat: true, isPlaceholder: true)
+                case .ready:
+                    pullRequestRows(pulls)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pullRequestRows(_ pulls: PullRequestsModel) -> some View {
+        let rows = pulls.openRows(matching: filter)
+        let current = pulls.current?.number
+        ForEach(rows) { pull in
+            SidebarRow(icon: pull.standing.icon, iconSize: 12, iconColor: pull.standing.color, titleSize: 12.5, title: pull.title,
+                       subtitle: "#\(pull.number) · \(pull.authorTitle)",
+                       chip: PullRequestChip(pull), trailingCheck: pull.number == current)
+                .help(pull.tooltip)
+                .onTapGesture { pulls.open(pull) }
+                .contextTarget(.pullRequest(pull.number), ring: ContextRing(radius: z(6), inset: 0))
+                .accessibilityAddTraits(.isButton)
+        }
+        if rows.isEmpty, filter.isEmpty {
+            SidebarRow(title: pulls.count(.all) == 0 ? "No open pull requests"
+                       : pulls.filter == .mine ? "None of the open ones are yours" : "Nothing is waiting on your review",
+                       flat: true, isPlaceholder: true)
+        }
+    }
+
+    /// The way to the list; lit while it shows.
+    private func allPullRequests(_ pulls: PullRequestsModel) -> some View {
+        SidebarRow(title: "All Pull Requests", flat: true, isCurrent: repository.screen == .pullRequests, isLink: true)
+            .onTapGesture { pulls.showList() }
+            .accessibilityAddTraits(.isButton)
+    }
+
     // MARK: Tags
 
     private func tagSection(_ column: StackedColumn) -> some View {
@@ -436,6 +507,7 @@ struct SidebarView: View {
     private var matchCount: Int {
         repository.refs.localBranches.count { matches($0.name) }
             + repository.refs.remoteBranches.count { matches($0.name) }
+            + (filter.isEmpty ? 0 : repository.pullRequests.openRows(matching: filter).count)
             + repository.tags.count { matches($0.name) }
             + repository.stashes.count { matches($0.message) }
             + repository.worktrees.count { !$0.isBare && (matches($0.name) || matches($0.branch ?? "")) }
@@ -620,6 +692,8 @@ private enum SidebarMetric {
     static var columnBottom: CGFloat { z(4) }
     /// What a section takes besides its rows: its header and the space above and below.
     static var sectionChrome: CGFloat { z(4) + z(32) + z(6) }
+    /// A pull request's row: its title over its number and author.
+    static var pullRequestRow: CGFloat { z(42) }
     /// The sidebar's sides: the headers and rows sit this far in.
     static var inset: CGFloat { z(8) }
 }
@@ -643,11 +717,15 @@ private struct SidebarSectionView<Rows: View>: View {
     let tile: SVGIcon
     let tileSize: CGFloat
     let color: Color
-    let count: Int
+    /// `nil`: not known, and no pill.
+    let count: Int?
     let isOpen: Bool
     var isFirst = false
     let place: SectionPlace
     let toggle: () -> Void
+    /// What stays in view above and below the rows while they scroll.
+    var above: AnyView?
+    var below: AnyView?
     @ViewBuilder var rows: Rows
 
     @State private var hovering = false
@@ -664,13 +742,15 @@ private struct SidebarSectionView<Rows: View>: View {
                         .font(KFont.body650)
                         .foregroundStyle(K.label)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(count)")
-                        .font(KFont.weighted(11, 0.35))
-                        .monospacedDigit()
-                        .foregroundStyle(K.label2)
-                        .padding(.horizontal, z(6))
-                        .frame(minWidth: z(20), minHeight: z(18))
-                        .background(Capsule().fill(K.chip2))
+                    if let count {
+                        Text("\(count)")
+                            .font(KFont.weighted(11, 0.35))
+                            .monospacedDigit()
+                            .foregroundStyle(K.label2)
+                            .padding(.horizontal, z(6))
+                            .frame(minWidth: z(20), minHeight: z(18))
+                            .background(Capsule().fill(K.chip2))
+                    }
                     Icon(Icons.chevronDown, size: 10)
                         .foregroundStyle(K.label2)
                         .rotationEffect(.degrees(isOpen ? 0 : -90))
@@ -683,10 +763,11 @@ private struct SidebarSectionView<Rows: View>: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .accessibilityLabel("\(title), \(count)")
+            .accessibilityLabel(title + (count.map { ", \($0)" } ?? ""))
             .accessibilityValue(isOpen ? "expanded" : "collapsed")
             .padding(.horizontal, SidebarMetric.inset)
             if isOpen {
+                above.padding(.horizontal, SidebarMetric.inset)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         rows
@@ -699,6 +780,7 @@ private struct SidebarSectionView<Rows: View>: View {
                 .frame(height: place.height)
                 .contextClip()
                 .debugStackFrame("\(place.scope) sidebar \(title)")
+                below.padding(.horizontal, SidebarMetric.inset)
             }
         }
         .padding(.top, z(4))
@@ -713,7 +795,9 @@ private struct SidebarSectionView<Rows: View>: View {
 /// A sidebar row (`.si`): 28 pt (42 with a second line), 6 pt hover plate.
 private struct SidebarRow: View {
     var icon: SVGIcon?
+    var iconSize: CGFloat = 13
     var iconColor: Color = K.label2
+    var titleSize: CGFloat = 13
     /// A disclosure chevron in the icon column instead of an icon (remotes).
     var chevron: Bool?
     let title: String
@@ -730,6 +814,8 @@ private struct SidebarRow: View {
     var subtitle: String?
     var ahead = 0
     var behind = 0
+    /// What a pull request is besides open: Review, Draft, Fork.
+    var chip: PullRequestChip?
     var trailingCheck = false
     /// `.wtin`: a mark at the end (a branch checked out in another worktree).
     var trailingIcon: SVGIcon?
@@ -760,8 +846,9 @@ private struct SidebarRow: View {
                     .padding(.leading, SidebarMetric.iconLeading + indent)
                     .padding(.trailing, SidebarMetric.gap)
             } else if let icon {
-                Icon(icon, size: 13)
+                Icon(icon, size: iconSize)
                     .foregroundStyle(iconColor)
+                    .frame(width: z(13))
                     .padding(.leading, SidebarMetric.iconLeading + indent)
                     .padding(.trailing, SidebarMetric.gap)
             } else {
@@ -792,6 +879,7 @@ private struct SidebarRow: View {
                 }
                 if ahead > 0 { Pill(text: "↑\(ahead)", fill: K.accentSoft, color: K.accentText) }
                 if behind > 0 { Pill(text: "↓\(behind)", fill: K.modBg, color: K.mod) }
+                chip
                 if let trailingIcon {
                     Icon(trailingIcon, size: 12).foregroundStyle(K.accentText)
                 }
@@ -895,7 +983,7 @@ private struct SidebarRow: View {
         if isLink { return .system(size: z(12), weight: .semibold) }
         if isCurrent { return KFont.body650 }
         if strong { return .system(size: z(13), weight: .semibold) }
-        return .system(size: z(13))
+        return .system(size: z(titleSize))
     }
 
     private var color: Color {

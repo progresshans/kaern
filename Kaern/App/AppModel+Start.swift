@@ -248,7 +248,7 @@ extension AppModel {
             guard let token = await runner.credential(host: account.host, username: account.login) else {
                 throw HostingError(status: 401, message: "Kaern couldn’t read the token for \(account.login). Sign in again in Settings › Accounts.")
             }
-            let client = GitHubClient(baseURL: GitHubClient.apiURL(for: account.host), token: token)
+            let client = GitHubClient(baseURL: GitHubAccess.apiURL(for: account.host), token: token)
             let created = try await client.createRepository(name: name, isPrivate: isPrivate)
             try await GitCommandTrigger.$current.withValue(GitCommandTrigger("Publish to GitHub")) {
                 try await repository.addRemote("origin", url: account.clonesWithSSH ? created.sshURL : created.httpsURL)

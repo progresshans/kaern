@@ -113,10 +113,18 @@ final class AutoFetcher {
         }
     }
 
+    #if DEBUG
+    /// The debug driver's `pulls online on|off`: as if the network came back or went.
+    func debugSetOnline(_ online: Bool) { setOnline(online) }
+    #endif
+
     private func setOnline(_ online: Bool) {
         guard online != isOnline else { return }
         isOnline = online
         offlineSince = online ? nil : .now
+        if online {
+            for model in AppModel.shared.openRepositories { model.pullRequests.cameOnline() }
+        }
         // Back online: catch up a little later.
         if online, AppSettings.autoFetch {
             Task {

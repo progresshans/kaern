@@ -110,15 +110,22 @@ final class AppModel {
                 if key == SettingsKey.watchFiles {
                     for model in self.repositories.values { model.updateWatching() }
                 }
+                if key == SettingsKey.accounts {
+                    PullRequestStore.keepOnlySignedIn()
+                    for model in self.repositories.values { model.pullRequests.accountsChanged() }
+                }
             }
         }
-        // Without the file watcher (Settings › Advanced), coming back to Kaern refreshes.
+        // Coming back to Kaern refreshes the pull requests, and without the file watcher (Settings › Advanced) the rest.
         center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 // An editor or a terminal may have been installed or removed meanwhile (OpenIn).
                 OpenIn.refresh()
-                guard let self, !AppSettings.watchesFiles else { return }
-                for model in self.repositories.values where model.isVisible { model.refreshAfterActivation() }
+                guard let self else { return }
+                for model in self.repositories.values where model.isVisible {
+                    model.pullRequests.appBecameActive()
+                    if !AppSettings.watchesFiles { model.refreshAfterActivation() }
+                }
             }
         }
     }

@@ -78,6 +78,13 @@ enum Formatters {
         return String(localized: "on \(shortDate(date, now: now))")
     }
 
+    /// A list's column of last updates: "Just now", "40 min ago", "3 hours ago", "Yesterday", "5 days ago", "Sep 28".
+    static func updated(_ date: Date, now: Date = .now) -> String {
+        if now.timeIntervalSince(date) >= 30 * 86_400 { return shortDate(date, now: now) }
+        let text = shortRelative(date, now: now)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
     /// "today at 6:12 PM", "Yesterday at 9:02 AM", "Sep 26 at 4:10 PM".
     static func closedAt(_ date: Date, now: Date = .now) -> String {
         let calendar = Calendar.current

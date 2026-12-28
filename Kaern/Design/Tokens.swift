@@ -53,6 +53,10 @@ nonisolated enum K {
     static let warn = dynamic(0xd97706, 0xff9f0a)
     static let err = dynamic(0xe5372b, 0xff453a)
     static let badge = dynamic(0xff3b30, 0xff453a)
+    /// A merged pull request.
+    static let merged = dynamic(0x8250df, 0xa371f7)
+    /// The plate of a segmented control that is as wide as its column.
+    static let segments = dynamic(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08))
 
     // MARK: Git LFS and submodules (ScreenMarks `.lfsb`, `.st-S`)
     static let lfs = dynamic(0x6a3ed6, 0xb79cff)

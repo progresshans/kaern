@@ -165,7 +165,7 @@ final class CloneModel {
             do {
                 let list: [HostedRepository]
                 if kind == .github {
-                    list = try await GitHubClient(baseURL: GitHubClient.apiURL(for: account.host), token: token).repositories()
+                    list = try await GitHubClient(baseURL: GitHubAccess.apiURL(for: account.host), token: token).repositories()
                 } else {
                     list = try await GitLabClient.projects(host: account.host, token: token)
                 }

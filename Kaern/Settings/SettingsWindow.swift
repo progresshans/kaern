@@ -478,7 +478,7 @@ private struct AccountsPane: View {
                     details(account)
                 } else {
                     Text(accounts.isEmpty
-                         ? "Sign in to GitHub or GitLab so Kaern can fetch and push over HTTPS and show who made each commit."
+                         ? "Sign in to GitHub or GitLab so Kaern can fetch and push over HTTPS. With GitHub it shows your repositories’ pull requests too."
                          : "Choose an account.")
                         .font(.system(size: z(12.5)))
                         .foregroundStyle(K.label2)
@@ -761,7 +761,7 @@ struct SignInSheet: View {
         if let failure { return failure }
         return server == "gitlab.com"
             ? "Use a token with the read_api, read_repository and write_repository scopes."
-            : "Use a token with the repo scope (classic) or Contents read and write (fine-grained)."
+            : "Use a token with the repo scope (classic), or with Contents and Pull requests read and write (fine-grained)."
     }
 
     private var tokenPage: URL? {
@@ -783,7 +783,7 @@ struct SignInSheet: View {
             do {
                 let user = isGitLab
                     ? try await GitLabClient.user(host: host, token: secret)
-                    : try await GitHubClient(baseURL: GitHubClient.apiURL(for: host), token: secret).user()
+                    : try await GitHubClient(baseURL: GitHubAccess.apiURL(for: host), token: secret).user()
                 // Cancelled while the server answered: no token in the Keychain, no account.
                 try Task.checkCancellation()
                 try await runner.approveCredential(host: host, username: user.login, secret: secret)

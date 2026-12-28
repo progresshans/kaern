@@ -233,14 +233,19 @@ enum MainMenu {
             window?.toggleSidebar()
         })
         menu.addItem(MenuAction.item("Show Details", key: "i", modifiers: [.option, .command],
-                                    enabled: { window?.activeTab != nil },
+                                    enabled: { window?.activeTab != nil && repository?.screen != .pullRequests },
                                     checked: { window?.showsDetails == true && window?.isFocused == false }) {
             window?.toggleDetails()
         })
         menu.addItem(.separator())
         menu.addItem(MenuAction.item("Graph", enabled: { repository?.isReady == true },
-                                    checked: { repository?.isReady == true && repository?.review == nil }) {
+                                    checked: { repository?.isReady == true && repository?.review == nil && repository?.screen != .pullRequests }) {
             repository?.review = nil
+            repository?.leavePullRequests()
+        })
+        menu.addItem(MenuAction.item("Pull Requests", enabled: { repository?.isReady == true && repository?.pullRequests.source != nil },
+                                    checked: { repository?.screen == .pullRequests }) {
+            repository?.pullRequests.showList()
         })
         menu.addItem(MenuAction.item("Review", key: "r", modifiers: [.option, .command],
                                     enabled: { repository?.isReady == true && (repository?.canReview == true || repository?.review != nil) },

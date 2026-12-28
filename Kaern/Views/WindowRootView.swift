@@ -199,7 +199,9 @@ struct RepositoryScreen: View {
         let showsSidebar = window.showsSidebar && !window.isFocused && repository.hasContent
         let sidebarRail = showsSidebar && tier >= .sidebarRail
         let panelOverlay = tier >= .panelOverlay
+        // The list of pull requests takes the panel's place too.
         let showsDetails = (panelOverlay ? window.overlayPanelOpen : window.showsDetails) && !window.isFocused && repository.isReady
+            && repository.screen != .pullRequests
         // The sizes they were dragged to, fitted to the window.
         let sidebarSize = PaneSizes.size(storedSidebar, board: KMetric.sidebarWidth, in: PaneSizes.range(PaneSizes.sidebarMin, .infinity))
         let panelSize = PaneSizes.size(storedPanel, board: repository.screen == .conflicts ? ResolveConflictsPanel.width : KMetric.panelWidth,
@@ -389,6 +391,9 @@ struct RepositoryScreen: View {
         .animation(.easeOut(duration: 0.15), value: repository.hookRun != nil)
         .onChange(of: tier >= .sidebarRail) { _, folded in if !folded { window.sidebarFlyout = nil } }
         .onChange(of: panelOverlay) { _, overlay in if !overlay { window.overlayPanelOpen = false } }
+        // Opened from the sidebar over the center (a narrow window): that goes, and the list shows.
+        .onChange(of: repository.screen) { _, screen in if screen == .pullRequests { window.sidebarFlyout = nil } }
+        .modifier(PullRequestSignIn(pulls: repository.pullRequests))
         .alert(item: $repository.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
@@ -407,6 +412,7 @@ struct RepositoryScreen: View {
         case .conflicts: ResolveConflictsPanel(repository: repository)
         case .stash: StashPanel(repository: repository)
         case .explore: ExplorePanel(repository: repository)
+        case .pullRequests: EmptyView()
         case nil: DetailsPanel(repository: repository)
         }
     }
@@ -421,6 +427,8 @@ struct RepositoryScreen: View {
                 StashView(repository: repository)
             } else if repository.screen == .explore {
                 ExploreView(repository: repository)
+            } else if repository.screen == .pullRequests {
+                PullRequestListView(repository: repository)
             } else if repository.review != nil {
                 ReviewView(repository: repository)
             } else {

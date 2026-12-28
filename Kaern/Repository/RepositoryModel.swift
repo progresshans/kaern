@@ -49,6 +49,14 @@ enum RepositoryActivity: Equatable {
         }
     }
 
+    /// It may have changed something on the remote.
+    var mayPush: Bool {
+        switch self {
+        case .pushing, .network: true
+        default: false
+        }
+    }
+
     /// Network activity shows the ring in the tab.
     var isNetwork: Bool {
         switch self {
@@ -65,7 +73,7 @@ enum HistorySelection: Hashable {
 }
 
 enum SidebarSection: String, CaseIterable, Hashable {
-    case local, remote, tags, stashes, worktrees, submodules
+    case local, remote, pullRequests, tags, stashes, worktrees, submodules
 }
 
 /// Sidebar state kept per repository, so it survives tab switches.
@@ -233,7 +241,11 @@ final class RepositoryModel: Identifiable {
     /// the count): then the next refresh reads them again.
     @ObservationIgnored var worktreeCountsReadFor: [String]?
     @ObservationIgnored var worktreeCountsAreStale = true
-    private(set) var remotes: [RemoteInfo] = []
+    private(set) var remotes: [RemoteInfo] = [] {
+        didSet { if remotes != oldValue { pullRequests.updateSource() } }
+    }
+    /// The pull requests of the GitHub repository the remotes name.
+    @ObservationIgnored private(set) lazy var pullRequests = PullRequestsModel(repository: self)
     private(set) var operation: OperationState?
     private(set) var lastFetch: Date?
     /// Line counts of the working copy's changes, staged and unstaged apart.
@@ -360,6 +372,7 @@ final class RepositoryModel: Identifiable {
         didSet {
             guard screen != oldValue else { return }
             if case .stash(let id) = screen { loadStashDetails(id) } else { stashTask?.cancel() }
+            if screen == .pullRequests { pullRequests.listShown() }
         }
     }
     /// The conflict editor's files, picks and message.
@@ -513,7 +526,7 @@ final class RepositoryModel: Identifiable {
     /// no running command gives it away.
     var debugIsBusy: Bool {
         activity != nil || phase == .opening || phase == .loading || refreshTask != nil || isReloadingHistory || isLoadingMoreHistory
-            || ignoreChecks > 0 || worktreeReadTask != nil
+            || ignoreChecks > 0 || worktreeReadTask != nil || pullRequests.isBusy
             || (loadingStash != nil && stashTask?.isCancelled == false)
             || (loadingComparison != nil && compareTask?.isCancelled == false)
     }
@@ -586,6 +599,16 @@ final class RepositoryModel: Identifiable {
     /// Whether there's a repository to show (not a missing folder or an unreadable one).
     var hasContent: Bool { !isFailedOrMissing }
     var isReady: Bool { phase == .ready }
+    /// The sidebar's sections: Pull Requests for a repository on GitHub, Submodules where there are some.
+    var sidebarSections: [SidebarSection] {
+        SidebarSection.allCases.filter { section in
+            switch section {
+            case .pullRequests: pullRequests.source != nil
+            case .submodules: !submoduleItems.isEmpty
+            default: true
+            }
+        }
+    }
     var changeCount: Int { status.entries.count }
     var stagedCount: Int { status.stagedCount }
 
@@ -819,6 +842,7 @@ final class RepositoryModel: Identifiable {
 
     private func visibilityChanged() {
         updateWorktreeWatching()
+        pullRequests.visibilityChanged()
         guard isVisible else {
             // A tab in the background lets go of its git log; scrolling later starts a new one.
             historyStream?.cancel()
@@ -968,6 +992,7 @@ final class RepositoryModel: Identifiable {
         // conclude from it waits here.
         await debugHold(.decide)
         #endif
+        pullRequests.updateUnmerged()
         if made == ownChanges {
             screenStateChanged()
         } else {
@@ -1528,6 +1553,7 @@ final class RepositoryModel: Identifiable {
                     }
                 }
                 onSuccess?()
+                if activity.isNetwork { pullRequests.remoteChanged(pushed: activity.mayPush) }
                 center.finish(taskID, result: toast?.id != toastBefore ? toast?.message : nil)
             } catch is CancellationError {
                 // Stopped on purpose.
@@ -1690,6 +1716,7 @@ final class RepositoryModel: Identifiable {
         detailsTask?.cancel()
         diffTask?.cancel()
         searchTask?.cancel()
+        pullRequests.close()
     }
 }
 

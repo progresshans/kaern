@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         QuickLookCopies.removeOld()
         VersionCopies.removeOld()
         TerminalCommands.removeOld()
+        PullRequestStore.keepOnlySignedIn()
         // Release builds only (UpdateController.isAvailable).
         UpdateController.shared.start()
     }

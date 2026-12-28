@@ -52,6 +52,8 @@ nonisolated enum SettingsKey {
     static let openCustom = "KaernOpenCustom"
     // Accounts
     static let accounts = "KaernAccounts"
+    /// Whose pull requests a folder shows ("owner/name" by path), where its remotes name more than one GitHub repository.
+    static let pullRequestSources = "KaernPullRequestSources"
     // Diff
     static let diffContext = "KaernDiffContext"
     static let diffWords = "KaernDiffWords"

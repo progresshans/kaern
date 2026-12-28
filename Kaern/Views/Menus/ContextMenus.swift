@@ -18,6 +18,8 @@ enum ContextTarget: Hashable {
     case blame(String)
     /// A working tree in the sidebar's Worktrees (its folder).
     case worktree(String)
+    /// A pull request by its number.
+    case pullRequest(Int)
 }
 
 /// Where the rows that have context menus are, in one window. Rows report their frames with
@@ -184,6 +186,7 @@ enum ContextMenus {
         case .commitFile(let path, let commit): menu = commitFileMenu(path, commit: commit, repository)
         case .blame(let id): menu = blameMenu(id, repository)
         case .worktree(let path): menu = worktreeMenu(path, repository)
+        case .pullRequest(let number): menu = pullRequestMenu(number, repository)
         }
         return menu.map(fitHeader)
     }
@@ -327,6 +330,21 @@ enum ContextMenus {
             if let page { NSWorkspace.shared.open(page) }
         })
         menu.addItem(item("Copy Branch Name") { r.copy(name, toast: "Copied \(name)") })
+        return menu
+    }
+
+    // MARK: Pull request
+
+    static func pullRequestMenu(_ number: Int, _ r: RepositoryModel) -> NSMenu? {
+        let pulls = r.pullRequests
+        guard let pull = pulls.pullRequest(number) else { return nil }
+        let menu = NSMenu(title: pull.title)
+        menu.autoenablesItems = false
+        menu.addItem(header(pull.title, "#\(number) · \(pull.authorTitle) · \(pull.headLabel) → \(pull.baseBranch)"))
+        menu.addItem(item("Open on GitHub") { pulls.open(pull) })
+        menu.addItem(.separator())
+        menu.addItem(item("Copy Link") { r.copy(pull.page.absoluteString, toast: "Copied the link to #\(number)") })
+        menu.addItem(item("Copy Branch Name") { r.copy(pull.headBranch, toast: "Copied \(pull.headBranch)") })
         return menu
     }
 
