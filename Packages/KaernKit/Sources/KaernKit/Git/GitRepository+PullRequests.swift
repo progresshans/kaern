@@ -28,9 +28,78 @@ extension GitRepository {
         }
     }
 
-    /// Fetches a pull request's head (`refs/pull/<n>/head`, which works for forks too, without
-    /// adding a remote) into `branch`.
-    public func fetchPullRequest(_ number: Int, from remote: String, into branch: String) async throws {
-        try await git(["fetch", remote, "+refs/pull/\(number)/head:refs/heads/\(branch)"])
+}
+
+// MARK: - Branches of pull requests
+
+/// What a local branch follows, as its configuration has it.
+public struct BranchFollowing: Sendable, Hashable {
+    /// A remote's name, or an address (a fork that isn't among the remotes).
+    public var remote: String
+    /// `refs/heads/feature/x`, or `refs/pull/15/head`.
+    public var ref: String
+
+    public init(remote: String, ref: String) {
+        self.remote = remote
+        self.ref = ref
+    }
+
+    /// The branch's name there.
+    public var branch: String? { ref.hasPrefix("refs/heads/") ? String(ref.dropFirst("refs/heads/".count)) : nil }
+
+    /// It follows a pull request: `refs/pull/15/head`.
+    public var pullRequest: Int? {
+        let parts = ref.split(separator: "/")
+        return parts.count == 4 && parts[0] == "refs" && parts[1] == "pull" && parts[3] == "head" ? Int(parts[2]) : nil
+    }
+}
+
+extension GitRepository {
+    /// What each local branch follows. (The list of refs says it only for a branch that has a remote-tracking one: not for one
+    /// that follows a pull request from a fork.)
+    public func branchFollowings() async -> [String: BranchFollowing] {
+        guard let output = try? await git(["config", "-z", "--get-regexp", #"^branch\..*\.(remote|merge)$"#]) else { return [:] }
+        var remotes: [String: String] = [:], refs: [String: String] = [:]
+        for entry in output.text.split(separator: "\0") {
+            guard let end = entry.firstIndex(of: "\n") else { continue }
+            let key = entry[..<end].dropFirst("branch.".count), value = String(entry[entry.index(after: end)...])
+            if key.hasSuffix(".remote") { remotes[String(key.dropLast(".remote".count))] = value }
+            if key.hasSuffix(".merge") { refs[String(key.dropLast(".merge".count))] = value }
+        }
+        return refs.reduce(into: [:]) { result, entry in
+            if let remote = remotes[entry.key] { result[entry.key] = BranchFollowing(remote: remote, ref: entry.value) }
+        }
+    }
+
+    /// `branch` follows a pull request of `remote` from now on: `git pull` on it brings the pull request's new commits. (As for a
+    /// fork's: there's no branch of the remote to follow.)
+    public func follow(pullRequest number: Int, of remote: String, on branch: String) async throws {
+        try await git(["config", "branch.\(branch).remote", remote])
+        try await git(["config", "branch.\(branch).merge", "refs/pull/\(number)/head"])
+    }
+
+    /// Brings one branch of a remote up to date here (`refs/remotes/<remote>/<branch>`), and no other.
+    public func fetchBranch(_ branch: String, from remote: String, onProgress: (@Sendable (String) -> Void)? = nil) async throws {
+        try await git(["fetch", "--progress", "--no-tags", remote, "+refs/heads/\(branch):refs/remotes/\(remote)/\(branch)"], onProgress: onProgress)
+    }
+
+    /// A branch or a tag has `commit`, here or on a remote as it was fetched last.
+    public func isInRefs(_ commit: String) async -> Bool {
+        let output = try? await git(["for-each-ref", "--contains", commit, "--count=1", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"])
+        return output?.text.isEmpty == false
+    }
+
+    /// The files that conflict when one commit is merged into another, tried out without touching the working tree. `nil`: git
+    /// can't say (a commit that isn't here).
+    public func conflictingFiles(merging theirs: String, into ours: String) async -> [String]? {
+        guard let output = try? await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs], accepted: [0, 1]) else { return nil }
+        // The tree it would make, then the files.
+        return output.text.split(separator: "\0").dropFirst().map(String.init)
+    }
+
+    /// Moves the checked-out branch forward to `commit`, which has all of its commits. Uncommitted changes stay, unless
+    /// they're in files that change.
+    public func fastForward(to commit: String) async throws {
+        try await git(["merge", "--ff-only", commit])
     }
 }

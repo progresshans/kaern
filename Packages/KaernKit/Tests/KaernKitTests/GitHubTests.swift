@@ -325,7 +325,7 @@ struct GitHubTests {
         #expect(try await clone.missingCommits([]) == [])
     }
 
-    @Test func fetchesAPullRequestHeadWithoutAddingARemote() async throws {
+    @Test func checksOutAPullRequestFromAFork() async throws {
         let upstream = try await TestRepositories.make()
         defer { TestRepositories.remove(upstream) }
         try upstream.write("a\n", to: "a.txt")
@@ -338,10 +338,68 @@ struct GitHubTests {
 
         let clone = try await TestRepositories.make()
         defer { TestRepositories.remove(clone) }
+        try clone.write("mine\n", to: "mine.txt")
+        try await clone.commitAll("mine")
         try await clone.addRemote("origin", url: upstream.root.path(percentEncoded: false))
-        try await clone.fetchPullRequest(15, from: "origin", into: "pr/15-test")
-        #expect(await clone.resolve("refs/heads/pr/15-test") == head)
-        #expect(await clone.remoteInfos().map(\.name) == ["origin"])
+        try await clone.fetchCommits([head], from: "origin", refs: ["refs/pull/15/head"])
+        try await clone.createBranch("pr/15-b.c", startPoint: head, checkout: true)
+        try await clone.follow(pullRequest: 15, of: "origin", on: "pr/15-b.c")
+        #expect(await clone.branchFollowings() == ["pr/15-b.c": BranchFollowing(remote: "origin", ref: "refs/pull/15/head")])
+        #expect(BranchFollowing(remote: "origin", ref: "refs/pull/15/head").pullRequest == 15)
+
+        // The pull request got another commit: a plain `git pull` brings it.
+        try await upstream.git(["switch", "-q", "--detach", head])
+        try upstream.write("c\n", to: "c.txt")
+        let next = try await upstream.commitAll("more")
+        try await upstream.git(["update-ref", "refs/pull/15/head", next])
+        try await clone.git(["pull", "--ff-only"])
+        #expect(await clone.resolve("HEAD") == next)
+    }
+
+    @Test func knowsWhatBranchesFollow() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        #expect(await repository.branchFollowings().isEmpty)
+        try repository.write("a\n", to: "a.txt")
+        let first = try await repository.commitAll("first")
+        for (key, value) in [("branch.feature/x.y.remote", "origin"), ("branch.feature/x.y.merge", "refs/heads/feature/x.y"), ("branch.fix.remote", "https://github.com/sungho-lee/powerlens.git"),
+                             ("branch.fix.merge", "refs/heads/fix/markers"), ("branch.alone.remote", "origin"), ("branch.main.rebase", "true")] {
+            try await repository.git(["config", key, value])
+        }
+        let followings = await repository.branchFollowings()
+        #expect(Set(followings.keys) == ["feature/x.y", "fix"])
+        #expect(followings["feature/x.y"]?.branch == "feature/x.y" && followings["feature/x.y"]?.pullRequest == nil)
+        #expect(followings["fix"] == BranchFollowing(remote: "https://github.com/sungho-lee/powerlens.git", ref: "refs/heads/fix/markers"))
+
+        // One branch of a remote, and no other.
+        let clone = try await TestRepositories.make()
+        defer { TestRepositories.remove(clone) }
+        try await repository.git(["branch", "one"])
+        try await repository.git(["branch", "two"])
+        try await clone.addRemote("origin", url: repository.root.path(percentEncoded: false))
+        try await clone.fetchBranch("one", from: "origin")
+        #expect(try await clone.git(["for-each-ref", "--format=%(refname)"]).text == "refs/remotes/origin/one\n")
+        try await clone.createBranch("one", startPoint: "origin/one", checkout: true)
+        try repository.write("b\n", to: "b.txt")
+        let second = try await repository.commitAll("second")
+        try await repository.git(["branch", "-f", "one"])
+        try await clone.fetchBranch("one", from: "origin")
+        try await clone.fastForward(to: second)
+        #expect(await clone.resolve("refs/heads/one") == second && first != second)
+    }
+
+    @Test func findsThePullRequestsOfBranches() async throws {
+        let github = GitHubStandIn { name, variables in
+            #expect(name == "BranchPullRequests" && variables["b0"] as? String == "feature/x" && variables["b1"] as? String == "none" && variables["n0"] as? Int == 15)
+            return .init(body: """
+            {"data": {\(PullRequestJSON.viewer), "repository": {
+              "b0": {"nodes": [\(PullRequestJSON(number: 9, state: "MERGED").text)]}, "b1": {"nodes": []}, "n0": \(PullRequestJSON(number: 15).text), "n1": null}},
+             "errors": [{"type": "NOT_FOUND", "path": ["repository", "n1"], "message": "Could not resolve to a PullRequest with the number of 99."}]}
+            """)
+        }
+        let found = try await github.client().pullRequests(of: "progresshans/powerlens", from: ["feature/x", "none"], numbers: [15, 99])
+        #expect(found.map(\.number) == [9, 15] && found.map(\.state) == [.merged, .open])
+        #expect(try await github.client().pullRequests(of: "progresshans/powerlens", from: []).isEmpty)
     }
 }
 

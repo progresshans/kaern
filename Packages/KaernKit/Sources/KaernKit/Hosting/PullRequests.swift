@@ -356,6 +356,35 @@ extension GitHubClient {
         return found.pullRequests.page(viewer: answer.data.viewer.person, errors: answer.errors)
     }
 
+    /// The pull requests local branches belong to, open or merged: the last one from each of `branches` (names on GitHub, in the
+    /// repository itself or in a fork), and the ones with `numbers`. What there's none for isn't in the answer.
+    public func pullRequests(of repository: String, from branches: [String], numbers: [Int] = []) async throws -> [PullRequest] {
+        guard let (owner, name) = Self.split(repository) else { throw HostingProblem.notFound }
+        guard !branches.isEmpty || !numbers.isEmpty else { return [] }
+        var variables: [String: Any] = ["owner": owner, "name": name]
+        for (index, branch) in branches.enumerated() { variables["b\(index)"] = branch }
+        for (index, number) in numbers.enumerated() { variables["n\(index)"] = number }
+        let names = branches.indices.map { ", $b\($0): String!" }.joined() + numbers.indices.map { ", $n\($0): Int!" }.joined()
+        let fields = branches.indices.map {
+            "b\($0): pullRequests(headRefName: $b\($0), states: [OPEN, MERGED], first: 2, \(Self.newestFirst)) { nodes { ...Row } }"
+        } + numbers.indices.map { "n\($0): pullRequest(number: $n\($0)) { ...Row }" }
+        let answer = try await graphQL("""
+        query BranchPullRequests($owner: String!, $name: String!\(names)) {
+          viewer { login name }
+          repository(owner: $owner, name: $name) {
+            \(fields.joined(separator: "\n    "))
+          }
+        }
+        \(Self.pullRequestFields)
+        """, variables: variables, as: BranchData.self)
+        guard let found = answer.data.repository else { throw answer.problem }
+        let viewer = answer.data.viewer.person
+        var seen: Set<Int> = []
+        return found.sorted { $0.key < $1.key }.flatMap { $0.value?.pulls ?? [] }
+            .map { $0.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
+            .filter { seen.insert($0.number).inserted }
+    }
+
     private func searchYours(_ repository: String?) async -> (yours: [PullRequest], waiting: [PullRequest])? {
         guard let repository else { return nil }
         return try? await yours(in: repository)
@@ -424,6 +453,24 @@ private struct PageData: Decodable {
     struct Repository: Decodable { var pullRequests: Connection }
     var viewer: GraphQLPerson
     var repository: Repository?
+}
+
+private struct BranchData: Decodable {
+    /// A list of them, or one.
+    struct Found: Decodable {
+        var pulls: [GraphQLPullRequest]
+
+        init(from decoder: any Decoder) throws {
+            enum Key: CodingKey { case nodes }
+            if try decoder.container(keyedBy: Key.self).contains(.nodes) {
+                pulls = try GraphQLNodes<GraphQLPullRequest>(from: decoder).values
+            } else {
+                pulls = [try GraphQLPullRequest(from: decoder)]
+            }
+        }
+    }
+    var viewer: GraphQLPerson
+    var repository: [String: Found?]?
 }
 
 private struct SearchData: Decodable {
