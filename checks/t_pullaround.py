@@ -63,13 +63,14 @@ try:
     assert len(asked_for) == 1 and [v for key, v in asked_for[0].items() if key[0] == 'b'] == ['feature/charge-limit-awareness'], asked_for
     assert pulls(d)['current'] == 13 and 'toolbarPull' in d['driver']['frames'], 'the toolbar has the checked-out branch’s'
     snap('pullaround-graph', mode)
-    k('pulls', 'card', '13')
-    until(lambda d: True); time.sleep(.6)
-    snap('pullaround-card', mode, composite=True, changed=True)
     k('pulls', 'card', 'toolbar')
     settle(lambda d: hub.count('PullRequestDetails') == 1, label='its checks')
     time.sleep(.4)
     snap('pullaround-toolbar', mode, composite=True, changed=True)
+    # (The card last: when the appearance changes the graph makes its labels again, and a card that was up stays until a click.)
+    k('pulls', 'card', 'off'); k('pulls', 'card', '13')
+    until(lambda d: True); time.sleep(.6)
+    snap('pullaround-card', mode, composite=True, changed=True)
     k('pulls', 'card', 'off')
     settle()
     # A click on its mark in the graph opens it.

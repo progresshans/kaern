@@ -417,7 +417,7 @@ enum ContextMenus {
             })
             menu.addItem(.separator())
         }
-        menu.addItem(item("Copy Path") { r.copy(name, toast: "Copied \(name)") })
+        menu.addItem(item("Copy Path", enabled: !path.isEmpty) { r.copy(name, toast: "Copied \(name)") })
         return menu
     }
 

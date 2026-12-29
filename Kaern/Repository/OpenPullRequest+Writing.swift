@@ -150,6 +150,7 @@ extension OpenPullRequest {
 
     private func report(_ error: any Error, _ what: String) {
         guard let problem = error as? HostingProblem else { return }
+        let usesBrowser = pulls?.source.map(GitHubAccess.accounts(for:))?.first { $0.login == login }?.usesBrowser == true
         let why: String
         switch problem {
         case .unreachable, .signInTurnedDown, .limit:
@@ -158,6 +159,9 @@ extension OpenPullRequest {
             if case .limit(let until) = problem { pulls?.goOn(at: until) }
             toast("Couldn’t \(what)")
             return
+        case .noPermission where usesBrowser:
+            why = "This account may read the pull request, but not change it. Ask for write access to the repository."
+            refresh()
         case .noPermission(let fineGrained):
             why = "The token saved for this account may read the pull request, but not change it." + (fineGrained
                 ? " On GitHub, give it “Read and write” for pull requests (and for actions, to run checks again), or sign in with another one."
@@ -166,8 +170,10 @@ extension OpenPullRequest {
         case .notFound:
             why = "It isn’t on GitHub anymore. Someone may have deleted it."
             refresh()
-        case .organizationApproval: why = "This organization hasn’t approved the app your token is from. A personal access token works too."
-        case .singleSignOn: why = "This organization wants your token authorized for its single sign-on first."
+        case .organizationApproval:
+            why = usesBrowser ? "This organization hasn’t approved Kaern yet. You can ask its owners to: Settings › Accounts › Manage on GitHub…"
+                : "This organization hasn’t approved the app your token is from. A personal access token works too."
+        case .singleSignOn: why = "This organization wants your \(usesBrowser ? "sign-in" : "token") authorized for its single sign-on first."
         case .failed(let message):
             why = message.prefix(1).uppercased() + message.dropFirst() + (message.hasSuffix(".") ? "" : ".")
             refresh()
@@ -561,7 +567,7 @@ extension OpenPullRequest {
     }
 
     func askForReview(_ person: HostingPerson, again: Bool = false) {
-        guard let details else { return }
+        guard let details, canSend, !sending.contains("ask:" + person.login) else { return }
         let isDraft = details.pull.isDraft, before = details
         change { $0.asked(person) }
         send("ask:" + person.login, "ask for the review") { [number] in
@@ -574,7 +580,7 @@ extension OpenPullRequest {
     }
 
     func takeBackRequest(to person: HostingPerson) {
-        guard let before = details else { return }
+        guard let before = details, canSend, !sending.contains("ask:" + person.login) else { return }
         change { $0.tookBackRequest(to: person) }
         send("ask:" + person.login, "take back the request") { [number] in
             try await $0.takeBackRequest(to: person.login, number: number, in: before.repository)

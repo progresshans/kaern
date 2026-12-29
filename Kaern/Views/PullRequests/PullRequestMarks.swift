@@ -16,6 +16,7 @@ struct BranchPullRequestIcon: View {
     @State private var restTimer: Task<Void, Never>?
 
     var body: some View {
+        let isShown = isShown
         Icon(Icons.pullRequest(1.5), size: 12)
             .foregroundStyle(pull.standing.color)
             .padding(isOnColor ? z(2) : 0)
