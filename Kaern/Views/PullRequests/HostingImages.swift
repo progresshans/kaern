@@ -12,13 +12,8 @@ final class HostingImages {
     @ObservationIgnored private var asked: Set<URL> = []
 
     private static let most = 200
-    /// GitHub's own servers, and what's under them. (Add an Enterprise server's name with `trust(_:)`.)
-    @ObservationIgnored private var hosts = ["github.com", "githubusercontent.com", "githubassets.com"]
-
-    /// A server someone is signed in to.
-    func trust(_ host: String) {
-        if !hosts.contains(host) { hosts.append(host) }
-    }
+    /// GitHub's own servers, and what's under them.
+    private static let hosts = ["github.com", "githubusercontent.com", "githubassets.com"]
 
     /// The picture at `url`, when it's here. Asking for one that isn't loads it, and the view that asked is made again then.
     func image(at url: URL) -> NSImage? {
@@ -39,7 +34,10 @@ final class HostingImages {
         // The stand-in a check runs.
         if TestSession.stem != nil { return host == GitHubAccess.apiURL(for: "github.com").host()?.lowercased() }
         #endif
-        return url.scheme == "https" && hosts.contains { host == $0 || host.hasSuffix("." + $0) }
+        guard url.scheme == "https" else { return false }
+        func isOne(of hosts: [String]) -> Bool { hosts.contains { host == $0 || host.hasSuffix("." + $0) } }
+        // Or a GitHub Enterprise server someone is signed in to.
+        return isOne(of: Self.hosts) || isOne(of: GitHubAccess.accounts.map { $0.host.lowercased() })
     }
 
     private func load(_ url: URL, key: String) {
