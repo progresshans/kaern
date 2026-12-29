@@ -120,6 +120,26 @@ try:
     k('scrollRun', x, y, -900, 12)
     until(lambda d: shown(d)['file'] not in ('NOTES.md', ''), label='scrolled on: the list follows')
 
+    # --- A narrow window: the panel opens over the page from the chip in the bar, and a click on a file puts it away, off the
+    # code. The toolbar and the status bar stay, however many sections the sidebar has.
+    layout = lambda d: d['phase5']['layout']
+    k('resize', '900', '640')
+    d = settle(lambda d: 'panel' not in frames(d) and not layout(d)['overlayPanel'], label='a narrow window')
+    k('overlayPanel', 'on')
+    d = settle(lambda d: 'panel' in frames(d), label='the panel over the page')
+    snap('pullchanges-narrow', mode)
+    path = 'Packaging/' + next(r for r in shown(d)['rows'] if r.startswith('Packaging/')).split('/')[1]
+    k('targetFrame', 'pullFile', path)
+    x, y, w, h = target_frame('pullFile', path)
+    k('click', x + w / 2, y + h / 2)
+    d = settle(lambda d: shown(d)['file'] == path and not layout(d)['overlayPanel'], label='the panel out of the way of the file')
+    k('resize', '1240', '700')
+    d = settle(lambda d: {'panel', 'sidebar'} <= set(frames(d)), label='room for all of it, in a low window')
+    for name in ('panel', 'sidebar'):
+        x, y, w, h = frames(d)[name]
+        assert y >= layout(d)['chromeHeight'] and y + h <= 700, '%s goes over the edge: %s' % (name, frames(d)[name])
+    k('resize', '1577', '978'); settle()
+
     # --- No way to the remote, and commits that aren't here.
     ssh_down()
     lost = Branch()

@@ -83,8 +83,8 @@ try:
         d = open_page(number)
         stands[number] = shown(d)['stand']
     print('stands:', stands)
-    assert stands == {16: ['Ready to merge', 'No conflicts with develop', 'merge'], 13: ['Draft', 'Mark it as ready to ask for reviews', ''],
-                      11: ['Conflicts with develop', 'They have to be resolved before it can go in', ''],
+    assert stands == {16: ['Ready to merge', 'No conflicts with develop', 'merge'], 13: ['Draft', '2 commits aren’t pushed yet', ''],
+                      11: ['Conflicts with develop', 'They have to be resolved before it can go in', 'mergeBase'],
                       10: ['Merged into develop', 'as ab12cd3 · its branch is gone from GitHub', ''],
                       12: ['Closed without merging', 'feature/intel-builds is still there', '']}, stands
 
