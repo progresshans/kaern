@@ -7,7 +7,7 @@ instead of GitHub. A check says what there is (`hub.pulls`), who is asking (`hub
     launch_prepared(…, prepare=hub.prepare(remotes…), extra=hub.arguments)
 """
 import http.server, json, re, threading, time
-import pullwrites
+import pullwrites, signins
 from pullpages import check, html, page
 
 NAMES = {'progresshans': 'Han Hyeonjin', 'minji-park': 'Minji Park', 'sungho-lee': 'Sungho Lee', 'yuna-seo': 'Yuna Seo'}
@@ -56,10 +56,12 @@ class GitHub:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.address = 'http://127.0.0.1:%d/api/v3' % self.server.server_address[1]
         self.arguments = ['-KaernGitHubAPI', self.address]
+        self.signins = signins.SignIns(self)
 
     # --- answering
 
     def _answer(self, request):
+        if self.signins.answers(request): return
         length = int(request.headers.get('Content-Length') or 0)
         body = json.loads(request.rfile.read(length) or b'{}')
         query = body.get('query', '')

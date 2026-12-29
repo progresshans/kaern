@@ -47,6 +47,19 @@ def on_github(*remotes, token=None):
     return prepare
 
 
+def on_server(hub):
+    """prepare() for launch_prepared: powerlens' origin is on the stand-in's own git server, which wants a sign-in (signins.py).
+    What says that its pull requests are on GitHub is another remote, which git leaves alone."""
+    def prepare():
+        root = os.path.join(SAMPLES, 'powerlens')
+        hub.signins.folders[REPOSITORY] = g(root, 'remote', 'get-url', 'origin')
+        g(root, 'remote', 'set-url', 'origin', '%s/%s.git' % (hub.address.removesuffix('/api/v3'), REPOSITORY))
+        g(root, 'remote', 'add', 'upstream', 'https://github.com/%s.git' % REPOSITORY)
+        g(root, 'config', 'remote.upstream.skipFetchAll', 'true')
+        with open(GITCONFIG, 'a') as f: f.write('[http "https://github.com"]\n\tproxy = http://127.0.0.1:1\n')
+    return prepare
+
+
 def keep_token(token, login='progresshans', host='github.com'):
     """What a sign-in left in git's credential helper (a test session's is a file)."""
     with open(session()[:-len('.json')] + '.credentials', 'a') as f: f.write('https://%s:%s@%s\n' % (login, token, host))
