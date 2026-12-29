@@ -289,7 +289,7 @@ struct RepositoryScreen: View {
                             .onTapGesture { window.sidebarFlyout = nil }
                         SidebarView(repository: repository, showsHeader: switching != .tabs, focus: section)
                             .frame(width: width)
-                            .shadow(color: .black.opacity(0.18), radius: z(17), x: 14)
+                            .background { K.sidebar.shadow(color: .black.opacity(0.18), radius: z(17), x: 14) }
                             .overlay(alignment: .trailing) {
                                 PaneResizeHandle(side: .trailing, size: width, range: flyoutRange, label: "Sidebar width") {
                                     storedSidebar = PaneSizes.kept($0)
@@ -307,7 +307,8 @@ struct RepositoryScreen: View {
                     let width = min(panelSize, overlayPanelRange.upperBound)
                     detailsPanel
                         .frame(width: width)
-                        .shadow(color: .black.opacity(0.16), radius: z(17), x: -14)
+                        // The panel's, not its parts': one with a background of its own would drop it on the rest.
+                        .background { K.inspector.shadow(color: .black.opacity(0.16), radius: z(17), x: -14) }
                         .overlay(alignment: .leading) {
                             PaneResizeHandle(side: .leading, size: width, range: overlayPanelRange, label: "Panel width") {
                                 storedPanel = PaneSizes.kept($0)
@@ -418,7 +419,10 @@ struct RepositoryScreen: View {
         case .stash: StashPanel(repository: repository)
         case .explore: ExplorePanel(repository: repository)
         case .pullRequests: EmptyView()
-        case .pullRequest: if let page = repository.pullRequests.shownPage { PullRequestPanel(repository: repository, page: page) }
+        case .pullRequest:
+            if let page = repository.pullRequests.shownPage {
+                PullRequestPanel(repository: repository, page: page) { window.overlayPanelOpen = false }
+            }
         case nil: DetailsPanel(repository: repository)
         }
     }

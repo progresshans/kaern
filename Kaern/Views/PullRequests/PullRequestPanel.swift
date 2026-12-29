@@ -6,6 +6,9 @@ import SwiftUI
 struct PullRequestPanel: View {
     let repository: RepositoryModel
     let page: OpenPullRequest
+    /// A click on a file: a panel over the center gets out of the way of the code. (The keys leave it: they go from file to
+    /// file.)
+    var pickedFile: () -> Void = {}
     /// The file list has the keyboard: ↑ ↓ go to the file above or below.
     @FocusState private var filesFocused: Bool
     @FocusState private var filterFocused: Bool
@@ -178,6 +181,7 @@ struct PullRequestPanel: View {
                     PullRequestFileRow(file: file, isCurrent: file.path == current, isInFolder: page.hasManyFiles) {
                         filesFocused = true
                         page.show(file: file.path)
+                        pickedFile()
                     }
                     .contextTarget(.pullRequestFile(path: file.path, number: page.number), ring: ContextRing(radius: z(6), inset: 0))
                     .padding(.leading, page.hasManyFiles ? z(14) : 0)
