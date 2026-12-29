@@ -96,6 +96,19 @@ jobs:
           xcrun notarytool store-credentials progresshans-notary --keychain "$KAERN_NOTARY_KEYCHAIN" \
             --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
 
+      # Packaging/Kaern.xcconfig takes them from this file.
+      - name: Put the OAuth App of Sign In with Browser in the build settings
+        env:
+          CLIENT_ID: ${{ secrets.KAERN_GITHUB_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.KAERN_GITHUB_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLIENT_ID" || -z "$CLIENT_SECRET" ]]; then
+            echo "::warning::KAERN_GITHUB_CLIENT_ID and KAERN_GITHUB_CLIENT_SECRET aren't set: this version signs in to GitHub with tokens only"
+            exit 0
+          fi
+          printf 'KAERN_GITHUB_CLIENT_ID = %s\nKAERN_GITHUB_CLIENT_SECRET = %s\n' "$CLIENT_ID" "$CLIENT_SECRET" >Packaging/GitHubApp.xcconfig
+
       - name: Build, sign, notarize and package
         env:
           KAERN_NOTARY_PROFILE: progresshans-notary
