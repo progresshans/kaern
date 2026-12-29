@@ -138,14 +138,13 @@ extension GitHubClient {
     func graphQL<T: Decodable>(_ query: String, variables: [String: Any], as type: T.Type) async throws -> GraphQLAnswer<T> {
         var request = URLRequest(url: graphQLURL, timeoutInterval: 30)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Kaern", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await self.data(for: request)
         } catch let error as URLError {
             throw error.code == .cancelled ? CancellationError() : HostingProblem.unreachable
         }

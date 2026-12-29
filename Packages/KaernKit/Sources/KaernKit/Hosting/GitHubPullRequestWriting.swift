@@ -266,7 +266,6 @@ extension GitHubClient {
     private func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws {
         var request = URLRequest(url: baseURL.appending(path: path), timeoutInterval: 30)
         request.httpMethod = method
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue("Kaern", forHTTPHeaderField: "User-Agent")
@@ -276,7 +275,7 @@ extension GitHubClient {
         }
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await self.data(for: request)
         } catch let error as URLError {
             throw error.code == .cancelled ? CancellationError() : HostingProblem.unreachable
         }

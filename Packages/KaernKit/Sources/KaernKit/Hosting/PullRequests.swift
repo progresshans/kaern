@@ -24,10 +24,11 @@ public struct GitHubRepositoryName: Sendable, Hashable, Codable {
     /// of `servers` (GitHub Enterprise servers someone signed in to).
     public init?(_ remote: RemoteURL, servers: Set<String> = []) {
         var host = remote.host.lowercased()
-        // ssh over port 443, and the aliases ~/.ssh/config gives github.com for a second key (github.com-work).
-        if host == "ssh.github.com" || host == "www.github.com" || (remote.isSSH && (host.hasPrefix("github.com-") || host.hasPrefix("github.com_"))) {
-            host = "github.com"
-        }
+        // ssh over port 443, and the aliases ~/.ssh/config gives github.com for a second key (github.com-work, github-work,
+        // work.github.com).
+        let isAlias = remote.isSSH && host.contains("github")
+            && (!host.contains(".") || host.hasPrefix("github.com-") || host.hasPrefix("github.com_") || host.hasSuffix(".github.com"))
+        if isAlias || host == "www.github.com" { host = "github.com" }
         guard host.contains("github") || servers.contains(host) else { return nil }
         let parts = remote.repositoryPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         guard parts.count == 2, parts.allSatisfy({ $0 != "." && $0 != ".." }) else { return nil }

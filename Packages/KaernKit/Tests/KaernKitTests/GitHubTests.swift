@@ -15,21 +15,30 @@ final class GitHubStandIn: Sendable {
 
     /// `answer` gets the name of the query or mutation and its variables.
     init(_ answer: @escaping @Sendable (String, [String: Any]) -> Answer) {
+        Self.lock.withLock { Self.answers[host] = { _, name, variables in answer(name, variables) } }
+    }
+
+    /// The same with the request, for its headers. A form's fields are its variables.
+    init(requests answer: @escaping @Sendable (URLRequest, String, [String: Any]) -> Answer) {
         Self.lock.withLock { Self.answers[host] = answer }
     }
 
     deinit { _ = Self.lock.withLock { Self.answers.removeValue(forKey: host) } }
 
-    func client(token: String = "ghp_test") -> GitHubClient {
-        var client = GitHubClient(baseURL: GitHubClient.apiURL(for: host), token: token)
+    var session: URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [Requests.self]
-        client.session = URLSession(configuration: configuration)
+        return URLSession(configuration: configuration)
+    }
+
+    func client(token: String = "ghp_test") -> GitHubClient {
+        var client = GitHubClient(baseURL: GitHubClient.apiURL(for: host), token: token)
+        client.session = session
         return client
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var answers: [String: @Sendable (String, [String: Any]) -> Answer] = [:]
+    nonisolated(unsafe) private static var answers: [String: @Sendable (URLRequest, String, [String: Any]) -> Answer] = [:]
 
     private final class Requests: URLProtocol, @unchecked Sendable {
         override class func canInit(with request: URLRequest) -> Bool { true }
@@ -48,18 +57,25 @@ final class GitHubStandIn: Sendable {
                 while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
                 stream.close()
             }
-            let body = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let isForm = request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded"
+            let body = isForm ? Self.form(data) : (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             let query = body["query"] as? String ?? ""
             // The REST API's requests go by their method and path: "DELETE repos/a/b/pulls/1/requested_reviewers".
             let isGraphQL = url.path() == "/api/graphql"
             let name = isGraphQL ? query.firstMatch(of: /^(?:query|mutation) (\w+)/).map { String($0.1) } ?? ""
                 : "\(request.httpMethod ?? "") \(url.path().replacing("/api/v3/", with: ""))"
-            let reply = answer(name, isGraphQL ? body["variables"] as? [String: Any] ?? [:] : body)
-            let isRight = (!isGraphQL || request.httpMethod == "POST") && request.value(forHTTPHeaderField: "Authorization") != nil
+            let reply = answer(request, name, isGraphQL ? body["variables"] as? [String: Any] ?? [:] : body)
+            let isRight = (!isGraphQL || request.httpMethod == "POST") && (isForm || request.value(forHTTPHeaderField: "Authorization") != nil)
             let response = HTTPURLResponse(url: url, statusCode: isRight ? reply.status : 404, httpVersion: nil, headerFields: reply.headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
             client?.urlProtocolDidFinishLoading(self)
+        }
+
+        private static func form(_ data: Data) -> [String: Any] {
+            var components = URLComponents()
+            components.percentEncodedQuery = String(decoding: data, as: UTF8.self)
+            return Dictionary((components.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
         }
     }
 }
@@ -523,10 +539,12 @@ struct GitHubRepositoryNameTests {
     @Test func readsAddresses() {
         for address in ["https://github.com/progresshans/powerlens.git", "https://github.com/progresshans/powerlens", "https://someone@GitHub.com/progresshans/powerlens/",
                         "git@github.com:progresshans/powerlens.git", "ssh://git@ssh.github.com:443/progresshans/powerlens.git",
-                        "git@github.com-work:progresshans/powerlens.git", "https://www.github.com/progresshans/powerlens"] {
+                        "git@github.com-work:progresshans/powerlens.git", "git@github-work:progresshans/powerlens.git",
+                        "ssh://git@work.github.com/progresshans/powerlens.git", "https://www.github.com/progresshans/powerlens"] {
             #expect(Self.name(address) == "github.com progresshans/powerlens", "\(address)")
         }
         #expect(Self.name("git@github.example.com:tools/kit.git") == "github.example.com tools/kit")
+        #expect(Self.name("git@github.company.com:tools/kit.git") == "github.company.com tools/kit")
         #expect(Self.name("git@code.example.com:tools/kit.git") == nil)
         #expect(Self.name("git@code.example.com:tools/kit.git", servers: ["code.example.com"]) == "code.example.com tools/kit")
         for address in ["https://gitlab.com/acme/recipe-box.git", "/Users/someone/powerlens.git", "https://github.com/powerlens", "https://github.com/a/b/c",

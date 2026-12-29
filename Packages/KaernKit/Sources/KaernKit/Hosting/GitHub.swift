@@ -126,11 +126,14 @@ public struct HostingError: Error, LocalizedError, Sendable {
     public var isUnauthorized: Bool { status == 401 }
 }
 
-/// The GitHub REST API with a personal access token. The token comes from git's credential
-/// helper (the Keychain) and is never stored by Kaern itself.
+/// GitHub's API with a token: a personal access token, which git's credential helper keeps (the Keychain), or one from
+/// signing in with the browser.
 public struct GitHubClient: Sendable {
     public var baseURL: URL
     public var token: String
+    /// For a sign-in whose tokens end: GitHub turned `token` down, and this gets the one that's good now (`nil`: none is).
+    /// A request that was turned down did nothing, so it's sent once more with that one.
+    public var renewal: (@Sendable (_ turnedDown: String) async -> String?)?
     /// The session requests go through (tests pass one that answers without the network).
     public var session: URLSession = .shared
 
@@ -153,6 +156,17 @@ public struct GitHubClient: Sendable {
         return decoder
     }()
 
+    /// Sends `request` with the token.
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        var request = request
+        // Without a token: public repositories only, 60 requests an hour.
+        if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let answer = try await session.data(for: request)
+        guard let renewal, (answer.1 as? HTTPURLResponse)?.statusCode == 401, let next = await renewal(token), next != token else { return answer }
+        request.setValue("Bearer \(next)", forHTTPHeaderField: "Authorization")
+        return try await session.data(for: request)
+    }
+
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type) async throws -> T {
         try await send("GET", path, query: query, as: type)
     }
@@ -163,10 +177,6 @@ public struct GitHubClient: Sendable {
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!, timeoutInterval: 20)
         request.httpMethod = method
-        // Without a token: public repositories only, 60 requests an hour.
-        if !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue("Kaern", forHTTPHeaderField: "User-Agent")
@@ -174,7 +184,7 @@ public struct GitHubClient: Sendable {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200 ..< 300).contains(status) else {
             let decoded = try? JSONDecoder().decode(APIMessage.self, from: data)
