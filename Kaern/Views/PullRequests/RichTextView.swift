@@ -468,13 +468,22 @@ private final class RichTextNSView: NSTextView, NSTextViewDelegate {
         manager.ensureLayout(for: container)
         let height = ceil(manager.usedRect(for: container).maxY - RichTextBuilder.leastSpace)
         heights[width] = height
+        // Asked about another width than its own (a place that is only tried out): its lines go back to that one.
+        if frame.width >= 1, frame.width != width { DispatchQueue.main.async { [weak self] in self?.fitWidth() } }
         return height
     }
+
+    private func fitWidth() { if !isSettingWidth, frame.width >= 1 { setWidth(frame.width) } }
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         // (A text view answers another width of its container with a size of its own.)
-        if !isSettingWidth, size.width >= 1 { setWidth(size.width) }
+        fitWidth()
+    }
+
+    override func viewWillDraw() {
+        fitWidth()
+        super.viewWillDraw()
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
