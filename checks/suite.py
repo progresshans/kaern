@@ -43,6 +43,7 @@ class Check:
 CHECKS = [
     Check('t_settings', 'settings launch tabs'),
     Check('t_conflict', 'conflicts rebase undo', samples=('conflict',)),
+    Check('t_operationlayout', 'conflicts layout sidebar changes menus', samples=('conflict',), seconds=14),
     Check('t_stash', 'stash conflicts undo', samples=('stash-conflict',)),
     Check('t_rebase', 'rebase sheets undo'),
     Check('t_rebasepushed', 'rebase sheets undo', seconds=12),

@@ -38,10 +38,8 @@ nonisolated enum StackedLists {
         let room = max(0, room)
         guard overflows(items, room: room) else { return items.map(\.content) }
         let leastTotal = items.reduce(0) { $0 + $1.least }
-        // Too short even for every list's least: each gets its part of the column.
-        guard leastTotal < room else {
-            return items.map { leastTotal > 0 ? ($0.least * room / leastTotal).rounded(.down) : 0 }
-        }
+        // The column itself scrolls at this limit. Keep a whole row even at a fractional zoom.
+        guard leastTotal < room else { return items.map(\.least) }
         // The rest is shared by weight, each list taking no more than all of its rows.
         let weights = weights(of: items, room: room)
         var extras = [CGFloat?](repeating: nil, count: items.count)
@@ -165,6 +163,42 @@ nonisolated struct StackedWeights: RawRepresentable, Equatable {
         var values = values
         for (id, weight) in zip(ids, weights) { values[id] = Double(weight / UIScale.value) }
         return StackedWeights(values)
+    }
+}
+
+/// Read the space left after the bars and fixed controls before sizing the lists. Using their
+/// previous heights as the column's minimum would keep it from shrinking.
+struct StackedViewport<Content: View>: View {
+    let ids: [String]
+    let items: [StackedLists.Item]
+    /// All the headers (including collapsed sections) and padding.
+    let chrome: CGFloat
+    @ViewBuilder var content: (StackedColumn) -> Content
+
+    var body: some View {
+        let minimum = items.reduce(CGFloat.zero) { $0 + $1.least }
+        GeometryReader { area in
+            let column = StackedColumn(ids: ids, items: items, room: max(minimum, area.size.height - chrome))
+            content(column)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(minHeight: chrome + minimum)
+    }
+}
+
+/// Fill the available height, scrolling the whole column only when its controls and the minimum
+/// list heights need more. Keeping one view hierarchy preserves focus across that boundary.
+struct FittingColumn<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        GeometryReader { area in
+            ScrollView {
+                content.frame(minHeight: area.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .contextClip()
+        }
     }
 }
 

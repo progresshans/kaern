@@ -153,6 +153,22 @@ try:
     assert near(column(d, 'changes')['staged']['height'], lists['staged']['height'] - 80), 'Staged gave it'
     snap('stacks-panel-dragged', mode, changed=True)
 
+    # Only the file lists are left to shrink. Opening Search takes height from them,
+    # and closing it restores the dragged split without writing new weights.
+    kept = stacks(d)['weights']['changes']
+    before = column(d, 'changes')
+    k('sidebar', 'off')
+    until(lambda d: 'sidebar' not in d['phase5']['layout']['panes']['frames'], label='sidebar hidden')
+    k('search')
+    d = until(lambda d: near(total(column(d, 'changes')), total(before) - 46), label='the file lists make room for Search')
+    check_column(d, 'changes', ('unstaged', 'staged'), ())
+    k('search', 'off')
+    d = until(lambda d: all(near(column(d, 'changes')[n]['height'], before[n]['height']) for n in before),
+              label='the dragged heights again')
+    assert stacks(d)['weights']['changes'] == kept
+    k('sidebar', 'on')
+    until(lambda d: 'sidebar' in d['phase5']['layout']['panes']['frames'], label='sidebar restored')
+
     # A file staged: one list fewer rows, the other more; the split still fills the panel.
     k('stage', UNSTAGED[0])
     d = settle(lambda d: UNSTAGED[0] in d['phase6']['staged'], label='a file staged')

@@ -71,13 +71,9 @@ private struct WorkingCopyPanel: View {
     @FocusState private var filesFocused: Bool
     /// The list the reviewed file was opened from: a partly staged file is in both.
     @State private var openedStaged = false
-    /// How tall the column of the two lists is. It starts at the last one's: the panel is made again whenever the
-    /// working copy is picked, and its lists are laid out right away.
-    @State private var listsHeight = Self.lastListsHeight
     @State private var drag = StackedDrag()
     @AppStorage(StackedWeights.changesKey, store: .kaern) private var weights = StackedWeights()
 
-    private static var lastListsHeight: CGFloat = 0
     private static let unstagedID = "unstaged"
     private static let stagedID = "staged"
     /// The lists' sides, and the space under the last one.
@@ -85,18 +81,27 @@ private struct WorkingCopyPanel: View {
     private static var bottom: CGFloat { z(8) }
 
     var body: some View {
+        FittingColumn { column }
+    }
+
+    private var column: some View {
         let entries = repository.status.entries
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             if repository.suggestsFSMonitor {
                 FSMonitorCard(repository: repository)
             }
             header(count: entries.count)
+                .debugStackFrame("\(repository.path) changes header")
             if let big = repository.bigChanges {
                 // ScreenBigRepo › 변경 파일 1만 개: folders instead of thousands of rows.
                 if let suggestion = repository.ignoreSuggestion {
                     IgnoreSuggestionCard(repository: repository, suggestion: suggestion)
                 }
+                // In the outer scroll view the initial height is unspecified. Measure just the
+                // header and one row there so expanding folders grows only the inner document.
+                let minimum = PanelSectionHeader.height + KMetric.fileRow
                 BigChangesList(repository: repository, big: big, tree: $tree)
+                    .frame(minHeight: minimum, idealHeight: minimum)
             } else if entries.isEmpty {
                 VStack(spacing: z(6)) {
                     Text("Working tree clean").font(.system(size: z(13), weight: .semibold)).foregroundStyle(K.label2)
@@ -106,51 +111,49 @@ private struct WorkingCopyPanel: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(z(20))
             } else {
-                // In the order they show (a tree sorts them by folder).
-                let unstaged = FileList.files(entries.filter(\.hasUnstagedChanges), tree: tree)
-                let staged = FileList.files(entries.filter(\.hasStagedChanges), tree: tree)
-                let current = current(unstaged: unstaged, staged: staged)
-                let column = listsColumn(unstaged: unstaged, staged: staged)
-                // Each list scrolls on its own under its header, and both headers stay in view (`StackedLists`).
-                ScrollViewReader { proxy in
-                    VStack(alignment: .leading, spacing: 0) {
-                        PanelSectionHeader(title: "Unstaged Files (\(unstaged.count))", action: "Stage All") { repository.stageAll() }
-                            .disabled(unstaged.isEmpty || !repository.canChangeIndex)
-                            .padding(.horizontal, Self.inset)
-                        fileList(unstaged, staged: false, current: current, height: column.height(Self.unstagedID))
-                        PanelSectionHeader(title: "Staged Files (\(staged.count))", action: "Unstage All") { repository.unstageAll() }
-                            .disabled(staged.isEmpty || !repository.canChangeIndex)
-                            .padding(.horizontal, Self.inset)
-                            // A line between the lists while they scroll, which can be dragged.
-                            .overlay(alignment: .top) {
-                                if column.overflows { K.sep.frame(height: 1).padding(.horizontal, Self.inset) }
-                            }
-                            .overlay(alignment: .top) { edge(column) }
-                        fileList(staged, staged: true, current: current, height: column.height(Self.stagedID))
-                    }
-                    .padding(.bottom, Self.bottom)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        listsHeight = height
-                        Self.lastListsHeight = height
-                    }
-                    .arrowKeySteps($filesFocused) { step($0, unstaged: unstaged, staged: staged, proxy: proxy) }
-                }
+                lists(entries)
             }
             Composer(repository: repository)
+                .debugStackFrame("\(repository.path) changes composer")
         }
     }
 
-    /// The two lists' heights in what the panel leaves them.
-    private func listsColumn(unstaged: [StatusEntry], staged: [StatusEntry]) -> StackedColumn {
-        let column = StackedColumn(ids: [Self.unstagedID, Self.stagedID], items: [
-            StackedLists.Item(content: FileList.height(unstaged, tree: tree), row: KMetric.fileRow, weight: weights.weight(Self.unstagedID)),
-            StackedLists.Item(content: FileList.height(staged, tree: tree), row: KMetric.fileRow, weight: weights.weight(Self.stagedID)),
-        ], room: listsHeight - Self.bottom - 2 * PanelSectionHeader.height)
-        #if DEBUG
-        DebugStacks.record("changes \(repository.path)", column, shown: column.ids)
-        #endif
-        return column
+    private func lists(_ entries: [StatusEntry]) -> some View {
+        // In the order they show (a tree sorts them by folder).
+        let unstaged = FileList.files(entries.filter(\.hasUnstagedChanges), tree: tree)
+        let staged = FileList.files(entries.filter(\.hasStagedChanges), tree: tree)
+        let current = current(unstaged: unstaged, staged: staged)
+        // A tree starts with a folder. Give the first file underneath it a full row too.
+        let firstFile = KMetric.fileRow + (tree ? FileList.folderRow : 0)
+        let items = [
+            StackedLists.Item(content: FileList.height(unstaged, tree: tree), row: firstFile, weight: weights.weight(Self.unstagedID)),
+            StackedLists.Item(content: FileList.height(staged, tree: tree), row: firstFile, weight: weights.weight(Self.stagedID)),
+        ]
+        return ScrollViewReader { proxy in
+            StackedViewport(ids: [Self.unstagedID, Self.stagedID], items: items,
+                            chrome: Self.bottom + 2 * PanelSectionHeader.height) { column in
+                #if DEBUG
+                let _ = DebugStacks.record("changes \(repository.path)", column, shown: column.ids)
+                #endif
+                VStack(alignment: .leading, spacing: 0) {
+                    PanelSectionHeader(title: "Unstaged Files (\(unstaged.count))", action: "Stage All") { repository.stageAll() }
+                        .disabled(unstaged.isEmpty || !repository.canChangeIndex)
+                        .padding(.horizontal, Self.inset)
+                    fileList(unstaged, staged: false, current: current, height: column.height(Self.unstagedID))
+                    PanelSectionHeader(title: "Staged Files (\(staged.count))", action: "Unstage All") { repository.unstageAll() }
+                        .disabled(staged.isEmpty || !repository.canChangeIndex)
+                        .padding(.horizontal, Self.inset)
+                        // A line between the lists while they scroll, which can be dragged.
+                        .overlay(alignment: .top) {
+                            if column.overflows { K.sep.frame(height: 1).padding(.horizontal, Self.inset) }
+                        }
+                        .overlay(alignment: .top) { edge(column) }
+                    fileList(staged, staged: true, current: current, height: column.height(Self.stagedID))
+                }
+                .padding(.bottom, Self.bottom)
+            }
+            .arrowKeySteps($filesFocused) { step($0, unstaged: unstaged, staged: staged, proxy: proxy) }
+        }
     }
 
     /// One list's files, in a scroll view of its own as tall as the column gives it.
