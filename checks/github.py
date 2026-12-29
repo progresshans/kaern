@@ -7,6 +7,7 @@ instead of GitHub. A check says what there is (`hub.pulls`), who is asking (`hub
     launch_prepared(…, prepare=hub.prepare(remotes…), extra=hub.arguments)
 """
 import http.server, json, re, threading, time
+import pullwrites
 from pullpages import check, html, page
 
 NAMES = {'progresshans': 'Han Hyeonjin', 'minji-park': 'Minji Park', 'sungho-lee': 'Sungho Lee', 'yuna-seo': 'Yuna Seo'}
@@ -14,7 +15,8 @@ BOTS = {'dependabot', 'review-bot'}
 
 
 def ago(minutes):
-    """`minutes` before now, as GitHub writes a time."""
+    """`minutes` before now, as GitHub writes a time (one that is written already stays)."""
+    if isinstance(minutes, str): return minutes
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - minutes * 60))
 
 
@@ -34,6 +36,9 @@ class GitHub:
         self.others = {}            # another repository's pull requests by its name
         self.tokens = {'ghp_check'}  # the tokens it takes
         self.trouble = None          # (status, headers, body) for every answer, or 'silence' (it hangs up)
+        self.troubles = {}           # the same for one kind of question by its name; 'lost': it's done, and the answer never comes
+        self.people = ['minji-park', 'sungho-lee', 'yuna-seo']  # who else can be asked for reviews
+        self.writer = pullwrites.Writer(self)
         self.hold = threading.Event()
         self.hold.set()              # clear() makes answers wait, set() lets them go
         self.asked = []              # (query name, variables) in the order asked
@@ -43,6 +48,7 @@ class GitHub:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self): hub._answer(self)
             def do_GET(self): hub._answer(self)
+            def do_DELETE(self): hub._answer(self)
             def log_message(self, *args): pass
 
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -57,15 +63,18 @@ class GitHub:
         length = int(request.headers.get('Content-Length') or 0)
         body = json.loads(request.rfile.read(length) or b'{}')
         query = body.get('query', '')
-        named = re.match(r'\s*(?:query|mutation) (\w+)', query)
-        name = named.group(1) if named else request.path.rsplit('/', 1)[-1]
-        self.asked.append((name, body.get('variables') or {}))
+        named = re.match(r'\s*(query|mutation) (\w+)', query)
+        name = named.group(2) if named else request.path.rsplit('/', 1)[-1]
+        self.asked.append((name, body.get('variables') or body))
         self.hold.wait(60)
-        if self.trouble == 'silence':
+        trouble = self.trouble or self.troubles.get(name)
+        if trouble == 'lost': self._write(request, named, name, body)
+        if trouble in ('silence', 'lost'):
             request.close_connection = True
             request.connection.close()
             return
-        status, headers, answer = self.trouble or self._reply(request, name, body.get('variables') or {})
+        isWrite = named.group(1) == 'mutation' if named else request.path.startswith('/api/v3/repos/')
+        status, headers, answer = trouble or (self._write(request, named, name, body) if isWrite else self._reply(request, name, body.get('variables') or {}))
         data = answer.encode() if isinstance(answer, str) else json.dumps(answer).encode()
         try:
             request.send_response(status)
@@ -77,9 +86,21 @@ class GitHub:
         except OSError:
             pass  # the app stopped waiting
 
+    def _knows(self, request): return (request.headers.get('Authorization') or '').removeprefix('Bearer ') in self.tokens
+
+    def _write(self, request, named, name, body):
+        if not self._knows(request): return 401, {}, {'message': 'Bad credentials', 'status': '401'}
+        if not named:
+            status, answer = self.writer.rest(request.command, request.path.removeprefix('/api/v3/'), body)
+            return status, {}, answer
+        given = body['variables']
+        try:
+            if name in ('MarkFilesAsViewed', 'UnmarkFilesAsViewed'): return 200, {}, {'data': self.writer.viewed(name, given)}
+            return 200, {}, {'data': {'done': self.writer.mutation(name, given['input'])}}
+        except pullwrites.Refused as refused: return pullwrites.error(name, refused)
+
     def _reply(self, request, name, variables):
-        token = (request.headers.get('Authorization') or '').removeprefix('Bearer ')
-        if token not in self.tokens: return 401, {}, {'message': 'Bad credentials', 'status': '401'}
+        if not self._knows(request): return 401, {}, {'message': 'Bad credentials', 'status': '401'}
         if name == 'user': return 200, {}, {'login': self.viewer, 'name': NAMES.get(self.viewer), 'id': 1, 'email': None}
         viewer = {'login': self.viewer, 'name': NAMES.get(self.viewer)}
         if name == 'YourPullRequests':
@@ -88,6 +109,10 @@ class GitHub:
             return 200, {}, {'data': {'viewer': viewer, 'yours': {'nodes': [self._row(p) for p in opened if p['author'] == self.viewer]},
                                       'waiting': {'nodes': [self._row(p) for p in waiting]}}}
         asked = variables['owner'] + '/' + variables['name']
+        if name == 'ReviewersToAsk':
+            words = (variables.get('text') or '').lower()
+            some = [self._person(login) for login in self.people if words in login or words in (NAMES.get(login) or '').lower()]
+            return 200, {}, {'data': {'repository': {'assignableUsers': {'nodes': some}}}}
         pulls = self.pulls if asked.lower() == self.repository.lower() else self.others.get(asked)
         if pulls is None:
             return 200, {}, {'data': {'viewer': viewer, 'repository': None}, 'errors': [
