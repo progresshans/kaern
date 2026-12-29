@@ -1,8 +1,8 @@
 import Foundation
 import KaernKit
 
-/// How Kaern reaches GitHub's API: with the accounts signed in to (Settings › Accounts), each with the token git's
-/// credential helper has for it.
+/// How Kaern reaches GitHub's API: with the accounts signed in to (Settings › Accounts), each with its token: from the
+/// browser (`GitHubSignIns`), or the one git's credential helper has for it.
 @MainActor
 enum GitHubAccess {
     /// GitHub's API on `host`. A test instance never reaches the real one: `-KaernGitHubAPI <address>` names the
@@ -26,12 +26,21 @@ enum GitHubAccess {
         return owners + there.filter { !owners.contains($0) }
     }
 
-    /// A client with the account's token. Without one in the Keychain the sign-in is as good as turned down.
-    static func client(for account: HostingAccount) async throws -> GitHubClient {
+    /// The account's token (GitLab's too). Without one in the Keychain the sign-in is as good as turned down.
+    static func token(for account: HostingAccount) async throws(HostingProblem) -> String {
+        if account.usesBrowser { return try await GitHubSignIns.shared.token(for: account) }
         guard let runner = AppModel.shared.runner, let token = await runner.credential(host: account.host, username: account.login) else {
-            throw HostingProblem.signInTurnedDown
+            throw .signInTurnedDown
         }
-        return GitHubClient(baseURL: apiURL(for: account.host), token: token)
+        return token
+    }
+
+    static func client(for account: HostingAccount) async throws -> GitHubClient {
+        var client = GitHubClient(baseURL: apiURL(for: account.host), token: try await token(for: account))
+        if account.usesBrowser {
+            client.renewal = { turnedDown in try? await GitHubSignIns.shared.token(for: account, instead: turnedDown) }
+        }
+        return client
     }
 }
 

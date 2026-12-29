@@ -23,6 +23,7 @@ There are two kinds of versions:
 | `script/release.sh` | The build the workflow runs: archive → Developer ID export → notarize and staple the app → ZIP and DMG → notarize and staple the DMG. Also the appcast entry, the notes, and tries on your Mac. |
 | `CHANGELOG.md` | Each version's notes, shown in the update window and on the GitHub release. |
 | `Packaging/Info.plist` | Sparkle's keys, merged into the Info.plist Xcode generates: `SUFeedURL`, `SUPublicEDKey`, a daily check that asks before installing. Also `KaernSourceURL`, shown in About Kaern. |
+| `Packaging/Kaern.xcconfig` | The app's build settings that come from elsewhere: the OAuth App of Sign In with Browser (`Packaging/GitHubApp.xcconfig`, not committed). |
 | `Packaging/DMG/` | The background of the DMG's window, at 1x and 2x (`script/make_dmg_background.swift` draws it). |
 | `gh-pages` branch | The appcast, which the release workflow commits, served by GitHub Pages at `https://progresshans.github.io/kaern/appcast.xml`: Kaern's `SUFeedURL`. Nothing else lives there. The website, kaern.progresshans.com, has a repository of its own, which holds the domain. |
 | `.env` (from `.env.example`) | Your settings for tries on your Mac. |
@@ -88,15 +89,40 @@ The project's own `MARKETING_VERSION` is only what Debug builds and tries on you
      | `NOTARY_KEY_ID` | Its key ID. |
      | `NOTARY_ISSUER_ID` | The issuer ID. |
      | `SPARKLE_PRIVATE_KEY` | The update key's private half, from step 3. |
+     | `KAERN_GITHUB_CLIENT_ID` | The OAuth App's client ID, from step 6. |
+     | `KAERN_GITHUB_CLIENT_SECRET` | Its client secret. |
 
    - Delete the exported `.p12` and the key file once they're in.
-6. **A build on GitHub:** after pushing `develop`, check Actions › CI. Besides the KaernKit tests and a Debug build,
+6. **Sign In with Browser:** the OAuth App Kaern signs in to GitHub as. A build without one signs in with tokens only.
+   - Register it under the organization that stands for Kaern: its Settings › Developer settings › OAuth apps › New OAuth
+     app. People see its name, logo and homepage when they sign in.
+
+     | Field | Value |
+     |---|---|
+     | Application name | `Kaern` |
+     | Homepage URL | `https://kaern.progresshans.com` |
+     | Authorization callback URL | `kaern://sign-in/github`, without wildcard matching |
+     | Expire user access tokens | On, as GitHub has it. Kaern gets the next token before one ends (they last eight hours). |
+     | Enable Device Flow | Off: anyone could use it to sign people in as Kaern. |
+
+   - On the app's page, generate a client secret. It and the client ID go into the release environment (step 5).
+   - For builds on your Mac, put both in `Packaging/GitHubApp.xcconfig`, which git ignores:
+     ```
+     KAERN_GITHUB_CLIENT_ID = …
+     KAERN_GITHUB_CLIENT_SECRET = …
+     ```
+   - The secret ships inside the app, so it isn't one to people who have the app. What protects a sign-in is PKCE and the
+     callback, which only the Kaern that asked gets. If the secret is misused, generate another, release a version with
+     it, and delete the old one: copies with the old one can't sign in or renew after that.
+   - An organization that restricts OAuth apps has to approve Kaern before its private repositories show. The organization
+     that owns the app doesn't.
+7. **A build on GitHub:** after pushing `develop`, check Actions › CI. Besides the KaernKit tests and a Debug build,
    it makes the release build as a tag would, signed ad hoc and with no secrets, on the same kind of GitHub Mac.
    - A push to `main` starts no CI: `main` only moves for a release, whose workflow tests that commit itself.
    - Both workflows run on GitHub's `xcode-27` image: macOS 27 with its default Xcode 27. It's a public preview and,
      for now, the only macOS 27 image. When GitHub releases a `macos-27` label, change `runs-on` in both.
    - Mac runners are free for public repositories; a private one spends its Actions minutes at ten times the rate.
-7. **GitHub Pages**, after the first release (it makes the `gh-pages` branch): in Settings › Pages, set Source to
+8. **GitHub Pages**, after the first release (it makes the `gh-pages` branch): in Settings › Pages, set Source to
    "Deploy from a branch", the branch to `gh-pages` and the folder to `/ (root)`. The appcast is then at
    `https://progresshans.github.io/kaern/appcast.xml`, Kaern's `SUFeedURL`. Leave the custom domain empty: the
    website has kaern.progresshans.com, in a repository of its own, and the appcast mustn't move with it.

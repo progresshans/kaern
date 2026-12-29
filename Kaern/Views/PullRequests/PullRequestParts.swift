@@ -333,7 +333,7 @@ struct PullRequestNotice {
     }
 
     enum Kind {
-        case signIn, key, limit, offline, away
+        case signIn, waiting, key, limit, offline, away
     }
 
     var kind: Kind
@@ -341,6 +341,8 @@ struct PullRequestNotice {
     var text: String
     /// Small print under the buttons.
     var note: String?
+    /// Why signing in just came to nothing.
+    var failure: String?
     var actions: [Action] = []
     /// The sidebar's sentence and button.
     var short: String
@@ -349,7 +351,7 @@ struct PullRequestNotice {
     /// The kind as an icon, its lines `width` wide.
     func icon(_ width: CGFloat) -> SVGIcon {
         switch kind {
-        case .signIn: Icons.pullRequest(width)
+        case .signIn, .waiting: Icons.pullRequest(width)
         case .key: Icons.key(width)
         case .limit: Icons.clock(width)
         case .offline, .away: Icons.cloudOff(width)
@@ -360,45 +362,84 @@ struct PullRequestNotice {
     init?(pulls: PullRequestsModel, source: GitHubRepositoryName, page: OpenPullRequest? = nil) {
         let service = source.host == "github.com" ? "GitHub" : source.host
         let name = source.fullName
+        let problem = page.map(\.problem) ?? pulls.problem
+        let accounts = GitHubAccess.accounts(for: source)
+        let usesBrowser = (accounts.first { $0.login == pulls.login } ?? accounts.first)?.usesBrowser == true
+        let browser = BrowserSignIn.shared, canUseBrowser = GitHubSignIns.shared.canSignIn(to: source.host)
+        // The sheet has both ways to sign in.
         let signIn = { pulls.isSigningIn = true }
+        let withBrowser = Action(title: "Sign In with Browser…", isMain: true) { browser.start() }
+        let withToken = Action(title: "Use a Token…", run: signIn)
         let showList = Action(title: "Show") { pulls.showList() }
         let tryAgain = Action(title: "Try Again", isMain: true) { if let page { page.refresh() } else { pulls.refresh() } }
         func tokenPage(fineGrained: Bool) -> URL? {
             URL(string: "https://\(source.host)/settings/" + (fineGrained ? "personal-access-tokens" : "tokens"))
         }
 
-        switch (pulls.isSignedIn, page.map(\.problem) ?? pulls.problem) {
+        if browser.isWaiting, canUseBrowser, !pulls.isSignedIn || problem == .signInTurnedDown || problem?.isRefusal == true {
+            kind = .waiting
+            title = "Waiting for \(service)…"
+            text = "Finish in your browser. Kaern picks it up by itself."
+            let cancel = Action(title: "Cancel") { browser.cancel() }
+            actions = [Action(title: "Open the Page Again") { browser.openAgain() }, cancel]
+            short = "Waiting for \(service) in your browser…"
+            shortAction = cancel
+            return
+        }
+        failure = canUseBrowser ? browser.failure : nil
+
+        switch (pulls.isSignedIn, problem) {
         case (false, _):
             kind = .signIn
             title = "Sign in to \(service) to see pull requests"
-            text = "What’s open on \(name), how its checks and reviews went, and what waits on your review: here and in the sidebar."
-            note = "You sign in with a token you make on \(service). It stays in your Keychain."
-            actions = [Action(title: "Sign In…", isMain: true, run: signIn)]
+            text = "Read the conversation and the changes, comment on lines, and send reviews for \(name) without leaving Kaern."
             short = "Sign in to \(service) to see the pull requests of this repository."
-            shortAction = actions.first
+            if canUseBrowser {
+                actions = [withBrowser, withToken]
+                note = "You sign in on github.com, so Kaern never sees your password. The token stays in your Keychain."
+                shortAction = Action(title: "Sign In…", isMain: true) {
+                    // The list's page says the rest.
+                    pulls.showList()
+                    browser.start()
+                }
+            } else {
+                actions = [Action(title: "Sign In…", isMain: true, run: signIn)]
+                note = "You sign in with a token you make on \(service). It stays in your Keychain."
+                shortAction = actions.first
+            }
         case (_, .signInTurnedDown?):
             kind = .key
             title = "\(service) turned down the saved sign-in"
-            text = "The token expired, or it was deleted on \(service). Sign in again to see the pull requests of \(name)."
-            actions = [Action(title: "Sign In Again…", isMain: true, run: signIn)]
+            text = (usesBrowser ? "It was taken back on \(service), or Kaern wasn’t used for six months." : "The token expired, or it was deleted on \(service).")
+                + " Sign in again to see the pull requests of \(name)."
+            actions = [Action(title: "Sign In Again…", isMain: true, run: usesBrowser && canUseBrowser ? withBrowser.run : signIn)]
             short = "\(service) turned down the saved sign-in."
             shortAction = actions.first
-        case (_, .noPermission(let fineGrained)?):
+        case (_, .noPermission(let fineGrained)?) where !usesBrowser:
             kind = .signIn
             title = "Your token can’t read pull requests"
-            text = "The token saved for \(source.host) works for fetch and push, but it has no access to pull requests. Sign in with another one, or give it that permission."
+            text = "The token saved for \(source.host) works for fetch and push, but it has no access to pull requests. "
+                + (canUseBrowser ? "Sign in with the browser, or give the token that permission." : "Sign in with another one, or give it that permission.")
             note = "Fetch and push keep working as before."
-            actions = [Action(title: "Use Another Token…", isMain: true, run: signIn),
+            actions = [canUseBrowser ? withBrowser : Action(title: "Use Another Token…", isMain: true, run: signIn),
                        Action(title: "Edit the Token on \(service)…") { pulls.openPage(tokenPage(fineGrained: fineGrained)) }]
             short = "Your token can’t read pull requests."
             shortAction = showList
-        case (_, .notFound?):
+        case (_, .notFound?), (_, .noPermission?):
             kind = .signIn
             title = "\(service) doesn’t show \(name) to this account"
-            text = "It may be private, renamed or deleted, or your token wasn’t given access to it."
-            actions = [Action(title: "Use Another Token…", isMain: true, run: signIn),
+            text = "It may be private, renamed or deleted" + (usesBrowser ? "." : ", or your token wasn’t given access to it.")
+            actions = [Action(title: canUseBrowser ? "Use Another Account…" : "Use Another Token…", isMain: true, run: signIn),
                        Action(title: "Open on \(service)") { pulls.openPage(source.pullRequestsPage) }]
             short = "\(service) doesn’t show this repository to your account."
+            shortAction = showList
+        case (_, .organizationApproval?) where usesBrowser:
+            kind = .signIn
+            title = "This organization hasn’t approved Kaern yet"
+            text = "You’re signed in, but the owners of an organization decide which apps can open its private repositories. Ask them to approve Kaern. Your other repositories already work."
+            note = "Kaern looks again when you come back to this window."
+            actions = [Action(title: "Request Approval on \(service)…", isMain: true) { pulls.openPage(GitHubSignIns.shared.app?.settingsPage) }, withToken]
+            short = "This organization hasn’t approved Kaern yet."
             shortAction = showList
         case (_, .organizationApproval?):
             kind = .signIn
@@ -410,9 +451,10 @@ struct PullRequestNotice {
         case (_, .singleSignOn(let page)?):
             kind = .signIn
             title = "This organization wants its own sign-on"
-            text = "Your token has to be authorized for the organization’s single sign-on before it can open \(name)."
+            text = "Your \(usesBrowser ? "sign-in" : "token") has to be authorized for the organization’s single sign-on before it can open \(name)."
             note = "Kaern looks again when you come back to this window."
-            actions = [Action(title: "Authorize on \(service)…", isMain: true) { pulls.openPage(page ?? tokenPage(fineGrained: false)) }]
+            let settings = usesBrowser ? GitHubSignIns.shared.app?.settingsPage : tokenPage(fineGrained: false)
+            actions = [Action(title: "Authorize on \(service)…", isMain: true) { pulls.openPage(page ?? settings) }]
             short = "This organization wants its own sign-on."
             shortAction = showList
         case (_, .limit(let until)?):
@@ -450,7 +492,7 @@ extension PullRequestNotice {
     /// Where the page of a pull request would be that was never opened: Kaern has nothing of it to show.
     func forPage(_ number: Int, tryAgain: @escaping () -> Void, showList: @escaping () -> Void) -> PullRequestNotice {
         switch kind {
-        case .signIn, .key: return self
+        case .signIn, .waiting, .key: return self
         case .limit, .offline, .away: break
         }
         var notice = self
@@ -468,7 +510,7 @@ struct PullRequestSignIn: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: $pulls.isSigningIn) {
-            SignInSheet(initialHost: pulls.source?.host ?? "github.com") { pulls.signedIn($0) }
+            SignInSheet(initialHost: pulls.source?.host ?? "github.com")
                 .environment(AppModel.shared)
         }
     }
@@ -511,15 +553,20 @@ struct PullRequestNoticeBand: View {
 
     var body: some View {
         HStack(spacing: z(8)) {
-            Icon(notice.icon(1.5), size: 15)
-                .foregroundStyle(notice.kind == .key ? K.mod : K.label2)
-                .frame(width: z(16))
-            Text("\(Text(notice.title + ".").font(KFont.weighted(12.5, 0.35)).foregroundStyle(K.label)) \(Text(text))")
+            Group {
+                if notice.kind == .waiting {
+                    Spinner(size: 14)
+                } else {
+                    Icon(notice.icon(1.5), size: 15).foregroundStyle(notice.kind == .key ? K.mod : K.label2)
+                }
+            }
+            .frame(width: z(16))
+            Text("\(Text(notice.title + (notice.title.hasSuffix("…") ? "" : ".")).font(KFont.weighted(12.5, 0.35)).foregroundStyle(K.label)) \(Text(text))")
                 .font(.system(size: z(12.5)))
                 .foregroundStyle(K.label2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if let action = notice.actions.first {
+            ForEach(notice.kind == .waiting ? notice.actions : Array(notice.actions.prefix(1))) { action in
                 GhostButton(title: action.title, action: action.run)
             }
         }
@@ -535,6 +582,7 @@ struct PullRequestNoticeBand: View {
         return switch notice.kind {
         case .limit: notice.text + " " + from
         case .away: from + " " + notice.text
+        case .waiting: notice.text
         case .signIn, .key, .offline: from
         }
     }

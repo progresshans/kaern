@@ -13,6 +13,8 @@ nonisolated struct AskpassRequest: Codable, Sendable {
     var repository: String
     /// The asker's parent, ssh: a second question about the same key from it means the first answer was wrong.
     var asker: Int32
+    /// Not ssh's question but git's: a sign-in for a server (`GitSignIns`).
+    var credential: GitCredentialHelper.Question?
 }
 
 /// The app's reply, a line of JSON: the answer to print, or none (`ok` false) with a note for ssh's error output.
@@ -83,13 +85,16 @@ nonisolated enum AskpassSocket {
     }
 }
 
-/// Kaern started by ssh as its asker (`SSH_ASKPASS`, with `KAERN_ASKPASS` set): hands the question to the running
-/// app, prints the answer, and ends, without starting the app.
+/// Kaern started by ssh as its asker (`SSH_ASKPASS`, with `KAERN_ASKPASS` set), or by git as a credential helper: hands
+/// the question to the running app, prints the answer, and ends, without starting the app.
 nonisolated enum AskpassClient {
     /// Asks and exits when that's how Kaern was started; returns otherwise.
     static func runIfAsked() {
         let environment = ProcessInfo.processInfo.environment
         let arguments = CommandLine.arguments
+        if arguments.count >= 3, arguments[1] == GitCredentialHelper.flag {
+            answerGit(arguments[2], environment)
+        }
         guard let socket = environment[GitAskpass.Key.socket], !socket.isEmpty,
               arguments.count >= 2, !arguments[1].hasPrefix("-") else { return }
         let request = AskpassRequest(token: environment[GitAskpass.Key.token] ?? "", prompt: arguments[1],
@@ -100,5 +105,21 @@ nonisolated enum AskpassClient {
         guard reply.ok else { exit(1) }
         if let answer = reply.answer { FileHandle.standardOutput.write(Data((answer + "\n").utf8)) }
         exit(0)
+    }
+
+    /// `git-credential-…get`, `store` or `erase`: what isn't Kaern's goes on to your own helpers.
+    private static func answerGit(_ operation: String, _ environment: [String: String]) -> Never {
+        let input = FileHandle.standardInput.readDataToEndOfFile()
+        if let question = GitCredentialHelper.Question(operation: operation, input: input),
+           let socket = environment[GitAskpass.Key.socket], !socket.isEmpty {
+            let request = AskpassRequest(token: environment[GitAskpass.Key.token] ?? "", prompt: "", mode: nil,
+                                         action: environment[GitAskpass.Key.action] ?? "",
+                                         repository: environment[GitAskpass.Key.repository] ?? "", asker: getppid(), credential: question)
+            if let reply = AskpassSocket.send(request, to: socket), reply.ok {
+                if let answer = reply.answer { FileHandle.standardOutput.write(Data(answer.utf8)) }
+                exit(0)
+            }
+        }
+        exit(GitCredentialHelper.passOn(operation, input: input, environment: environment))
     }
 }

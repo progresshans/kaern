@@ -157,21 +157,19 @@ final class CloneModel {
         hosted = []
         let kind = source
         Task {
-            guard let runner = AppModel.shared.runner,
-                  let token = await runner.credential(host: account.host, username: account.login) else {
-                listState = .failed("Kaern couldn’t read the token for \(account.login) from the Keychain. Sign in again in Settings › Accounts.")
-                return
-            }
             do {
                 let list: [HostedRepository]
                 if kind == .github {
-                    list = try await GitHubClient(baseURL: GitHubAccess.apiURL(for: account.host), token: token).repositories()
+                    list = try await GitHubAccess.client(for: account).repositories()
                 } else {
-                    list = try await GitLabClient.projects(host: account.host, token: token)
+                    list = try await GitLabClient.projects(host: account.host, token: GitHubAccess.token(for: account))
                 }
                 guard source == kind else { return }
                 hosted = list
                 listState = .loaded
+            } catch HostingProblem.signInTurnedDown {
+                guard source == kind else { return }
+                listState = .failed("Kaern couldn’t read the token for \(account.login) from the Keychain. Sign in again in Settings › Accounts.")
             } catch {
                 guard source == kind else { return }
                 listState = .failed(error.localizedDescription)

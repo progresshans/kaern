@@ -19,5 +19,10 @@
 	<false/>
 	<key>SUEnableSystemProfiling</key>
 	<false/>
+	<!-- The OAuth App of Sign In with Browser (Kaern.xcconfig). Empty: the build has no browser sign-in. -->
+	<key>KaernGitHubClientID</key>
+	<string>$(KAERN_GITHUB_CLIENT_ID)</string>
+	<key>KaernGitHubClientSecret</key>
+	<string>$(KAERN_GITHUB_CLIENT_SECRET)</string>
 </dict>
 </plist>

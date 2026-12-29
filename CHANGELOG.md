@@ -24,6 +24,8 @@ What changed in each version of Kaern. A version's section is what its update wi
   with your review: Comment, Approve or Request Changes. Viewed folds a file and brings up the next one. The panel asks for
   reviews, runs failed checks again and marks your draft as ready for review.
 - What you haven't sent stays as a draft, also when Kaern quits or there's no connection. Nothing goes out by itself.
+- Sign In with Browser signs you in on github.com, without a token to make first. Kaern keeps the sign-in in your Keychain,
+  renews it by itself, and fetches and pushes over HTTPS with it too. A personal access token works as before.
 - Check Out on a pull request gets you its branch. One from a fork gets a branch that follows the pull request, so Pull
   brings its new commits, without adding the fork as a remote. Uncommitted changes can go into a stash first, and ⌘Z takes
   all of it back. One that conflicts says in which files, and Merge starts on resolving them on your Mac.

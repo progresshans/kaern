@@ -9,6 +9,7 @@ extension DebugDriver {
 
     /// pulls list | leave | filter all|mine|review | closed on|off | query [text] | oldest on|off | more | refresh |
     /// open <n> | choose <owner/name> | signIn | token <text> (typed into the sign-in sheet, then Return) | signOut <login> |
+    /// browser [again|cancel] | callback <address> |
     /// front (Kaern comes to the front) | online on|off | card <n>|toolbar|off (what shows about one under the pointer on its label,
     /// or from the toolbar) | checkout on|off (its popover) | checkOut <name> [stash] | mergeBase (asks) | graph (Show in Graph)
     ///
@@ -41,7 +42,15 @@ extension DebugDriver {
         case "choose": pulls.sources.first { $0.fullName == rest }.map(pulls.choose)
         case "signIn": pulls.isSigningIn = rest != "off"
         case "token": typeToken(rest)
-        case "signOut": HostingAccount.all = HostingAccount.all.filter { $0.login != rest }
+        case "signOut": HostingAccount.all.filter { $0.login == rest }.forEach { $0.remove() }
+        // Signing in in the browser: browser | browser again | browser cancel | callback <address> (what GitHub sent back)
+        case "browser":
+            switch rest {
+            case "again": BrowserSignIn.shared.openAgain()
+            case "cancel": BrowserSignIn.shared.cancel()
+            default: BrowserSignIn.shared.start()
+            }
+        case "callback": URL(string: rest).map(BrowserSignIn.shared.receive)
         case "front": pulls.appBecameActive()
         case "side", "show", "new", "file", "step", "arrow", "commit", "thread", "unfold", "fold", "outdated", "files", "hideViewed", "reload", "link":
             if let page = pulls.shownPage { onPage(page, args.first ?? "", rest) }
@@ -267,6 +276,9 @@ extension DebugDriver {
             "notice": notice.map { ["title": $0.title, "short": $0.short, "actions": $0.actions.map(\.title)] as [String: Any] } ?? NSNull(),
             // The sheet over the window is up (it goes after `signingIn` does).
             "signingIn": pulls.isSigningIn, "sheet": controller?.window?.attachedSheet != nil, "accounts": HostingAccount.all.map(\.id),
+            "browser": ["available": GitHubSignIns.shared.app != nil, "waiting": BrowserSignIn.shared.isWaiting,
+                        "page": BrowserSignIn.shared.page?.absoluteString ?? "", "failure": BrowserSignIn.shared.failure ?? "",
+                        "count": BrowserSignIn.shared.count, "accounts": HostingAccount.all.filter(\.usesBrowser).map(\.login)] as [String: Any],
         ]
     }
 }

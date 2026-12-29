@@ -393,8 +393,8 @@ private struct SwitchingThumbnail: View {
 
 // MARK: - Accounts
 
-/// A GitHub or GitLab account Kaern signed in to. The token lives in the Keychain (git's
-/// credential helper); Kaern keeps only who it is.
+/// A GitHub or GitLab account Kaern signed in to: with a token, which lives in the Keychain (git's credential helper), or
+/// in the browser (`GitHubSignIns`). This is only who it is.
 struct HostingAccount: Codable, Hashable, Identifiable {
     enum Kind: String, Codable { case github, gitlab }
 
@@ -406,6 +406,10 @@ struct HostingAccount: Codable, Hashable, Identifiable {
     var email: String?
     /// Clone with HTTPS or SSH.
     var clonesWithSSH = false
+    /// (Accounts from before there was that don't have it.)
+    var signedInWithBrowser: Bool?
+
+    var usesBrowser: Bool { signedInWithBrowser == true }
 
     var id: String { "\(host)/\(login)" }
 
@@ -434,6 +438,31 @@ struct HostingAccount: Codable, Hashable, Identifiable {
             UserDefaults.kaern.set(try? JSONEncoder().encode(newValue), forKey: SettingsKey.accounts)
             AccountsChange.shared.count += 1
             NotificationCenter.default.post(name: .kaernSettingsChanged, object: SettingsKey.accounts)
+        }
+    }
+
+    /// Signed in: it takes the place of the same account from before, and keeps what was chosen for it. Every open
+    /// repository hears of it (`AppModel.observeSettings`).
+    @MainActor func add() {
+        var all = Self.all
+        var account = self
+        if let index = all.firstIndex(where: { $0.id == id }) {
+            account.clonesWithSSH = all[index].clonesWithSSH
+            if all[index].usesBrowser, !usesBrowser { GitHubSignIns.shared.remove(all[index]) }
+            all[index] = account
+        } else {
+            all.append(account)
+        }
+        Self.all = all
+    }
+
+    /// Signed out: what it signed in with goes too.
+    @MainActor func remove() {
+        Self.all.removeAll { $0.id == id }
+        if usesBrowser {
+            GitHubSignIns.shared.remove(self)
+        } else if let runner = AppModel.shared.runner {
+            Task { await runner.rejectCredential(host: host, username: login) }
         }
     }
 
@@ -486,19 +515,17 @@ private struct AccountsPane: View {
                         .padding(.top, z(8))
                 }
             }
-            Text("Kaern keeps each token in the Keychain through git’s credential helper — the same place Terminal’s git looks.")
+            Text(selected?.usesBrowser == true
+                 ? "Kaern keeps this sign-in in the Keychain and gives it to the git it runs. Terminal’s git goes on with its own."
+                 : "Kaern keeps each token in the Keychain through git’s credential helper — the same place Terminal’s git looks.")
                 .font(.system(size: z(11.5)))
                 .foregroundStyle(K.label2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, z(52))
         }
         .sheet(isPresented: $signingIn) {
-            SignInSheet(initialHost: signInHost) { account in
-                accounts.removeAll { $0.id == account.id }
-                accounts.append(account)
-                HostingAccount.all = accounts
-                selection = account.id
-            }
-            .environment(app)
+            SignInSheet(initialHost: signInHost) { selection = $0.id }
+                .environment(app)
         }
         .onAppear {
             accounts = HostingAccount.all
@@ -506,12 +533,18 @@ private struct AccountsPane: View {
             takeSignInRequest()
         }
         .onChange(of: SettingsRouter.shared.signInHost) { takeSignInRequest() }
+        // Signed in here, or from the pull requests' page meanwhile.
+        .onChange(of: AccountsChange.shared.count) {
+            accounts = HostingAccount.all
+            if selected == nil { selection = accounts.first?.id }
+        }
         .task(id: selection) { await loadIdentity() }
         .alert(selected.map { "Sign out of \($0.login) on \($0.host)?" } ?? "Sign out?", isPresented: $asksToSignOut) {
             Button("Sign Out", role: .destructive) { removeSelected() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Kaern takes its token out of the Keychain. Your repositories stay as they are; to fetch or push over HTTPS on this server, you sign in again.")
+            Text((selected?.usesBrowser == true ? "Kaern takes this sign-in out of the Keychain and ends it on GitHub." : "Kaern takes its token out of the Keychain.")
+                + " Your repositories stay as they are; to fetch or push over HTTPS on this server, you sign in again.")
         }
     }
 
@@ -569,7 +602,7 @@ private struct AccountsPane: View {
             }
             GridRow {
                 label("Signed in:")
-                Text("with a token · in the Keychain").font(.system(size: z(13))).padding(.top, z(5))
+                Text((account.usesBrowser ? "in the browser" : "with a token") + " · in the Keychain").font(.system(size: z(13))).padding(.top, z(5))
             }
             GridRow {
                 label("Clone with:")
@@ -599,8 +632,14 @@ private struct AccountsPane: View {
             }
             GridRow {
                 Color.clear.frame(width: z(100), height: 1)
-                Button("Sign Out…") { asksToSignOut = true }
-                    .controlSize(.regular)
+                HStack(spacing: z(8)) {
+                    Button("Sign Out…") { asksToSignOut = true }
+                    if account.usesBrowser, let page = GitHubSignIns.shared.app?.settingsPage {
+                        Button("Manage on GitHub…") { NSWorkspace.shared.open(page) }
+                            .help("What Kaern may open on GitHub, and asking an organization’s owners to approve it")
+                    }
+                }
+                .controlSize(.regular)
             }
         }
     }
@@ -643,13 +682,9 @@ private struct AccountsPane: View {
     }
 
     private func removeSelected() {
-        guard let account = selected else { return }
-        accounts.removeAll { $0.id == account.id }
-        HostingAccount.all = accounts
+        selected?.remove()
+        accounts = HostingAccount.all
         selection = accounts.first?.id
-        if let runner = app.runner {
-            Task { await runner.rejectCredential(host: account.host, username: account.login) }
-        }
     }
 }
 
@@ -674,11 +709,12 @@ private struct SmallSquareButton: View {
     }
 }
 
-/// Add account: the server and a personal access token, checked with the server before it's
-/// stored in the Keychain.
+/// Add account: the server, and either the browser (github.com) or a personal access token, checked with the server before
+/// it's stored in the Keychain.
 struct SignInSheet: View {
     var initialHost = "github.com"
-    let completion: (HostingAccount) -> Void
+    /// Who signed in.
+    var completion: (HostingAccount) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var server = "github.com"
@@ -688,10 +724,52 @@ struct SignInSheet: View {
     @State private var failure: String?
     /// The check with the server; Cancel stops it, so an answer that comes later adds nothing.
     @State private var check: Task<Void, Never>?
+    private let browser = BrowserSignIn.shared
+
+    private var canUseBrowser: Bool { GitHubSignIns.shared.canSignIn(to: host) }
+    private var hasToken: Bool { !token.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: z(12)) {
             Text("Sign In").font(.system(size: z(13), weight: .bold))
+            if browser.isWaiting { waiting } else { form }
+        }
+        .padding(z(20))
+        .frame(width: z(420))
+        .onAppear {
+            if initialHost == "github.com" || initialHost == "gitlab.com" {
+                server = initialHost
+            } else {
+                server = "enterprise"
+                otherHost = initialHost
+            }
+        }
+        .onChange(of: browser.count) {
+            browser.account.map(completion)
+            dismiss()
+        }
+    }
+
+    @ViewBuilder
+    private var waiting: some View {
+        HStack(alignment: .firstTextBaseline, spacing: z(9)) {
+            Spinner(size: 13).alignmentGuide(.firstTextBaseline) { $0[.bottom] - z(2) }
+            VStack(alignment: .leading, spacing: z(3)) {
+                Text("Waiting for GitHub…").font(.system(size: z(12.5), weight: .semibold))
+                Text("Finish in your browser. Kaern picks it up by itself.").font(.system(size: z(12))).foregroundStyle(K.label2)
+            }
+        }
+        .padding(.vertical, z(6))
+        HStack(spacing: z(8)) {
+            Button("Open the Page Again") { browser.openAgain() }
+            Spacer(minLength: 0)
+            Button("Cancel") { browser.cancel() }
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    @ViewBuilder
+    private var form: some View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: z(10), verticalSpacing: z(10)) {
                 GridRow {
                     Text("Server").foregroundStyle(K.label2).gridColumnAlignment(.trailing)
@@ -702,7 +780,7 @@ struct SignInSheet: View {
                         Text("GitHub Enterprise…").tag("enterprise")
                     }
                     .labelsHidden()
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if server == "enterprise" {
                     GridRow {
@@ -711,8 +789,22 @@ struct SignInSheet: View {
                             .textFieldStyle(.roundedBorder)
                     }
                 }
+                if canUseBrowser {
+                    GridRow {
+                        Color.clear.frame(width: 1, height: 1)
+                        VStack(alignment: .leading, spacing: z(5)) {
+                            Button("Sign In with Browser…") { browser.start() }
+                                .keyboardShortcut(hasToken ? nil : .defaultAction)
+                            Text(browser.failure ?? "You sign in on github.com, so Kaern never sees your password.")
+                                .font(.system(size: z(11.5)))
+                                .foregroundStyle(browser.failure == nil ? K.label2 : K.err)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.bottom, z(6))
+                    }
+                }
                 GridRow {
-                    Text("Token").foregroundStyle(K.label2)
+                    Text(canUseBrowser ? "Or a token" : "Token").foregroundStyle(K.label2)
                     SecureField("Personal access token", text: $token)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(signIn)
@@ -737,20 +829,9 @@ struct SignInSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 Button("Sign In", action: signIn)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(checking || token.trimmingCharacters(in: .whitespaces).isEmpty || host.isEmpty)
+                    .keyboardShortcut(canUseBrowser && !hasToken ? nil : .defaultAction)
+                    .disabled(checking || !hasToken || host.isEmpty)
             }
-        }
-        .padding(z(20))
-        .frame(width: z(420))
-        .onAppear {
-            if initialHost == "github.com" || initialHost == "gitlab.com" {
-                server = initialHost
-            } else {
-                server = "enterprise"
-                otherHost = initialHost
-            }
-        }
     }
 
     private var host: String {
@@ -787,8 +868,10 @@ struct SignInSheet: View {
                 // Cancelled while the server answered: no token in the Keychain, no account.
                 try Task.checkCancellation()
                 try await runner.approveCredential(host: host, username: user.login, secret: secret)
-                completion(HostingAccount(kind: isGitLab ? .gitlab : .github, host: host, login: user.login, name: user.name,
-                                          userID: user.id, email: user.email))
+                let account = HostingAccount(kind: isGitLab ? .gitlab : .github, host: host, login: user.login, name: user.name,
+                                             userID: user.id, email: user.email)
+                account.add()
+                completion(account)
                 checking = false
                 dismiss()
             } catch let error as HostingError where error.isUnauthorized {

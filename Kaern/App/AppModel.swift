@@ -79,6 +79,7 @@ final class AppModel {
             let userPath = UserDefaults.kaern.string(forKey: GitLocator.userPathKey)
             let resolution = await GitLocator.resolve(userPath: userPath)
             git = resolution
+            GitHubSignIns.shared.updateServers()
             launchUsesSSHAgent = AppSettings.usesSSHAgent
             // Every command goes to Window › Command Log (secrets masked by KaernKit). Without the
             // SSH agent (Settings › Advanced), git and ssh don't see SSH_AUTH_SOCK.
@@ -93,6 +94,7 @@ final class AppModel {
                                removedEnvironment: launchUsesSSHAgent ? [] : ["SSH_AUTH_SOCK"],
                                searchPath: LoginPath.searchPath,
                                askpass: AskpassServer.shared.start(),
+                               signIns: GitHubSignIns.shared.forGit,
                                onCommand: { CommandLog.receive($0) })
             Self.log.info("Using git at \(resolution.url.path(percentEncoded: false), privacy: .public) (\(resolution.source.rawValue, privacy: .public)), version \(resolution.version ?? "unknown", privacy: .public)")
             startRepositories()
@@ -111,6 +113,7 @@ final class AppModel {
                     for model in self.repositories.values { model.updateWatching() }
                 }
                 if key == SettingsKey.accounts {
+                    GitHubSignIns.shared.updateServers()
                     PullRequestStore.keepOnlySignedIn()
                     for model in self.repositories.values { model.pullRequests.accountsChanged() }
                 }

@@ -3,7 +3,8 @@ import Foundation
 import KaernKit
 
 /// The running app's end of `GitAskpass`: a Unix socket read on a thread of its own. Each question goes to
-/// `AskpassCenter` on the main actor and its answer back to the asker. A question whose asker goes away (ssh ended
+/// `AskpassCenter` on the main actor (git's, about signing in to a server, to `GitHubSignIns`) and its answer back to the
+/// asker. A question whose asker goes away (ssh ended
 /// it, or the command was stopped) is taken back.
 nonisolated final class AskpassServer: @unchecked Sendable {
     static let shared = AskpassServer()
@@ -61,7 +62,11 @@ nonisolated final class AskpassServer: @unchecked Sendable {
         let done = DispatchSemaphore(value: 0)
         let reply = ReplyBox()
         Task { @MainActor in
-            reply.set(await AskpassCenter.shared.answer(request, id: id))
+            if let question = request.credential {
+                reply.set(await GitHubSignIns.shared.answer(question, repository: request.repository))
+            } else {
+                reply.set(await AskpassCenter.shared.answer(request, id: id))
+            }
             done.signal()
         }
         // Until the answer comes, notice the asker going away.

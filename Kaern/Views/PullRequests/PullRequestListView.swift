@@ -464,8 +464,13 @@ struct PullRequestNoticePage: View {
 
     var body: some View {
         VStack(spacing: z(7)) {
-            Icon(notice.icon(0.95), size: 32)
-                .foregroundStyle(K.label2)
+            Group {
+                if notice.kind == .waiting {
+                    Spinner(size: 28, lineWidth: z(2.5))
+                } else {
+                    Icon(notice.icon(0.95), size: 32).foregroundStyle(K.label2)
+                }
+            }
                 .frame(width: z(64), height: z(64))
                 .background(RoundedRectangle(cornerRadius: z(18), style: .continuous).fill(K.chip2))
             Text(notice.title)
@@ -481,6 +486,14 @@ struct PullRequestNoticePage: View {
                     ForEach(notice.actions) { SheetActionButton(title: $0.title, primary: $0.isMain, action: $0.run) }
                 }
                 .padding(.top, z(12))
+            }
+            if let failure = notice.failure {
+                Text(failure)
+                    .font(.system(size: z(12.5)))
+                    .lineSpacing(z(1.5))
+                    .foregroundStyle(K.err)
+                    .frame(maxWidth: z(400))
+                    .padding(.top, z(12))
             }
             if let note = notice.note {
                 Text(note)

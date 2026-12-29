@@ -44,7 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PullRequestDraftStore.flush()
         AppModel.shared.isTerminating = true
         QuickLookCopies.removeLast()
-        return .terminateNow
+        guard GitHubSignIns.shared.isRenewing else { return .terminateNow }
+        Task {
+            await GitHubSignIns.shared.finishRenewing()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

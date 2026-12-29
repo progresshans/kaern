@@ -699,14 +699,6 @@ final class PullRequestsModel {
         OpenIn.openLink(page)
     }
 
-    func signedIn(_ account: HostingAccount) {
-        var accounts = HostingAccount.all
-        accounts.removeAll { $0.id == account.id }
-        accounts.append(account)
-        // Every open repository hears of it (`AppModel.observeSettings`).
-        HostingAccount.all = accounts
-    }
-
     func close() {
         timer?.cancel()
         startOver()

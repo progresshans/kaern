@@ -711,6 +711,7 @@ final class DebugDriver {
                 confirmation.confirm()
             }
         case "dismiss":
+            repository.alert = nil
             repository.confirmation = nil
             repository.hookFailure = nil
             repository.publishDraft = nil
