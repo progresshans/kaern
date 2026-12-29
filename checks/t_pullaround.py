@@ -157,7 +157,7 @@ try:
     assert head() == 'feature/reliability-and-release' and git('diff', '--name-only', '--diff-filter=U') == SETTINGS, git('status', '--short')
     d = open_page(11)
     assert stand(d) == ['Merging develop on your Mac', 'Resolve SettingsView.swift, then commit and push', 'resolve'], stand(d)
-    snap('pullaround-merging', mode)
+    snap('pullaround-merging', mode, turning=True)
     print('OK t_pullaround', mode)
 finally:
     quit_app()

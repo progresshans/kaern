@@ -92,7 +92,9 @@ extension GitRepository {
     /// The files that conflict when one commit is merged into another, tried out without touching the working tree. `nil`: git
     /// can't say (a commit that isn't here).
     public func conflictingFiles(merging theirs: String, into ours: String) async -> [String]? {
-        guard let output = try? await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs], accepted: [0, 1]) else { return nil }
+        guard let output = try? await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs], accepted: [0, 1]),
+              // (A commit that isn't here ends with 1 too, as conflicts do, and nothing on standard output.)
+              !output.text.isEmpty else { return nil }
         // The tree it would make, then the files.
         return output.text.split(separator: "\0").dropFirst().map(String.init)
     }

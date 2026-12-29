@@ -388,6 +388,34 @@ struct GitHubTests {
         #expect(await clone.resolve("refs/heads/one") == second && first != second)
     }
 
+    @Test func saysWhatWouldConflictAndLeavesTheFilesAlone() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        for name in ["Settings View.swift", "kept.txt", "설정.txt"] { try repository.write("1\n2\n3\n", to: name) }
+        let base = try await repository.commitAll("first")
+        for name in ["Settings View.swift", "kept.txt", "설정.txt"] { try repository.write("1\nours\n3\n", to: name) }
+        let ours = try await repository.commitAll("ours")
+        try await repository.git(["switch", "-q", "--detach", base])
+        for name in ["Settings View.swift", "설정.txt"] { try repository.write("1\ntheirs\n3\n", to: name) }
+        try repository.write("new\n", to: "new.txt")
+        let theirs = try await repository.commitAll("theirs")
+        try repository.write("not committed\n", to: "kept.txt")
+
+        #expect(await repository.conflictingFiles(merging: theirs, into: ours) == ["Settings View.swift", "설정.txt"])
+        #expect(await repository.conflictingFiles(merging: theirs, into: base) == [])
+        #expect(await repository.conflictingFiles(merging: String(repeating: "1", count: 40), into: ours) == nil)
+        #expect(try await repository.git(["status", "--porcelain"]).text == " M kept.txt\n")
+        #expect(await repository.resolve("HEAD") == theirs)
+
+        // What only a detached head has is in no branch and no tag.
+        #expect(await !repository.isInRefs(theirs))
+        #expect(await repository.isInRefs(base))
+        #expect(await repository.isInRefs(ours))
+        try await repository.git(["tag", "theirs", theirs])
+        #expect(await repository.isInRefs(theirs))
+        #expect(await !repository.isInRefs(String(repeating: "1", count: 40)))
+    }
+
     @Test func findsThePullRequestsOfBranches() async throws {
         let github = GitHubStandIn { name, variables in
             #expect(name == "BranchPullRequests" && variables["b0"] as? String == "feature/x" && variables["b1"] as? String == "none" && variables["n0"] as? Int == 15)
