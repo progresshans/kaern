@@ -419,7 +419,7 @@ struct PullRequestThreadView: View {
             ? SyntaxHighlighter.language(forPath: thread.path).map { HunkSyntax(piece.lines, in: $0) } : nil
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(piece.lines) { line in
-                DiffRowView(item: .unified("\(line.id)", line, hunk, marks: nil, syntax: syntax), repository: repository)
+                DiffRowView(item: .unified("\(line.id)", line, hunk, words: nil, syntax: syntax), repository: repository)
             }
         }
         .padding(.vertical, z(4))

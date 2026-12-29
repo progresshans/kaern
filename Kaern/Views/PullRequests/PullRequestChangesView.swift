@@ -154,6 +154,7 @@ private struct ChangesList: View {
 
     var body: some View {
         let known = Dictionary(page.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        rowCache.makeRoom(for: files.count)
         return ScrollViewReader { proxy in
             ScrollView {
                 TimelineView(.everyMinute) { _ in
@@ -162,11 +163,8 @@ private struct ChangesList: View {
                             let shown = known[file.path] ?? OpenPullRequest.File(path: file.path, letter: file.letter, additions: file.additions, deletions: file.deletions)
                             let isFolded = page.isFolded(shown)
                             Section {
-                                if !isFolded {
-                                    ForEach(rows(of: file)) { row in
-                                        ChangesRowView(row: row, repository: repository, page: page, now: .now) { limits[file.path] = Int.max }
-                                    }
-                                    K.sep.frame(height: 1)
+                                ForEach(isFolded ? [] : rows(of: file)) { row in
+                                    ChangesRowView(row: row, repository: repository, page: page, now: .now) { limits[file.path] = Int.max }
                                 }
                             } header: {
                                 ChangesFileHeader(page: page, file: shown, isFolded: isFolded)
@@ -177,7 +175,6 @@ private struct ChangesList: View {
                                     }
                                     // Far from what shows it isn't there to say where it is. (The one at the top always is.)
                                     .onDisappear { tops.isAbove[file.path] = nil }
-                                    .id("file:" + file.path)
                             }
                         }
                         if files.count > fileLimit {
@@ -225,13 +222,13 @@ private struct ChangesList: View {
         tops.isHeld = true
         tops.quietUntil = .distantFuture
         if index >= fileLimit { fileLimit = index + Self.firstFiles / 2 }
-        var target = "file:" + request.path, anchor = UnitPoint.top
+        var target = files[index].id, anchor = UnitPoint.top
         if let id = request.thread, let row = rows(of: files[index]).first(where: { $0.holds(id) }) {
             target = row.id
             anchor = UnitPoint(x: 0, y: 0.3)
         } else if request.thread == nil, index > 0, let above = page.files.first(where: { $0.path == files[index - 1].path }), page.isFolded(above) {
             // A folded file right above stays in sight.
-            target = "file:" + above.path
+            target = files[index - 1].id
         }
         Task {
             await proxy.bring(target, to: anchor) { page.fileRequest == request }
@@ -280,7 +277,7 @@ private struct ChangesList: View {
             if !places.onFile.isEmpty { rows.append(ChangesRow(id: key("file"), content: .threads(places.onFile, .file))) }
         }
         rows += written.map { ChangesRow(id: key($0.id.uuidString), content: .writing($0.id, .file)) }
-        return rows + lines
+        return rows + lines + [ChangesRow(id: key("end"), content: .end)]
     }
 
     /// The lines, each with what's under it. What of `written` is under one of them is taken out of it.
@@ -301,7 +298,7 @@ private struct ChangesList: View {
             if showsMore {
                 switch item {
                 case .unified(_, let line, let hunk, _, _): row.isOnGitHub = gitHubLines.has(line, in: hunk, of: file)
-                case .split(_, let left, let right, let hunk, _, _, _): row.isOnGitHub = (right ?? left).map { gitHubLines.has($0, in: hunk, of: file) } ?? true
+                case .split(_, let left, let right, let hunk, _, _): row.isOnGitHub = (right ?? left).map { gitHubLines.has($0, in: hunk, of: file) } ?? true
                 case .header, .note, .more: break
                 }
             }
@@ -314,7 +311,7 @@ private struct ChangesList: View {
                         row.lights.left = isLit(.new, line.newNumber)
                         above = line.newNumber
                     }
-                case .split(_, let left, let right, _, _, _, _): row.lights = (left?.kind == .deletion && isLit(.old, left?.oldNumber), isLit(.new, right?.newNumber))
+                case .split(_, let left, let right, _, _, _): row.lights = (left?.kind == .deletion && isLit(.old, left?.oldNumber), isLit(.new, right?.newNumber))
                 case .header, .note, .more: break
                 }
             }
@@ -332,7 +329,7 @@ private struct ChangesList: View {
             case .unified(_, let line, _, _, _):
                 if line.kind != .addition { add(.old, line.oldNumber, .unified) }
                 if line.kind != .deletion { add(.new, line.newNumber, .unified) }
-            case .split(_, let left, let right, _, _, _, _):
+            case .split(_, let left, let right, _, _, _):
                 add(.old, left?.oldNumber, .left)
                 add(.new, right?.newNumber, .right)
             case .header, .note, .more: break
@@ -414,6 +411,8 @@ private struct ChangesRow: Identifiable {
         case threads([ReviewThread], ThreadPlacement)
         /// A comment that isn't sent: its box, or a row that leads back to it.
         case writing(UUID, ThreadPlacement)
+        /// The line under the file.
+        case end
     }
 
     let id: String
@@ -428,7 +427,7 @@ private struct ChangesRow: Identifiable {
     }
 }
 
-/// One view for each row, whatever it is: a lazy list has to make all of them first when some rows are two views.
+/// One view for each row, whatever it is (`DiffRowView` says why).
 private struct ChangesRowView: View {
     let row: ChangesRow
     let repository: RepositoryModel
@@ -437,9 +436,14 @@ private struct ChangesRowView: View {
     let showMore: () -> Void
 
     var body: some View {
+        VStack(spacing: 0) { content }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch row.content {
         case .diff(let item):
-            DiffRowView(item: item, repository: repository, commenting: commenting(item), onShowMore: showMore)
+            DiffRowContent(item: item, repository: repository, commenting: commenting(item), onShowMore: showMore)
         case .special(let file, let special):
             SpecialFileView(file: file, special: special, repository: repository, inList: true)
         case .outdated(let path, let count, let isOpen):
@@ -452,6 +456,8 @@ private struct ChangesRowView: View {
             }
         case .writing(let id, let placement):
             PlacedUnderLines(placement: placement) { LineCommentView(page: page, id: id) }
+        case .end:
+            K.sep.frame(height: 1)
         }
     }
 
@@ -460,7 +466,7 @@ private struct ChangesRowView: View {
         let path: String
         switch item {
         case .unified(_, _, let hunk, _, _): path = hunk.path
-        case .split(_, _, _, let hunk, _, _, _): path = hunk.path
+        case .split(_, _, _, let hunk, _, _): path = hunk.path
         case .header, .note, .more: return nil
         }
         var commenting = LineCommenting(lights: row.lights) { [page] side, line, isShifted in page.write(on: path, side: side, line: line, extending: isShifted) }

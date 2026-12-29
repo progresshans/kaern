@@ -149,3 +149,72 @@ public enum InlineDiff {
         return ranges
     }
 }
+
+/// The changed words of a hunk's lines, worked out when one of them is asked for (its row is drawn), and then only the lines
+/// that are compared with it: of a big pull request most rows are never drawn. The same as ``InlineDiff/highlights(for:)``
+/// says for the whole hunk.
+public final class ChangedWords {
+    private let lines: [DiffLine]
+    private var ranges: [Int: [Range<Int>]] = [:]
+    /// The lines (by their place in the hunk) that were compared.
+    private var compared: Set<Int> = []
+    /// The changed lines around the one asked for last: deleted ones, and the added ones that follow them.
+    private var run: (all: Range<Int>, deletions: [Int], additions: [Int])?
+
+    public init(_ lines: [DiffLine]) {
+        self.lines = lines
+    }
+
+    /// The ranges of `line`, one of the hunk's, that differ from the line it's compared with. `nil`: none are marked.
+    public func ranges(of line: DiffLine) -> [Range<Int>]? {
+        guard line.kind == .deletion || line.kind == .addition, let place = place(of: line) else { return nil }
+        if !compared.contains(place) { compare(place) }
+        return ranges[place]
+    }
+
+    /// A line's id is its position in its hunk; looked up only if it ever isn't.
+    private func place(of line: DiffLine) -> Int? {
+        lines.indices.contains(line.id) && lines[line.id].id == line.id ? line.id : lines.firstIndex { $0.id == line.id }
+    }
+
+    private func compare(_ place: Int) {
+        let run = run(around: place)
+        guard run.deletions.count * run.additions.count > 64 else {
+            for (place, found) in InlineDiff.highlights(for: run.all.map { ($0, lines[$0].kind, lines[$0].text) }) { ranges[place] = found }
+            compared.formUnion(run.all)
+            return
+        }
+        // Many lines: each is compared with the one across from it.
+        compared.insert(place)
+        let isOld = lines[place].kind == .deletion
+        guard let row = (isOld ? run.deletions : run.additions).firstIndex(of: place), row < min(run.deletions.count, run.additions.count) else { return }
+        let old = run.deletions[row], new = run.additions[row]
+        compared.formUnion([old, new])
+        guard let match = InlineDiff.compare(old: lines[old].text, new: lines[new].text) else { return }
+        ranges[old] = match.old
+        ranges[new] = match.new
+    }
+
+    private func run(around place: Int) -> (all: Range<Int>, deletions: [Int], additions: [Int]) {
+        if let run, run.all.contains(place) { return run }
+        /// Whether a line and the one after it are in one run: a deleted line after an added one starts another.
+        func isOne(_ line: DiffLine.Kind, _ next: DiffLine.Kind) -> Bool {
+            line != .context && next != .context && !(line == .addition && next == .deletion)
+        }
+        // (“No newline at end of file” is between lines, and in neither.)
+        var first = place, last = place, kind = lines[place].kind
+        while first > 0, lines[first - 1].kind == .noNewline || isOne(lines[first - 1].kind, kind) {
+            first -= 1
+            if lines[first].kind != .noNewline { kind = lines[first].kind }
+        }
+        kind = lines[place].kind
+        while last + 1 < lines.count, lines[last + 1].kind == .noNewline || isOne(kind, lines[last + 1].kind) {
+            last += 1
+            if lines[last].kind != .noNewline { kind = lines[last].kind }
+        }
+        let all = first ..< last + 1
+        let found = (all, all.filter { lines[$0].kind == .deletion }, all.filter { lines[$0].kind == .addition })
+        run = found
+        return found
+    }
+}
