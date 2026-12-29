@@ -105,6 +105,7 @@ CHECKS = [
     Check('t_pullpage', 'pulls launch', dark=True, seconds=30),
     Check('t_pullchanges', 'pulls review', dark=True, seconds=35),
     Check('t_pullwrite', 'pulls menus launch', dark=True, seconds=40),
+    Check('t_pullaround', 'pulls menus graph pull conflicts undo', dark=True, seconds=40),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
@@ -127,7 +128,7 @@ AREAS = [
     (r'Views/QuickOpen/|Models/FuzzyMatch', 'quickopen'),
     (r'App/Activity\.swift|RepositoryModel\+Fetch|App/FailureHelp|Git/GitFailure|Models/GitProgress|GitRepository\+Remotes|KaernKit/Hosting/',
      'activity fetch repositories pull'),
-    (r'Views/PullRequests/|PullRequestsModel|OpenPullRequest|PullRequestDraft|App/GitHubAccess|KaernKit/Hosting/|GitRepository\+PullRequests', 'pulls'),
+    (r'Views/PullRequests/|PullRequestsModel|OpenPullRequest|PullRequestDraft|RepositoryModel\+PullRequests|App/GitHubAccess|KaernKit/Hosting/|GitRepository\+PullRequests', 'pulls'),
     (r'Kaern/Settings/|UserDefaults\+Kaern|App/TestSession|Engine/GitLocator', 'settings launch'),
     (r'AppModel\+Start|Views/Start/|Views/Welcome/|Window/WindowSheet|GitRepository\+Create|Models/FolderSurvey|Models/RemoteURL', 'start'),
     (r'Views/Repositories/', 'repositories'),

@@ -117,6 +117,15 @@ class GitHub:
         if pulls is None:
             return 200, {}, {'data': {'viewer': viewer, 'repository': None}, 'errors': [
                 {'type': 'NOT_FOUND', 'path': ['repository'], 'message': "Could not resolve to a Repository with the name '%s'." % asked}]}
+        if name == 'BranchPullRequests':
+            answer = {}
+            for key, value in variables.items():
+                if re.fullmatch(r'b\d+', key):
+                    some = sorted((p for p in pulls if p['head'] == value and p['state'] in ('OPEN', 'MERGED')), key=lambda p: p['updated'], reverse=True)
+                    answer[key] = {'nodes': [self._row(p) for p in some[:2]]}
+                elif re.fullmatch(r'n\d+', key):
+                    answer[key] = next((self._row(p) for p in pulls if p['number'] == value), None)
+            return 200, {}, {'data': {'viewer': viewer, 'repository': answer}}
         if 'number' in variables: return self._page_reply(name, variables, viewer, asked, pulls)
         opened, closed = [p for p in pulls if p['state'] == 'OPEN'], [p for p in pulls if p['state'] != 'OPEN']
         if name == 'PullRequestPage':
