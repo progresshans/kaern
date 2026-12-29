@@ -380,20 +380,10 @@ struct HookHUD: View {
 struct Spinner: View {
     var size: CGFloat = 14
     var lineWidth: CGFloat = 2
-    @State private var turning = false
 
     var body: some View {
-        ZStack {
-            Circle().stroke(K.accentSoft, lineWidth: lineWidth)
-            Circle().trim(from: 0, to: 0.25)
-                .stroke(K.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(turning ? 360 : 0))
-        }
-        .frame(width: z(size) - lineWidth, height: z(size) - lineWidth)
-        .frame(width: z(size), height: z(size))
-        .onAppear {
-            withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { turning = true }
-        }
+        TurningRing(lineWidth: lineWidth, ring: K.accentSoft)
+            .frame(width: z(size), height: z(size))
     }
 }
 

@@ -38,6 +38,10 @@ What changed in each version of Kaern. A version's section is what its update wi
   remotes (`upstream`), the original's pull requests show, and a menu by the repository's name in the list switches to the
   fork's own.
 
+### Improved
+
+- The turning ring on a tab and in the status bar costs next to no processor time while a fetch or a push runs.
+
 ### Fixed
 
 - The toolbar and status bar stay visible when a conflict or search bar appears, even with long lists of
