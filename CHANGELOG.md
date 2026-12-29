@@ -24,6 +24,12 @@ What changed in each version of Kaern. A version's section is what its update wi
   with your review: Comment, Approve or Request Changes. Viewed folds a file and brings up the next one. The panel asks for
   reviews, runs failed checks again and marks your draft as ready for review.
 - What you haven't sent stays as a draft, also when Kaern quits or there's no connection. Nothing goes out by itself.
+- Check Out on a pull request gets you its branch. One from a fork gets a branch that follows the pull request, so Pull
+  brings its new commits, without adding the fork as a remote. Uncommitted changes can go into a stash first, and ⌘Z takes
+  all of it back. One that conflicts says in which files, and Merge starts on resolving them on your Mac.
+- The pull request of the branch you're on is in the toolbar, with its checks and reviews. Every branch that has one shows
+  it on its row in the sidebar and on its label in the graph, in the color of where it stands. A merged one shows that the
+  branch can go.
 - They're read with your GitHub sign-in (Settings › Accounts, or Sign In… in the section), again when you come back to
   Kaern, after a push, and every few minutes. The last list and the pull requests you opened stay on your Mac, so
   they're there at once and without a connection, and signing out removes them. With a fork and its original among the

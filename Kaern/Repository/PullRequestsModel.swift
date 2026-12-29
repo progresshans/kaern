@@ -59,6 +59,23 @@ final class PullRequestsModel {
     @ObservationIgnored private var opened: [OpenPullRequest] = []
     /// Commits on the checked-out branch that the default branch doesn't have, for Create Pull Request…
     private(set) var unmerged: Unmerged?
+    /// The pull request of each local branch that has one: an open one, or the one it was merged with, while the branch is
+    /// still where it was then.
+    private(set) var byBranch: [String: PullRequest] = [:]
+    /// What local branches follow, as their configuration has it, and for which branches that was read.
+    @ObservationIgnored private var followings: [String: BranchFollowing] = [:]
+    @ObservationIgnored private var followed = ""
+    @ObservationIgnored private var followingsTask: Task<Void, Never>?
+    /// Pull requests of local branches that the list doesn't have (merged ones), and the branches GitHub was asked about.
+    @ObservationIgnored private var found: [PullRequest] = []
+    @ObservationIgnored private var askedAbout: Set<String> = []
+    @ObservationIgnored private var branchTask: Task<Void, Never>?
+    /// An action on a pull request's branch went well, and another one comes after it.
+    @ObservationIgnored var goesOn = false
+    /// Local branches that follow a pull request (`refs/pull/15/head`), not a branch.
+    private(set) var follows: [String: Int] = [:]
+    /// The open ones of the repository itself, by their branches on its remote ("origin/feature/x").
+    private(set) var byRemoteBranch: [String: PullRequest] = [:]
 
     struct Unmerged: Equatable {
         var branch: String
@@ -94,7 +111,9 @@ final class PullRequestsModel {
     }
 
     /// A read is under way (the debug dump: checks wait for this to clear).
-    var isBusy: Bool { readTask != nil || moreTask != nil || laterTask != nil || page?.isBusy == true }
+    var isBusy: Bool {
+        readTask != nil || moreTask != nil || laterTask != nil || followingsTask != nil || branchTask != nil || goesOn || page?.isBusy == true
+    }
 
     // MARK: Which repository
 
@@ -124,6 +143,7 @@ final class PullRequestsModel {
                 self.list = kept.value
                 self.readAt = kept.readAt
                 self.login = account.login
+                self.refsChanged()
                 break
             }
             guard let self, self.generation == generation else { return }
@@ -155,7 +175,7 @@ final class PullRequestsModel {
 
     private func startOver() {
         generation += 1
-        for task in [readTask, moreTask, laterTask, limitTask, unmergedTask] { task?.cancel() }
+        for task in [readTask, moreTask, laterTask, limitTask, unmergedTask, followingsTask, branchTask] { task?.cancel() }
         for page in opened { page.close() }
         opened = []
         page = nil
@@ -171,6 +191,15 @@ final class PullRequestsModel {
         closed = nil
         login = nil
         unmerged = nil
+        byBranch = [:]
+        byRemoteBranch = [:]
+        follows = [:]
+        followings = [:]
+        followed = ""
+        followingsTask = nil
+        found = []
+        askedAbout = []
+        branchTask = nil
         showsClosed = false
         query = ""
     }
@@ -235,6 +264,7 @@ final class PullRequestsModel {
     /// Asks GitHub again, unless the list is from the last `age` seconds.
     func refresh(olderThan age: TimeInterval = 0) {
         guard let source, isSignedIn else { return }
+        if age == 0 { askedAbout = [] }
         shownPage?.refresh(olderThan: age)
         if age > 0 {
             switch problem {
@@ -293,8 +323,13 @@ final class PullRequestsModel {
             problem = nil
             login = answer.login
             self.closed = closed.map { self.closed?.refreshed(with: $0) ?? $0 }
+            // Open ones that were asked for by their branches have to be asked for again: the list doesn't say how they stand now.
+            if found.contains(where: \.isOpen) {
+                found.removeAll(where: \.isOpen)
+                askedAbout = []
+            }
             PullRequestStore.store(first, readAt: now, for: source, login: answer.login)
-            updateUnmerged()
+            refsChanged()
             // There was something open before, and there isn't now: the page shows the ones closed last.
             if !wantsClosed { readClosedIfShown() }
         } catch {
@@ -459,26 +494,105 @@ final class PullRequestsModel {
     var git: GitRepository? { repository?.repository }
 
     /// The open pull request of the checked-out branch.
-    var current: PullRequest? { repository?.currentBranch.flatMap(pullRequest(ofBranch:)) }
+    var current: PullRequest? { repository?.currentBranch.flatMap { byBranch[$0] }.flatMap { $0.isOpen ? $0 : nil } }
 
-    /// The open pull request a local branch belongs to: the one from the branch it tracks on GitHub, or from the branch
-    /// with its name when it tracks none.
-    func pullRequest(ofBranch name: String) -> PullRequest? {
+    /// The local branch a pull request is on: the checked-out one before others, then the one with its branch's name.
+    func localBranch(of pull: PullRequest) -> String? {
+        let names = byBranch.filter { $0.value.number == pull.number }.keys
+        if let current = repository?.currentBranch, names.contains(current) { return current }
+        return names.contains(pull.headBranch) ? pull.headBranch : names.min()
+    }
+
+    /// The branch it comes from as a remote has it here ("origin/feature/x"), when that was fetched.
+    func remoteBranch(of pull: PullRequest) -> String? {
+        guard !pull.isFromFork, let remote = sourceRemote?.name else { return nil }
+        return repository?.refs.remoteBranch(named: "\(remote)/\(pull.headBranch)")?.name
+    }
+
+    /// The branches of the repository were read, or the list of pull requests: which belongs to which may have changed.
+    func refsChanged() {
+        updateUnmerged()
+        guard let repository, let git = repository.repository, source != nil else { return }
+        let branches = repository.refs.localBranches.map { "\($0.name) \($0.upstream ?? "")" }.joined(separator: "\n")
+        guard branches != followed else { return updateBranches() }
+        followed = branches
+        followingsTask?.cancel()
+        followingsTask = Task { [weak self] in
+            let read = await GitCommandTrigger.$current.withValue(.background("Pull requests")) { await git.branchFollowings() }
+            guard let self, !Task.isCancelled else { return }
+            followings = read
+            followingsTask = nil
+            let follows = read.compactMapValues(\.pullRequest)
+            if follows != self.follows { self.follows = follows }
+            updateBranches()
+        }
+    }
+
+    private func updateBranches() {
+        guard let repository, list != nil else { return }
+        var next: [String: PullRequest] = [:]
+        for branch in repository.refs.localBranches { next[branch.name] = pullRequest(of: branch) }
+        if next != byBranch { byBranch = next }
+        var remote: [String: PullRequest] = [:]
+        if let name = sourceRemote?.name { for pull in known where !pull.isFromFork { remote["\(name)/\(pull.headBranch)"] = pull } }
+        if remote != byRemoteBranch { byRemoteBranch = remote }
+        askAboutBranches()
+    }
+
+    /// The pull request a local branch belongs to: the one from the branch it follows on GitHub, or from the branch with its name
+    /// when it follows none.
+    private func pullRequest(of branch: Ref) -> PullRequest? {
+        guard let (owner, name, number) = origin(of: branch) else { return nil }
+        let from = (known + found).filter {
+            $0.number == number || (number == nil && $0.headBranch == name && ($0.headOwner ?? "").caseInsensitiveCompare(owner) == .orderedSame)
+        }
+        // One it was merged with says that the branch can go, so only while nothing was added to it.
+        return from.first(where: \.isOpen) ?? from.first { $0.state == .merged && $0.headCommit == branch.target }
+    }
+
+    /// Where a local branch comes from: a branch of the repository or of a fork, or a pull request by its number.
+    private func origin(of branch: Ref) -> (owner: String, name: String, number: Int?)? {
         guard let repository, let source, let list else { return nil }
         // (The owner as GitHub has it: a repository that moved keeps its old address in the remote.)
-        var owner = list.repository.split(separator: "/").first.map(String.init) ?? source.owner, branch = name
-        if let upstream = repository.refs.localBranch(named: name)?.upstream,
-           let remote = repository.remotes.filter({ upstream.hasPrefix($0.name + "/") }).max(by: { $0.name.count < $1.name.count }) {
-            guard let place = RemoteURL(remote.fetchURL).flatMap({ GitHubRepositoryName($0, servers: [source.host]) }), place.host == source.host else { return nil }
-            if !place.isSame(as: source) { owner = place.owner }
-            branch = String(upstream.dropFirst(remote.name.count + 1))
+        let own = list.repository.split(separator: "/").first.map(String.init) ?? source.owner
+        guard let following = followings[branch.name] else { return (own, branch.name, nil) }
+        let address = repository.remotes.first { $0.name == following.remote }?.fetchURL ?? following.remote
+        guard let place = RemoteURL(address).flatMap({ GitHubRepositoryName($0, servers: [source.host]) }), place.host == source.host else { return nil }
+        if let number = following.pullRequest { return place.isSame(as: source) ? (own, "", number) : nil }
+        return following.branch.map { (place.isSame(as: source) ? own : place.owner, $0, nil) }
+    }
+
+    /// Asks GitHub about the local branches it has seen that no open pull request is known for: they may have been merged. Each
+    /// once, until it moves, or Refresh.
+    private func askAboutBranches() {
+        guard branchTask == nil, problem == nil, readAt != nil, let source, let list, let repository, repository.isVisible else { return }
+        var names: Set<String> = [], numbers: Set<Int> = [], asked: [String] = []
+        // (A branch that follows nothing was never pushed, as far as is known: its name stays here.)
+        for branch in repository.refs.localBranches where byBranch[branch.name] == nil && branch.name != list.defaultBranch && followings[branch.name] != nil {
+            let key = branch.name + " " + branch.target
+            guard names.count + numbers.count < 40, !askedAbout.contains(key), let (_, name, number) = origin(of: branch) else { continue }
+            if let number { numbers.insert(number) } else { names.insert(name) }
+            asked.append(key)
         }
-        return known.first { $0.headBranch == branch && ($0.headOwner ?? "").caseInsensitiveCompare(owner) == .orderedSame }
+        guard !asked.isEmpty else { return }
+        askedAbout.formUnion(asked)
+        let generation = generation, login = login
+        branchTask = Task { [weak self] in
+            let answer = try? await self?.ask(preferring: login) {
+                try await $0.pullRequests(of: source.fullName, from: names.sorted(), numbers: numbers.sorted())
+            }.value
+            guard let self, self.generation == generation, !Task.isCancelled else { return }
+            branchTask = nil
+            // (Without an answer they're asked about with the next list.)
+            guard let answer else { return askedAbout.subtract(asked) }
+            let numbers = Set(answer.map(\.number))
+            found = found.filter { !numbers.contains($0.number) } + answer
+            updateBranches()
+        }
     }
 
     /// Counts what the checked-out branch has and GitHub's default branch doesn't, for the page without open pull requests.
-    /// (Also after each refresh of the repository: a commit, a fetch.)
-    func updateUnmerged() {
+    private func updateUnmerged() {
         guard let repository, let git = repository.repository, source != nil, repository.screen == .pullRequests, list?.open.total == 0,
               let base = list?.defaultBranch, let branch = repository.currentBranch, branch != base, let head = repository.status.headID,
               let remote = sourceRemote, let baseTip = repository.refs.remoteBranch(named: "\(remote.name)/\(base)")?.target else {
@@ -516,15 +630,30 @@ final class PullRequestsModel {
             return
         }
         let row = row ?? pullRequest(number)
-        let page = opened.first { $0.number == number } ?? OpenPullRequest(number: number, pull: row, pulls: self)
-        opened.removeAll { $0 === page }
-        opened.append(page)
-        if opened.count > 8 { opened.removeFirst().close() }
+        let page = kept(number, row: row)
         self.page = page
         repository.review = nil
         repository.clearPicks()
         repository.screen = .pullRequest(number)
         page.open(with: row)
+    }
+
+    /// What there is of a pull request, read now if it wasn't lately: for a look at it from somewhere else than its page.
+    func look(at pull: PullRequest) -> OpenPullRequest {
+        let page = kept(pull.number, row: pull)
+        page.load(with: pull)
+        return page
+    }
+
+    private func kept(_ number: Int, row: PullRequest?) -> OpenPullRequest {
+        let page = opened.first { $0.number == number } ?? OpenPullRequest(number: number, pull: row, pulls: self)
+        opened.removeAll { $0 === page }
+        opened.append(page)
+        if opened.count > 8, let first = opened.first(where: { $0 !== self.page }) {
+            opened.removeAll { $0 === first }
+            first.close()
+        }
+        return page
     }
 
     /// A pull request was read by itself: its row in the list says the same.

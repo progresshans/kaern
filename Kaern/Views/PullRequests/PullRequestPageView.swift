@@ -131,7 +131,7 @@ struct PullRequestPageView: View {
 
     /// `.fchip`: where the pull request stands, and the way back to the panel that says the rest.
     private func panelButton(_ pull: PullRequest, inWords: Bool) -> some View {
-        let stand = PullRequestStand(pull, page.details, files: page.files)
+        let stand = PullRequestStand(page, pull)
         return Button(action: showPanel) {
             HStack(spacing: z(6)) {
                 StateMark(stand.mark)

@@ -74,6 +74,7 @@ struct HistoryView: View {
         // As this pass has them (the latest `onPick`).
         actions.click = click
         actions.switchTo = switchTo
+        actions.openPull = { [repository] in repository.pullRequests.open($0) }
         actions.pickWorkingCopy = { pick(.workingCopy) }
         actions.labelList = { [window] id, onList in
             if onList { window.labelListOwner = id } else if window.labelListOwner == id { window.labelListOwner = nil }
@@ -355,6 +356,7 @@ private struct HistoryList: View {
         let picked = Set(repository.picked)
         let comparison = repository.comparison?.key == repository.comparisonKey ? repository.comparison : nil
         let worktreeBranches = repository.branchesInOtherWorktrees
+        let pulls = repository.pullRequests
         let top = repository.showsWorkingCopy ? KMetric.wipRow : 0
         let hovered = window.labelListOwner == nil ? window.hovered : nil
         HistoryRows(count: shown.count, top: top) {
@@ -376,7 +378,7 @@ private struct HistoryList: View {
                         .layoutValue(key: HistorySlot.self, value: .row(index))
                 } else {
                     let labels = RefLabelItem.labels(for: repository.refs.refs(at: commit.id), headBranch: headBranch,
-                                                     worktrees: worktreeBranches)
+                                                     worktrees: worktreeBranches) { $0.kind == .localBranch ? pulls.byBranch[$0.name] : pulls.byRemoteBranch[$0.name] }
                     CommitRow(
                         commit: commit,
                         graph: row,
@@ -703,6 +705,7 @@ private struct ColumnResizeHandle: View {
 fileprivate final class HistoryRowActions {
     var click: (String) -> Void = { _ in }
     var switchTo: (RefLabelItem) -> Void = { _ in }
+    var openPull: (PullRequest) -> Void = { _ in }
     var pickWorkingCopy: () -> Void = {}
     /// The pointer came onto a commit's list of labels, or left it.
     var labelList: (String, Bool) -> Void = { _, _ in }
@@ -1090,7 +1093,7 @@ private struct CommitRow: View {
             // Over the whole row: its node and lanes too. The first label sits where the column has it.
             if listShown {
                 RefLabelList(labels: labels, lane: lane, origin: CGPoint(x: 10, y: (KMetric.graphRow - RefLabelList.labelHeight) / 2),
-                             minWidth: shownLabelsWidth, switchTo: switchTo) {
+                             minWidth: shownLabelsWidth, switchTo: switchTo, openPull: { actions.openPull($0) }) {
                     pointer(onList: $0)
                 }
                 .opacity(dim)
@@ -1152,7 +1155,7 @@ private struct CommitRow: View {
             HStack(spacing: 0) {
                 HStack(spacing: 0) {
                     RefLabel(label: first, lane: lane, selected: isSelected,
-                             onCut: labels.count == 1 ? { loneLabelIsCut = $0 } : nil)
+                             onCut: labels.count == 1 ? { loneLabelIsCut = $0 } : nil, openPull: { actions.openPull($0) })
                         .onTapGesture(count: 2) { switchTo(first) }
                         .contextTarget(first.contextTarget, ring: ContextRing(radius: z(6), inset: -2))
                         .layoutPriority(1)
@@ -1247,6 +1250,7 @@ private struct RefLabelList: View {
     let minWidth: CGFloat
     /// A double-click on a label (`HistoryView.switchTo`).
     let switchTo: (RefLabelItem) -> Void
+    let openPull: (PullRequest) -> Void
     let hover: (Bool) -> Void
 
     static var labelHeight: CGFloat { z(20) }
@@ -1264,7 +1268,7 @@ private struct RefLabelList: View {
             let up = height > roomBelow && roomAbove > roomBelow
             VStack(alignment: .leading, spacing: Self.gap) {
                 ForEach(up ? labels.reversed() : labels) { label in
-                    RefLabel(label: label, lane: lane, selected: false)
+                    RefLabel(label: label, lane: lane, selected: false, openPull: openPull)
                         .fixedSize()
                         .onTapGesture(count: 2) { switchTo(label) }
                         .contextTarget(label.contextTarget, ring: ContextRing(radius: z(6), inset: -2))

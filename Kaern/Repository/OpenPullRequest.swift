@@ -123,6 +123,13 @@ final class OpenPullRequest {
     @ObservationIgnored var changesUnderWay = 0
     @ObservationIgnored var changeCount = 0
 
+    // On this Mac (`OpenPullRequest+Checkout`).
+    /// The popover for checking it out is open.
+    var isCheckingOut = false
+    /// The files that conflict with the base branch; `nil`: not known (its commits aren't here).
+    var conflicts: [String]?
+    @ObservationIgnored var conflictsOf = ""
+
     #if DEBUG
     /// The line whose "+" shows without a pointer over it: "new 27 Sources/A.swift".
     var debugPlus = ""
@@ -134,6 +141,8 @@ final class OpenPullRequest {
     // What's new since you last looked.
     /// The comments that were there then; other people's others are new. `nil`: nothing is new.
     @ObservationIgnored private var seen: Set<String>?
+    /// The ones that were there when the page showed last. (It's read for other places as well, where nobody reads them.)
+    @ObservationIgnored private var lastSeen: Set<String>?
     private(set) var newCount = 0
     /// The line of the conversation they start at.
     private(set) var firstNew: String?
@@ -186,8 +195,13 @@ final class OpenPullRequest {
         }
         startWriting()
         hasSeenNew = false
+        if hasLookedOnDisk { look(after: lastSeen ?? Self.comments(in: details)) }
+        load(with: row)
+    }
+
+    /// Reads it: what was kept on disk at first, then what GitHub has, unless that's from a moment ago.
+    func load(with row: PullRequest?) {
         if details == nil { pull = row ?? pull }
-        if hasLookedOnDisk { look(after: details) }
         guard !hasLookedOnDisk else {
             refresh(olderThan: isOlder(than: row) ? 0 : PullRequestsModel.freshFor)
             return
@@ -203,7 +217,8 @@ final class OpenPullRequest {
                 guard let self, !Task.isCancelled else { return }
                 self.login = login
                 show(kept.value, texts: texts, readAt: kept.readAt)
-                look(after: kept.value)
+                lastSeen = lastSeen ?? Self.comments(in: kept.value)
+                look(after: lastSeen)
                 break
             }
             guard let self, !Task.isCancelled else { return }
@@ -291,7 +306,7 @@ final class OpenPullRequest {
             await update(answer.value, server: source.server, readAt: now)
             guard !Task.isCancelled, !isClosed else { return }
             // Comments that came in while the page was open are new as well.
-            if seen == nil { look(after: before) }
+            if seen == nil { look(after: Self.comments(in: before)) }
             PullRequestStore.store(answer.value, readAt: now, for: source, login: answer.login)
             pulls.noticed(answer.value.pull)
             dropSentDrafts()
@@ -346,7 +361,9 @@ final class OpenPullRequest {
             updateFiles()
             updateLinePlaces()
             loadChanges()
+            findConflicts()
         }
+        if pulls?.shownPage === self { lastSeen = Self.comments(in: details) }
         updateEntries()
     }
 
@@ -434,11 +451,13 @@ final class OpenPullRequest {
     // MARK: What's new
 
     /// What was there when you looked last: by the comments themselves, not by a time (this Mac's clock isn't GitHub's).
-    private func look(after details: PullRequestDetails?) {
-        seen = details.map { Set($0.comments.map(\.id)) }
+    private func look(after comments: Set<String>?) {
+        seen = comments
         updateNew()
         if newCount == 0 { seen = nil }
     }
+
+    private static func comments(in details: PullRequestDetails?) -> Set<String>? { details.map { Set($0.comments.map(\.id)) } }
 
     private func updateNew() {
         guard let seen else {

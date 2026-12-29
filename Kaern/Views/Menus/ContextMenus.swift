@@ -306,7 +306,8 @@ enum ContextMenus {
             r.from(source) { r.rebase(onto: name) }
         })
         let canSync = isCurrent ? r.status.upstream != nil : tracked != nil
-        menu.addItem(item("Pull", hint: elsewhere ?? (canSync ? nil : "No upstream"), enabled: idle && canSync && tree == nil) {
+        let canPull = isCurrent ? r.canPull : canSync
+        menu.addItem(item("Pull", hint: elsewhere ?? (canPull ? nil : "No upstream"), enabled: idle && canPull && tree == nil) {
             r.from(source) { r.pull(branch: name) }
         })
         menu.addItem(item("Push", hint: canSync || isCurrent ? nil : "No upstream", enabled: idle && (canSync || isCurrent) && !r.remotes.isEmpty) {
@@ -329,11 +330,16 @@ enum ContextMenus {
         }
         menu.addItem(.separator())
         menu.addItem(item("Compare with “\(cur)”", enabled: !isCurrent) { r.compare(branch: name) })
-        let page = tracked.flatMap { tracked in r.remoteURL?.pullRequestPage(branch: tracked.branchName) }
-        menu.addItem(item("Create Pull Request…", hint: tracked == nil ? "Publish it first" : page == nil ? "No web remote" : nil,
-                          enabled: page != nil) {
-            if let page { NSWorkspace.shared.open(page) }
-        })
+        if let pull = r.pullRequests.byBranch[name] {
+            menu.addItem(item("Show Pull Request #\(pull.number)", hint: pull.line) { r.pullRequests.open(pull) })
+            menu.addItem(item("Open Pull Request on GitHub") { r.pullRequests.openPage(pull.page) })
+        } else {
+            let page = tracked.flatMap { tracked in r.remoteURL?.pullRequestPage(branch: tracked.branchName) }
+            menu.addItem(item("Create Pull Request…", hint: tracked == nil ? "Publish it first" : page == nil ? "No web remote" : nil,
+                              enabled: page != nil) {
+                if let page { NSWorkspace.shared.open(page) }
+            })
+        }
         menu.addItem(item("Copy Branch Name") { r.copy(name, toast: "Copied \(name)") })
         return menu
     }
@@ -348,6 +354,17 @@ enum ContextMenus {
         menu.addItem(header(pull.title, "#\(number) · \(pull.authorTitle) · \(pull.headLabel) → \(pull.baseBranch)"))
         menu.addItem(item("Show Pull Request", enabled: pulls.shownPage?.number != number) { pulls.open(pull) })
         menu.addItem(item("Open on GitHub") { pulls.openPage(pull.page) })
+        menu.addItem(.separator())
+        if pull.isOpen {
+            let branch = pulls.localBranch(of: pull), isCurrent = branch != nil && branch == r.currentBranch
+            menu.addItem(item(branch == nil ? "Check Out…" : "Switch to Its Branch…", hint: isCurrent ? "Current branch" : nil,
+                              enabled: !isCurrent && r.activity == nil && !r.isMidOperation && pulls.remote != nil) {
+                pulls.open(pull)
+                // (Its popover is on the page, which comes first.)
+                DispatchQueue.main.async { pulls.shownPage?.isCheckingOut = true }
+            })
+        }
+        menu.addItem(item("Show in Graph") { r.showInGraph(pull, mergeCommit: nil) })
         menu.addItem(.separator())
         menu.addItem(item("Copy Link") { r.copy(pull.page.absoluteString, toast: "Copied the link to #\(number)") })
         menu.addItem(item("Copy Branch Name") { r.copy(pull.headBranch, toast: "Copied \(pull.headBranch)") })

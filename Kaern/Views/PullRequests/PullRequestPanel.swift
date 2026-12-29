@@ -509,7 +509,7 @@ struct PullRequestCheckList: View {
                     StateMark(check.outcome)
                     Text(check.name).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    Text(state).font(.system(size: z(11.5))).foregroundStyle(K.label2).lineLimit(1).fixedSize()
+                    Text(PullRequestCheckList.state(check)).font(.system(size: z(11.5))).foregroundStyle(K.label2).lineLimit(1).fixedSize()
                 }
                 .padding(.leading, z(22))
                 .padding(.trailing, z(6))
@@ -521,27 +521,27 @@ struct PullRequestCheckList: View {
             .disabled(check.page == nil)
             .help((check.workflow.map { "\($0) · " } ?? "") + check.name + (check.page == nil ? "" : "\nOpen its log on GitHub"))
         }
+    }
 
-        /// How long it took or has been running, or why there's nothing to say about that.
-        private var state: String {
-            if let note = check.note { return note }
-            switch check.outcome {
-            case .waiting: return "queued"
-            case .skipped: return "skipped"
-            case .running: return check.started.map { "running · " + Self.duration(Date.now.timeIntervalSince($0)) } ?? "running"
-            case .passed, .failed:
-                guard let started = check.started, let finished = check.finished, finished >= started else { return "" }
-                return Self.duration(finished.timeIntervalSince(started))
-            }
+    /// How long a check took or has been running, or why there's nothing to say about that.
+    static func state(_ check: HostingCheck) -> String {
+        if let note = check.note { return note }
+        switch check.outcome {
+        case .waiting: return "queued"
+        case .skipped: return "skipped"
+        case .running: return check.started.map { "running · " + duration(Date.now.timeIntervalSince($0)) } ?? "running"
+        case .passed, .failed:
+            guard let started = check.started, let finished = check.finished, finished >= started else { return "" }
+            return duration(finished.timeIntervalSince(started))
         }
+    }
 
-        /// "42s", "3m 12s", "1h 04m".
-        private static func duration(_ seconds: TimeInterval) -> String {
-            let seconds = Int(max(0, seconds))
-            if seconds < 60 { return "\(seconds)s" }
-            if seconds < 3_600 { return "\(seconds / 60)m " + String(format: "%02ds", seconds % 60) }
-            return "\(seconds / 3_600)h " + String(format: "%02dm", seconds / 60 % 60)
-        }
+    /// "42s", "3m 12s", "1h 04m".
+    private static func duration(_ seconds: TimeInterval) -> String {
+        let seconds = Int(max(0, seconds))
+        if seconds < 60 { return "\(seconds)s" }
+        if seconds < 3_600 { return "\(seconds / 60)m " + String(format: "%02ds", seconds % 60) }
+        return "\(seconds / 3_600)h " + String(format: "%02dm", seconds / 60 % 60)
     }
 }
 
@@ -549,9 +549,26 @@ struct PullRequestCheckList: View {
 
 /// Where a pull request stands, in a line, and the one thing that moves it on.
 struct PullRequestStand {
-    enum Step {
+    enum Step: Equatable {
         case merge
         case onGitHub
+        /// Merge the base branch in here, to resolve what conflicts.
+        case mergeBase
+        /// That was begun: the files that are left.
+        case resolve
+    }
+
+    /// Its branch on this Mac.
+    struct Local {
+        var branch: String?
+        var isCheckedOut = false
+        /// Commits that aren't pushed yet, while it's checked out.
+        var unpushed = 0
+        /// Files that still conflict, of a merge that was begun on it.
+        var conflicted: [String] = []
+        /// Files that would conflict; `nil`: not known.
+        var conflicts: [String]?
+        var canPush = false
     }
 
     var mark: StateMark.Kind
@@ -559,7 +576,21 @@ struct PullRequestStand {
     var detail: String
     var step: Step?
 
-    init(_ pull: PullRequest, _ details: PullRequestDetails?, files: [OpenPullRequest.File] = [], hasLocalBranch: Bool = false) {
+    init(_ page: OpenPullRequest, _ pull: PullRequest) {
+        let repository = page.pulls?.repository, isCheckedOut = page.isCheckedOut
+        let isMerging = isCheckedOut && repository?.operation?.kind == .merge
+        self.init(pull, page.details, files: page.files, local: Local(
+            branch: page.localBranch, isCheckedOut: isCheckedOut, unpushed: isCheckedOut ? repository?.status.ahead ?? 0 : 0,
+            conflicted: isMerging ? repository?.conflictedPaths ?? [] : [], conflicts: page.conflicts, canPush: page.canPushTo))
+    }
+
+    /// "SettingsView.swift", "SettingsView.swift and App.swift", "3 files".
+    private static func names(_ paths: [String]) -> String {
+        let names = paths.map { ($0 as NSString).lastPathComponent }
+        return names.count == 1 ? names[0] : names.count == 2 ? names.joined(separator: " and ") : "\(names.count) files"
+    }
+
+    init(_ pull: PullRequest, _ details: PullRequestDetails?, files: [OpenPullRequest.File] = [], local: Local = Local()) {
         let base = pull.baseBranch
         mark = .waiting
         detail = switch details?.merging {
@@ -573,7 +604,7 @@ struct PullRequestStand {
             mark = .approved
             title = "Merged into \(base)"
             let commit = details?.mergeCommit.map { "as \($0.prefix(7))" }
-            let branch = hasLocalBranch ? "your local branch can go" : details?.hasHeadBranch == false ? "its branch is gone from GitHub" : nil
+            let branch = local.branch != nil && !local.isCheckedOut ? "your local branch can go" : details?.hasHeadBranch == false ? "its branch is gone from GitHub" : nil
             detail = [commit, branch].compactMap(\.self).joined(separator: " · ")
             return
         case .closed:
@@ -585,13 +616,27 @@ struct PullRequestStand {
         }
         let failed = pull.checks?.failed ?? 0, pending = pull.checks?.pending ?? 0
         let isApproved = pull.review == .approved || (pull.isYours && (pull.review == .noReviews || pull.review == .commented))
-        if details?.merging == .conflicts {
+        if !local.conflicted.isEmpty {
+            mark = .running
+            title = "Merging \(base) on your Mac"
+            detail = "Resolve \(Self.names(local.conflicted)), then commit and push"
+            step = .resolve
+        } else if details?.merging == .conflicts {
             mark = .failed
             title = "Conflicts with \(base)"
-            detail = "They have to be resolved before it can go in"
+            detail = local.conflicts.map { "In " + Self.names($0) } ?? "They have to be resolved before it can go in"
+            if local.unpushed > 0 {
+                detail = "Push your \(Formatters.count(local.unpushed, "commit", "commits")) if they resolve it"
+            } else if local.canPush {
+                step = .mergeBase
+            }
         } else if pull.isDraft {
             title = "Draft"
-            if pull.isYours { detail = "Mark it as ready to ask for reviews" }
+            if local.unpushed > 0 {
+                detail = local.unpushed == 1 ? "1 commit isn’t pushed yet" : "\(local.unpushed) commits aren’t pushed yet"
+            } else if pull.isYours {
+                detail = "Mark it as ready to ask for reviews"
+            }
         } else if details?.mergesItself == true {
             mark = .running
             title = "Merges by itself"
@@ -636,7 +681,7 @@ struct PullRequestBottomBar: View {
     let pull: PullRequest
 
     var body: some View {
-        let stand = PullRequestStand(pull, page.details, files: page.files)
+        let stand = PullRequestStand(page, pull)
         VStack(alignment: .leading, spacing: z(9)) {
             HStack(alignment: .top, spacing: z(7)) {
                 StateMark(stand.mark).padding(.top, z(1))
@@ -649,14 +694,28 @@ struct PullRequestBottomBar: View {
                 switch stand.step {
                 case .merge: PrimaryButton(title: "Merge on GitHub", height: 26, fontSize: 12) { page.pulls?.openPage(pull.page) }.padding(.top, z(3))
                 case .onGitHub: GhostButton(title: "Open on GitHub") { page.pulls?.openPage(pull.page) }.padding(.top, z(4))
+                case .mergeBase:
+                    GhostButton(title: "Merge \(pull.baseBranch.count > 14 ? "It In" : pull.baseBranch)…") { page.askToMergeBase() }
+                        .disabled(repository.activity != nil || repository.isMidOperation)
+                        .padding(.top, z(4))
+                case .resolve: GhostButton(title: "Resolve…") { repository.openConflicts() }.padding(.top, z(4))
                 case nil: EmptyView()
                 }
             }
             .accessibilityElement(children: .contain)
             HStack(spacing: z(6)) {
                 if page.canReview { ReviewButton(page: page, pull: pull) }
-                if pull.isOpen, pull.isDraft, pull.isYours {
-                    PanelBarButton(title: "Ready for Review") { page.markReady() }.disabled(!page.canSend || page.sending.contains("ready"))
+                if pull.isOpen {
+                    if page.isCheckedOut { onItsBranch } else { CheckoutButton(repository: repository, page: page) }
+                } else {
+                    if let branch = page.localBranch, pull.state == .merged, !page.isCheckedOut, branch != page.pulls?.list?.defaultBranch {
+                        PanelBarButton(title: "Delete Local Branch") { repository.from("Pull request") { repository.deleteBranch(branch) } }
+                            .disabled(repository.activity != nil)
+                            .help("Deletes \(branch) on this Mac")
+                    } else {
+                        // (With the other one it's in ⋯: there isn't room for both.)
+                        PanelBarButton(title: "Show in Graph") { repository.showInGraph(pull, mergeCommit: page.details?.mergeCommit) }
+                    }
                 }
                 Spacer(minLength: 0)
                 PullRequestMoreMenu(repository: repository, page: page, pull: pull)
@@ -664,6 +723,43 @@ struct PullRequestBottomBar: View {
         }
         .padding(EdgeInsets(top: z(10), leading: z(14), bottom: z(12), trailing: z(14)))
         .overlay(alignment: .top) { K.sep.frame(height: 1) }
+    }
+
+    /// You're on its branch: what's next there, or that you are.
+    @ViewBuilder
+    private var onItsBranch: some View {
+        let ahead = repository.status.ahead, canMark = pull.isDraft && pull.isYours
+        if ahead > 0, repository.status.upstream != nil {
+            PanelBarButton(title: "Push " + Formatters.count(ahead, "Commit", "Commits"), isMain: !page.canReview) { repository.from("Pull request") { repository.push() } }
+                .disabled(repository.activity != nil || repository.isMidOperation)
+        }
+        if canMark {
+            PanelBarButton(title: "Ready for Review") { page.markReady() }.disabled(!page.canSend || page.sending.contains("ready"))
+        } else if ahead == 0, let branch = page.localBranch {
+            HStack(spacing: z(5)) {
+                Icon(Icons.check, size: 12)
+                Text("On \(branch)").lineLimit(1).truncationMode(.middle)
+            }
+            .font(KFont.weighted(11.5, 0.35))
+            .foregroundStyle(K.accentText)
+            .padding(.horizontal, z(9))
+            .frame(height: z(26))
+            .background(RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(K.accentSoft))
+            .help("\(branch) is checked out")
+        }
+    }
+}
+
+/// `.hdco`: Check Out ▾, or Switch to Branch ▾ when it's here already.
+private struct CheckoutButton: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+
+    var body: some View {
+        @Bindable var page = page
+        PanelBarButton(title: page.localBranch == nil ? "Check Out" : "Switch to Branch") { page.isCheckingOut.toggle() } trailing: { Icon(Icons.chevronDown, size: 9) }
+            .disabled(repository.activity != nil || repository.isMidOperation || page.pulls?.remote == nil)
+            .popover(isPresented: $page.isCheckingOut, arrowEdge: .top) { CheckoutPopover(repository: repository, page: page) }
     }
 }
 
@@ -742,6 +838,11 @@ struct PullRequestMoreMenu: View {
 
     var body: some View {
         Menu {
+            Button("Show in Graph") { repository.showInGraph(pull, mergeCommit: page.details?.mergeCommit) }
+            let other = page.localBranch ?? page.pulls?.remoteBranch(of: pull)
+            Button("Compare with Current Branch") { if let other { repository.leavePullRequests(); repository.compare(branch: other) } }
+                .disabled(other == nil || page.isCheckedOut || repository.currentBranch == nil)
+            Divider()
             Button("Copy Link") { repository.copy(pull.page.absoluteString, toast: "Copied the link to #\(pull.number)") }
             Button("Copy Branch Name") { repository.copy(pull.headBranch, toast: "Copied \(pull.headBranch)") }
             Divider()

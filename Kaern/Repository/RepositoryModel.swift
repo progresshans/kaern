@@ -992,7 +992,7 @@ final class RepositoryModel: Identifiable {
         // conclude from it waits here.
         await debugHold(.decide)
         #endif
-        pullRequests.updateUnmerged()
+        pullRequests.refsChanged()
         if made == ownChanges {
             screenStateChanged()
         } else {

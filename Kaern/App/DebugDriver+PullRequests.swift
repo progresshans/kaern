@@ -9,7 +9,8 @@ extension DebugDriver {
 
     /// pulls list | leave | filter all|mine|review | closed on|off | query [text] | oldest on|off | more | refresh |
     /// open <n> | choose <owner/name> | signIn | token <text> (typed into the sign-in sheet, then Return) | signOut <login> |
-    /// front (Kaern comes to the front) | online on|off
+    /// front (Kaern comes to the front) | online on|off | card <n>|toolbar|off (what shows about one under the pointer on its label,
+    /// or from the toolbar) | checkout on|off (its popover) | checkOut <name> [stash] | mergeBase (asks) | graph (Show in Graph)
     ///
     /// On the page of the one that's open: side conversation|changes | show all|unresolved|mine | new (the pill) | file <path> |
     /// step <n> (‹ › in the bar) | arrow <n> (in the list) | commit <id>|all | thread <id> (its place in the changes) |
@@ -45,6 +46,8 @@ extension DebugDriver {
         case "side", "show", "new", "file", "step", "arrow", "commit", "thread", "unfold", "fold", "outdated", "files", "hideViewed", "reload", "link":
             if let page = pulls.shownPage { onPage(page, args.first ?? "", rest) }
         case "online": AutoFetcher.shared.debugSetOnline(rest != "off")
+        // card <n>: the card a label shows under the pointer | card toolbar: the popover of the toolbar's | card off
+        case "card": DebugPullRequestCard.shared.number = rest == "toolbar" ? 0 : Int(rest)
         default: if let page = pulls.shownPage { write(on: page, args.first ?? "", args.dropFirst().first ?? "", rest) }
         }
     }
@@ -120,6 +123,13 @@ extension DebugDriver {
         case "rerun": page.rerunFailedChecks()
         case "ready": page.markReady()
         case "plus": page.debugPlus = rest
+        case "checkout": page.isCheckingOut = rest != "off"
+        case "checkOut":
+            if let pull = page.pull, let remote = page.pulls?.remote?.address {
+                repository?.checkOut(pull, as: first, existing: page.localBranch == first, stashing: more == "stash", remote: remote)
+            }
+        case "mergeBase": page.askToMergeBase()
+        case "graph": if let pull = page.pull { repository?.showInGraph(pull, mergeCommit: page.details?.mergeCommit) }
         case "bringBack":
             repository?.toast?.bringBack?()
             repository?.toast = nil
@@ -189,7 +199,7 @@ extension DebugDriver {
                 }
             }
         }
-        let stand = page.pull.map { PullRequestStand($0, page.details, files: page.files) }
+        let stand = page.pull.map { PullRequestStand(page, $0) }
         let (rows, hidden) = page.fileRows
         return [
             "number": page.number, "title": page.pull?.title ?? "", "state": page.pull?.state.rawValue ?? "", "has": page.details != nil,
@@ -212,7 +222,8 @@ extension DebugDriver {
             },
             "folded": page.files.filter(page.isFolded).map(\.path), "threads": page.details?.threads.map(\.id) ?? [],
             "notice": page.pulls.flatMap { pulls in pulls.source.flatMap { PullRequestNotice(pulls: pulls, source: $0, page: page) } }?.title ?? "",
-            "writing": writingDump(page),
+            "writing": writingDump(page), "localBranch": page.localBranch ?? "", "isCheckedOut": page.isCheckedOut, "branchName": page.branchName,
+            "conflicts": page.conflicts ?? [], "checkingOut": page.isCheckingOut,
         ]
     }
 
@@ -249,6 +260,7 @@ extension DebugDriver {
             "closedCounts": Dictionary(uniqueKeysWithValues: PullRequestsModel.Filter.allCases.map { ($0.rawValue, pulls.count($0, closed: true) ?? -1) }),
             "sidebar": pulls.openRows(matching: repository.sidebar.filter.trimmingCharacters(in: .whitespaces)).map(\.number),
             "rows": pulls.rows.map(line), "recentlyClosed": pulls.recentlyClosed.map(\.number),
+            "byBranch": pulls.byBranch.mapValues { "\($0.number) \($0.standing.rawValue)" }, "byRemoteBranch": pulls.byRemoteBranch.mapValues(\.number),
             "current": pulls.current?.number ?? 0, "more": pulls.list?.open.next != nil,
             "unmerged": pulls.unmerged.map { "\($0.branch) \($0.count) \($0.base)" } ?? "",
             "page": pulls.shownPage.map(pageDump) ?? NSNull(),

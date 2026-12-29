@@ -119,7 +119,7 @@ struct StatusBarView: View {
             }
             if status.behind > 0 { parts.append("↓\(status.behind) to pull") }
         } else if let branch = status.branch, !repository.remotes.isEmpty {
-            parts.append("\(branch) isn’t published yet")
+            parts.append(repository.followedPullRequest.map { "\(branch) follows #\($0)" } ?? "\(branch) isn’t published yet")
         }
         // ScreenBigRepo: a shallow clone says how much history it has.
         if repository.isShallow, !repository.hasMoreHistory {

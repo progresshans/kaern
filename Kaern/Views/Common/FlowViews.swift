@@ -183,11 +183,20 @@ struct ConfirmationCard: View {
                 .padding(.top, z(10))
             }
             VStack(spacing: z(7)) {
-                AlertButton(title: "Cancel", role: .preferred, action: dismiss)
+                if confirmation.isHarmless {
+                    AlertButton(title: confirmation.confirmTitle, role: .preferred) {
+                        dismiss()
+                        confirmation.confirm()
+                    }
                     .keyboardShortcut(.defaultAction)
-                AlertButton(title: confirmation.confirmTitle, role: .destructive) {
-                    dismiss()
-                    confirmation.confirm()
+                    AlertButton(title: "Cancel", action: dismiss)
+                } else {
+                    AlertButton(title: "Cancel", role: .preferred, action: dismiss)
+                        .keyboardShortcut(.defaultAction)
+                    AlertButton(title: confirmation.confirmTitle, role: .destructive) {
+                        dismiss()
+                        confirmation.confirm()
+                    }
                 }
             }
             .padding(.top, z(16))

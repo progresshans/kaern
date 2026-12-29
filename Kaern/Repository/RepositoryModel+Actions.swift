@@ -111,6 +111,8 @@ struct Confirmation: Identifiable {
     var lost: [CommitSummary] = []
     var note: String?
     var confirmTitle: String
+    /// Nothing is lost by it: its button is the one Return presses.
+    var isHarmless = false
     var confirm: () -> Void
 }
 

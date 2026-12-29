@@ -81,6 +81,21 @@ extension PullRequest {
         }
     }
 
+    /// Where it stands in a few words, for a menu or a tooltip: what's wrong first, then what it waits for.
+    var line: String {
+        switch state {
+        case .merged: return "Merged"
+        case .closed: return "Closed"
+        case .open: break
+        }
+        if review == .changesRequested { return "Changes requested" }
+        if let failed = checks?.failed, failed > 0 { return Formatters.count(failed, "failing check", "failing checks") }
+        if (checks?.pending ?? 0) > 0 { return "Checks running" }
+        if waitsOnYou { return "Waiting on your review" }
+        if isDraft { return "Draft" }
+        return review == .approved ? "Approved" : standing == .ready ? "Ready to merge" : "Waiting for reviews"
+    }
+
     var checksTitle: String {
         guard let checks else { return "unknown" }
         if checks.total == 0 { return "none" }

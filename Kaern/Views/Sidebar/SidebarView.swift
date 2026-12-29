@@ -183,9 +183,15 @@ struct SidebarView: View {
     /// The checked-out branch: ahead and behind come from git status, the freshest count.
     private func currentRow(_ name: String, title: String, nested: Bool) -> some View {
         SidebarRow(icon: Icons.check, iconColor: K.accent, title: title, nested: nested, isCurrent: true,
-                   ahead: repository.upstreamDistance.ahead, behind: repository.upstreamDistance.behind)
+                   ahead: repository.upstreamDistance.ahead, behind: repository.upstreamDistance.behind, pull: mark(name))
             .help("\(name) — checked out")
             .contextTarget(.branch(name), ring: ContextRing(radius: z(6), inset: 0))
+    }
+
+    /// The branch's pull request, and what opens it.
+    private func mark(_ branch: String) -> SidebarRow.Pull? {
+        let pulls = repository.pullRequests
+        return pulls.byBranch[branch].map { pull in SidebarRow.Pull(pull: pull) { pulls.open(pull) } }
     }
 
     @ViewBuilder
@@ -195,14 +201,14 @@ struct SidebarView: View {
         } else if let tree = repository.otherWorktree(checkingOut: ref.name) {
             // ScreenMarks › 워크트리: checked out in another worktree; a click shows that worktree, a
             // double-click opens it in a tab of its own (the click beside it still shows the page at once).
-            SidebarRow(icon: Icons.rowBranch, title: title, nested: nested, ahead: ref.ahead, behind: ref.behind,
+            SidebarRow(icon: Icons.rowBranch, title: title, nested: nested, ahead: ref.ahead, behind: ref.behind, pull: mark(ref.name),
                        trailingIcon: Icons.worktreeMark, isOn: repository.selectedWorktree == tree.path)
                 .help("\(ref.name) — checked out in the worktree \(tree.name). Click to see it, double-click to open it in its own tab.")
                 .onTapGesture { repository.showWorktree(tree) }
                 .simultaneousGesture(TapGesture(count: 2).onEnded { repository.openWorktree(tree.path) })
                 .contextTarget(.branch(ref.name), ring: ContextRing(radius: z(6), inset: 0))
         } else {
-            SidebarRow(icon: Icons.rowBranch, title: title, nested: nested, ahead: ref.ahead, behind: ref.behind)
+            SidebarRow(icon: Icons.rowBranch, title: title, nested: nested, ahead: ref.ahead, behind: ref.behind, pull: mark(ref.name))
                 .help(ref.upstream.map { "\(ref.name) — tracks \($0). Double-click to switch." } ?? "\(ref.name) — double-click to switch.")
                 .onTapGesture(count: 2) { repository.from("Sidebar › double-click branch") { repository.switchBranch(ref.name) } }
                 .contextTarget(.branch(ref.name), ring: ContextRing(radius: z(6), inset: 0))
@@ -795,6 +801,11 @@ private struct SidebarSectionView<Rows: View>: View {
 
 /// A sidebar row (`.si`): 28 pt (42 with a second line), 6 pt hover plate.
 private struct SidebarRow: View {
+    struct Pull {
+        var pull: PullRequest
+        var open: () -> Void
+    }
+
     var icon: SVGIcon?
     var iconSize: CGFloat = 13
     var iconColor: Color = K.label2
@@ -815,6 +826,8 @@ private struct SidebarRow: View {
     var subtitle: String?
     var ahead = 0
     var behind = 0
+    /// A branch's pull request.
+    var pull: Pull?
     /// What a pull request is besides open: Review, Draft, Fork.
     var chip: PullRequestChip?
     var trailingCheck = false
@@ -878,6 +891,7 @@ private struct SidebarRow: View {
                         .frame(maxWidth: z(120), alignment: .trailing)
                         .fixedSize()
                 }
+                if let pull { BranchPullRequestIcon(pull: pull.pull, open: pull.open) }
                 if ahead > 0 { Pill(text: "↑\(ahead)", fill: K.accentSoft, color: K.accentText) }
                 if behind > 0 { Pill(text: "↓\(behind)", fill: K.modBg, color: K.mod) }
                 chip

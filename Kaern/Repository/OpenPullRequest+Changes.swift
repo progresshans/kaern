@@ -222,6 +222,8 @@ extension OpenPullRequest {
                 guard let self, !Task.isCancelled else { return }
                 changes = made
                 changesStage = .ready
+                // Its commits are here now.
+                findConflicts()
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 // What shows from before is still what it was.

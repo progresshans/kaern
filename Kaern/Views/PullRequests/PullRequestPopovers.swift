@@ -285,3 +285,101 @@ struct AskForReviewPopover: View {
         .accessibilityAddTraits(row.isAsked ? .isSelected : [])
     }
 }
+
+// MARK: - Checking out
+
+/// `.copop`: which local branch it gets, and what happens to uncommitted changes.
+struct CheckoutPopover: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    @State private var name = ""
+    @State private var isValid = true
+    @State private var stashes = true
+    /// How many commits the branch that's here misses; `nil`: not known.
+    @State private var behind: Int?
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        let existing = page.localBranch, isExisting = existing == trimmed && existing != nil
+        let isTaken = !isExisting && repository.refs.localBranch(named: trimmed) != nil
+        let isBad = !isValid || isTaken, changes = repository.status.entries.count
+        VStack(alignment: .leading, spacing: z(6)) {
+            Text(isExisting ? "Switch to" : "Check out as").font(KFont.weighted(11.5, 0.35)).foregroundStyle(K.label2)
+            TextField("Branch name", text: $name)
+                .textFieldStyle(.plain)
+                .font(.system(size: z(12), design: .monospaced))
+                .focused($isTyping)
+                .padding(.horizontal, z(8))
+                .frame(height: z(26))
+                .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(K.field)
+                    .overlay(RoundedRectangle(cornerRadius: z(6), style: .continuous)
+                        .strokeBorder(isBad && !trimmed.isEmpty ? K.err : isTyping ? K.accent : K.sepStrong, lineWidth: isTyping || isBad ? 1 : 0.5)))
+                .onSubmit { if !isBad, !trimmed.isEmpty { checkOut(isExisting) } }
+            Text(message(isExisting: isExisting, isTaken: isTaken))
+                .font(.system(size: z(11)))
+                .lineSpacing(z(2))
+                .foregroundStyle(isBad && !trimmed.isEmpty ? K.err : K.label2)
+                .fixedSize(horizontal: false, vertical: true)
+            if changes > 0 {
+                Toggle(isOn: $stashes) {
+                    Text(changes == 1 ? "Stash my uncommitted change first" : "Stash my \(changes.formatted()) uncommitted changes first").font(.system(size: z(12)))
+                }
+                .toggleStyle(.checkbox)
+                .padding(.top, z(4))
+            }
+            HStack(spacing: z(8)) {
+                Spacer(minLength: 0)
+                Button("Cancel") { page.isCheckingOut = false }.keyboardShortcut(.cancelAction)
+                Button(isExisting ? "Switch to Branch" : "Check Out") { checkOut(isExisting) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isBad || trimmed.isEmpty)
+            }
+            .controlSize(.regular)
+            .padding(.top, z(6))
+        }
+        .padding(EdgeInsets(top: z(14), leading: z(16), bottom: z(12), trailing: z(16)))
+        .frame(width: z(340))
+        .foregroundStyle(K.label)
+        .onAppear {
+            name = page.branchName
+            isTyping = true
+        }
+        .task { await count() }
+        .task(id: name) {
+            guard !trimmed.isEmpty else { return }
+            let valid = await repository.isValidBranchName(trimmed)
+            // (The name was typed on meanwhile: that name's own check answers.)
+            if !Task.isCancelled { isValid = valid }
+        }
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+
+    private func message(isExisting: Bool, isTaken: Bool) -> String {
+        guard let pull = page.pull, let remote = page.pulls?.remote?.address else { return "" }
+        if trimmed.isEmpty { return "Name the local branch." }
+        if !isValid { return "Branch names can’t have spaces, ~ ^ : ? * [ \\ or “..”, or start with - or /." }
+        if isTaken { return "There’s a branch named “\(trimmed)” already." }
+        if isExisting {
+            let pulls = behind.map { $0 == 0 ? "." : " and pulls \(Formatters.count($0, "new commit", "new commits"))." } ?? " and pulls its new commits, if there are any."
+            return "\(trimmed) is already here. Kaern switches to it" + pulls
+        }
+        return pull.isFromFork ? "Fetches pull/\(pull.number)/head from \(remote) into a new branch. No remote is added for \(pull.headOwner ?? "the")’s fork."
+            : "Tracks \(remote)/\(pull.headBranch), so you can push fixes to the pull request."
+    }
+
+    /// Whether the branch that's here misses some of the pull request's commits.
+    private func count() async {
+        guard let branch = page.localBranch, let tip = repository.refs.localBranch(named: branch)?.target, let head = page.pull?.headCommit, let git = repository.repository,
+              (try? await git.missingCommits([head]))?.isEmpty == true else { return }
+        behind = await git.mergeBase(tip, head) == tip ? await git.countCommits(from: tip, to: head) : 0
+    }
+
+    private func checkOut(_ isExisting: Bool) {
+        guard let pull = page.pull, let remote = page.pulls?.remote?.address else { return }
+        page.isCheckingOut = false
+        repository.from("Pull request") {
+            repository.checkOut(pull, as: trimmed, existing: isExisting, stashing: stashes && !repository.status.entries.isEmpty, remote: remote)
+        }
+    }
+}

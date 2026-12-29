@@ -145,8 +145,10 @@ nonisolated extension ReversibleStep {
         }
     }
 
-    /// A branch was made at `tip` and checked out. Undo goes back and deletes it.
-    static func createdBranch(label: String, name: String, at tip: String, upstream: String?, previous: HeadPosition) -> ReversibleStep {
+    /// A branch was made at `tip` and checked out. Undo goes back and deletes it. `follows`: the pull request of a remote that
+    /// it follows, when it's not a branch of one (`upstream`).
+    static func createdBranch(label: String, name: String, at tip: String, upstream: String?, follows: (number: Int, remote: String)? = nil,
+                              previous: HeadPosition) -> ReversibleStep {
         ReversibleStep(label: label) { repository in
             try await requireHead(repository, branch: name, at: tip, label)
             try await go(to: previous, in: repository)
@@ -155,7 +157,26 @@ nonisolated extension ReversibleStep {
                 try await requirePosition(repository, previous, label)
                 try await repository.createBranch(name, startPoint: tip, checkout: true)
                 if let upstream { try await repository.setUpstream(of: name, to: upstream) }
-                return createdBranch(label: label, name: name, at: tip, upstream: upstream, previous: previous)
+                if let follows { try await repository.follow(pullRequest: follows.number, of: follows.remote, on: name) }
+                return createdBranch(label: label, name: name, at: tip, upstream: upstream, follows: follows, previous: previous)
+            }
+        }
+    }
+
+    /// The changes went into the stash list as `stash` before what `step` takes back. Undo pops them after it, and redo puts
+    /// them aside again before.
+    static func afterStashing(_ step: ReversibleStep, stash: String, message: String) -> ReversibleStep {
+        ReversibleStep(label: step.label) { repository in
+            let redo = try await step.run(repository)
+            try await repository.popStash(object: stash)
+            return ReversibleStep(label: step.label) { repository in
+                guard let again = try await repository.stashAll(message: message, includeUntracked: true) else { return try await redo.run(repository) }
+                do {
+                    return afterStashing(try await redo.run(repository), stash: again, message: message)
+                } catch {
+                    try? await repository.popStash(object: again)
+                    throw error
+                }
             }
         }
     }

@@ -317,7 +317,7 @@ enum MainMenu {
             repository?.from("Repository menu") { repository?.fetchAllLFS() }
         })
         menu.addItem(MenuAction.item("Pull", key: arrow(NSDownArrowFunctionKey), modifiers: [.option, .command],
-                                    enabled: { isIdle && repository?.status.upstream != nil }) {
+                                    enabled: { isIdle && repository?.canPull == true }) {
             repository?.from("Repository menu") { repository?.pull(repository?.pullChoice.strategy ?? .merge) }
         })
         menu.addItem(MenuAction.item("Push", key: arrow(NSUpArrowFunctionKey), modifiers: [.option, .command],
