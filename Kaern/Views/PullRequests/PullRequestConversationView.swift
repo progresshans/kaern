@@ -9,59 +9,154 @@ struct PullRequestConversationView: View {
     let details: PullRequestDetails
 
     var body: some View {
+        // A page that opens (again) starts at its description.
+        ConversationLines(repository: repository, page: page, details: details).id("\(page.number) \(page.visit)")
+            .overlay(alignment: .bottom) {
+                if page.newCount > 0, !page.hasSeenNew { pill }
+            }
+            .diffSettings()
+    }
+
+    private var pill: some View {
+        Button {
+            page.hasSeenNew = true
+            page.newRequest += 1
+        } label: {
+            HStack(spacing: z(6)) {
+                Text(Formatters.count(page.newCount, "new comment", "new comments"))
+                Image(systemName: "arrow.down").font(.system(size: z(10.5), weight: .bold))
+            }
+            .font(KFont.weighted(12, 0.35))
+            .foregroundStyle(.white)
+            .padding(.horizontal, z(13))
+            .frame(height: z(30))
+            .background(Capsule().fill(K.accent).shadow(color: .black.opacity(0.22), radius: z(5), y: z(3)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, z(14))
+        .transition(.opacity)
+    }
+}
+
+/// All of it, in a stack that isn't lazy: with lines as different in height as these, a lazy one gets the place of its end wrong
+/// and shows nothing there (macOS 27; half of the lists made at random do), and the box someone writes in would go when it's
+/// scrolled away. So a long conversation shows its beginning and its end with a way to what's between them, and comes a few
+/// comments at a time.
+private struct ConversationLines: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    let details: PullRequestDetails
+    /// How much of what shows is there, in comments: what a window holds at once, and a few more with every frame.
+    @State private var made = ConversationLines.step * 2
+    /// How much was asked for of what a long one leaves out, in comments.
+    @State private var asked = 0
+
+    private static let step = 6
+    /// How many comments of its beginning, and of its end, a long one shows.
+    private static let part = 40
+
+    /// What a line weighs: the comments in it, and one for itself.
+    private static func weight(_ entry: OpenPullRequest.Entry, _ page: OpenPullRequest) -> Int {
+        guard case .item(_, let threads, _) = entry.content else { return 1 }
+        return threads.prefix(ReviewThreads.first).reduce(1) { $0 + ($1.isResolved && !page.unfoldedThreads.contains($1.id) ? 0 : $1.comments.count) }
+    }
+
+    /// The lines that show: the first ones, and the last ones after the `hidden` between them.
+    private struct Shown {
+        var first: ArraySlice<OpenPullRequest.Entry>
+        var hidden = 0
+        var last: ArraySlice<OpenPullRequest.Entry> = []
+        /// All of it is made.
+        var isWhole = true
+    }
+
+    private func shown(_ entries: [OpenPullRequest.Entry]) -> Shown {
+        let weights = entries.map { Self.weight($0, page) }
+        func reach(_ budget: Int, _ order: some Sequence<Int>) -> Int {
+            var sum = 0, count = 0
+            for index in order {
+                sum += weights[index]
+                count += 1
+                if sum >= budget { break }
+            }
+            return count
+        }
+        var first = reach(Self.part + asked, entries.indices), last = entries.count - reach(Self.part, entries.indices.reversed())
+        // What's new shows, however much it is. And a handful isn't worth leaving out.
+        if let new = page.firstNew.flatMap({ id in entries.firstIndex { $0.id == id } }) { last = min(last, new) }
+        if last - first < 5 { (first, last) = (entries.count, entries.count) }
+        // Not made yet: the ones at the end.
+        let made = reach(made, Array(0 ..< first) + Array(last ..< entries.count)), all = first + entries.count - last
+        return Shown(first: entries[0 ..< min(first, made)], hidden: made > first ? last - first : 0, last: made > first ? entries[last ..< (last + made - first)] : [], isWhole: made == all)
+    }
+
+    var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 TimelineView(.everyMinute) { _ in
                     content(now: .now)
-                        .padding(EdgeInsets(top: z(20), leading: z(24), bottom: z(24), trailing: z(24)))
+                        .padding(EdgeInsets(top: z(20), leading: z(24), bottom: 0, trailing: z(24)))
                         .frame(maxWidth: z(850))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            // A page that opens (again) starts at its description.
-            .id(page.visit)
             .onChange(of: page.newRequest) {
                 guard let first = page.firstNew else { return }
                 let request = page.newRequest
+                made = .max
                 Task {
                     // Under the filter, which stays on top.
                     await proxy.bring(first, to: UnitPoint(x: 0, y: 0.09)) { page.newRequest == request }
                 }
             }
+            .onChange(of: page.endRequest) {
+                let request = page.endRequest
+                made = .max
+                Task { await proxy.bring("end", to: .bottom) { page.endRequest == request } }
+            }
+            .task(id: shown(page.entries).isWhole) {
+                while !shown(page.entries).isWhole {
+                    try? await Task.sleep(for: .milliseconds(12))
+                    guard !Task.isCancelled else { return }
+                    made += Self.step
+                }
+            }
         }
-        .overlay(alignment: .bottom) {
-            if page.newCount > 0, !page.hasSeenNew { pill }
-        }
-        .diffSettings()
     }
 
     private func content(now: Date) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+        VStack(alignment: .leading, spacing: 0) {
             CommentCard(page: page, comment: details.description, details: details, now: now, isDescription: true)
                 .padding(.bottom, z(6))
-            Section {
-                let entries = page.entries
-                ForEach(entries) { entry in
-                    line(entry, now: now, isFirst: entry.id == entries.first?.id, isLast: entry.id == entries.last?.id && !details.hasMoreConversation)
-                }
-                if entries.isEmpty, page.filter != .all {
-                    Text(page.filter == .unresolved ? "No unresolved conversations on #\(page.number)." : "You haven’t commented on #\(page.number) yet.")
-                        .font(.system(size: z(12.5)))
-                        .foregroundStyle(K.label2)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, z(28))
-                }
-                if details.hasMoreConversation {
-                    HStack(spacing: z(8)) {
-                        Spinner(size: 12)
-                        Text("Loading the rest of the conversation…").font(.system(size: z(12.5))).foregroundStyle(K.label2)
-                    }
-                    .padding(.leading, z(48))
-                    .padding(.vertical, z(8))
-                }
-            } header: {
-                filterBar
+            filterBar
+                // It stays on top while the lines pass under it.
+                .visualEffect { bar, place in bar.offset(y: max(0, -place.frame(in: .scrollView).minY)) }
+                .zIndex(1)
+            let entries = page.entries, shown = shown(entries)
+            ForEach(shown.first) { entry in
+                line(entry, now: now, isFirst: entry.id == entries.first?.id, isLast: entry.id == entries.last?.id && !details.hasMoreConversation)
             }
+            if shown.hidden > 0 { MoreLines(count: shown.hidden) { asked += Self.part } }
+            ForEach(shown.last) { entry in line(entry, now: now, isFirst: false, isLast: entry.id == entries.last?.id && !details.hasMoreConversation) }
+            if entries.isEmpty, page.filter != .all {
+                Text(page.filter == .unresolved ? "No unresolved conversations on #\(page.number)." : "You haven’t commented on #\(page.number) yet.")
+                    .font(.system(size: z(12.5)))
+                    .foregroundStyle(K.label2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, z(28))
+            }
+            if details.hasMoreConversation {
+                HStack(spacing: z(8)) {
+                    Spinner(size: 12)
+                    Text("Loading the rest of the conversation…").font(.system(size: z(12.5))).foregroundStyle(K.label2)
+                }
+                .padding(.leading, z(48))
+                .padding(.vertical, z(8))
+            } else if shown.isWhole {
+                CommentComposer(page: page, details: details)
+            }
+            Color.clear.frame(height: z(24)).id("end")
         }
     }
 
@@ -146,7 +241,7 @@ struct PullRequestConversationView: View {
                 Text(Self.text(verdict, item.threads, hasWords: !words.isEmpty))
             } below: {
                 if hasWords { ReviewWords(page: page, comment: words) }
-                ForEach(threads) { PullRequestThreadView(repository: repository, page: page, thread: $0, now: now) }
+                ReviewThreads(repository: repository, page: page, threads: threads, now: now)
             }
         case .commits(let commits):
             EventLine(icon: .plain(Icons.eventCommit), who: who, date: event.date, now: now, gap: 2) {
@@ -231,25 +326,58 @@ struct PullRequestConversationView: View {
         .onScrollVisibilityChange(threshold: 0.6) { if $0 { page.hasSeenNew = true } }
     }
 
-    private var pill: some View {
-        Button {
-            page.hasSeenNew = true
-            page.newRequest += 1
-        } label: {
-            HStack(spacing: z(6)) {
-                Text(Formatters.count(page.newCount, "new comment", "new comments"))
-                Image(systemName: "arrow.down").font(.system(size: z(10.5), weight: .bold))
+}
+
+/// The conversations a review began: the first ones, when it's a long list, and more with a click.
+private struct ReviewThreads: View {
+    let repository: RepositoryModel
+    let page: OpenPullRequest
+    let threads: [ReviewThread]
+    let now: Date
+    @State private var limit = ReviewThreads.first
+
+    static let first = 12
+
+    var body: some View {
+        // (A few more aren't worth a click.)
+        let count = threads.count < limit + 4 ? threads.count : limit
+        ForEach(threads.prefix(count)) { PullRequestThreadView(repository: repository, page: page, thread: $0, now: now) }
+        if count < threads.count {
+            Button { limit += 2 * Self.first } label: {
+                Text("Show \(min(threads.count - count, 2 * Self.first)) More of \(threads.count) Conversations")
+                    .font(.system(size: z(12), weight: .semibold))
+                    .foregroundStyle(K.accentText)
+                    .padding(.horizontal, z(8))
+                    .frame(height: z(26))
+                    .contentShape(Rectangle())
             }
-            .font(KFont.weighted(12, 0.35))
-            .foregroundStyle(.white)
-            .padding(.horizontal, z(13))
-            .frame(height: z(30))
-            .background(Capsule().fill(K.accent).shadow(color: .black.opacity(0.22), radius: z(5), y: z(3)))
-            .contentShape(Capsule())
+            .buttonStyle(AccentPlateStyle())
+            .padding(.leading, -z(8))
         }
-        .buttonStyle(.plain)
-        .padding(.bottom, z(14))
-        .transition(.opacity)
+    }
+}
+
+/// Where a long conversation leaves its middle out: how much, and the way to it.
+private struct MoreLines: View {
+    let count: Int
+    let show: () -> Void
+
+    var body: some View {
+        Button(action: show) {
+            HStack(spacing: z(7)) {
+                Text("\(count.formatted()) not shown").font(.system(size: z(12))).foregroundStyle(K.label2)
+                Text("Show More").font(.system(size: z(12), weight: .semibold)).foregroundStyle(K.accentText)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: z(34))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AccentPlateStyle())
+        .background(K.content)
+        .overlay(RoundedRectangle(cornerRadius: z(8), style: .continuous).strokeBorder(K.sepStrong, style: StrokeStyle(lineWidth: 1, dash: [z(3), z(3)])))
+        .padding(.leading, z(42))
+        .padding(.bottom, z(16))
+        .help("Shows the next ones. All of them are on GitHub, too.")
     }
 }
 
@@ -405,6 +533,8 @@ private struct CommentCard: View {
     let now: Date
     var isDescription = false
 
+    private var place: HostingCommentPlace { isDescription ? .description : .conversation }
+
     var body: some View {
         HStack(alignment: .top, spacing: z(12)) {
             PersonAvatar(person: comment.author, size: 28).padding(.top, z(3))
@@ -419,6 +549,7 @@ private struct CommentCard: View {
                     } else if comment.author.login == details.pull.author.login {
                         WordChip(text: "Author")
                     }
+                    CommentMenu(page: page, comment: comment, place: place).padding(.leading, -z(4))
                 }
                 .font(.system(size: z(12.5)))
                 .padding(.leading, z(12))
@@ -427,8 +558,12 @@ private struct CommentCard: View {
                 .background(K.alt)
                 .overlay(alignment: .bottom) { K.sep.frame(height: 1) }
                 VStack(alignment: .leading, spacing: z(10)) {
-                    HostingCommentBody(page: page, comment: comment, none: isDescription ? "No description." : nil)
-                    if !comment.reactions.isEmpty { ReactionPills(reactions: comment.reactions) }
+                    if let written = page.edits[comment.id] {
+                        EditBox(page: page, comment: comment, place: place, written: written)
+                    } else {
+                        HostingCommentBody(page: page, comment: comment, none: isDescription ? "No description." : nil)
+                    }
+                    if !comment.reactions.isEmpty { ReactionPills(page: page, comment: comment) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(EdgeInsets(top: z(10), leading: z(12), bottom: z(12), trailing: z(12)))
@@ -449,8 +584,15 @@ private struct ReviewWords: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: z(10)) {
-            HostingCommentBody(page: page, comment: comment)
-            if !comment.reactions.isEmpty { ReactionPills(reactions: comment.reactions) }
+            if let written = page.edits[comment.id] {
+                EditBox(page: page, comment: comment, place: .review, written: written)
+            } else {
+                HStack(alignment: .top, spacing: z(8)) {
+                    HostingCommentBody(page: page, comment: comment).frame(maxWidth: .infinity, alignment: .leading)
+                    CommentMenu(page: page, comment: comment, place: .review).padding(.trailing, -z(4))
+                }
+            }
+            if !comment.reactions.isEmpty { ReactionPills(page: page, comment: comment) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, z(12))

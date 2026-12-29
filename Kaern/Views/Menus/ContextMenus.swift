@@ -364,6 +364,16 @@ enum ContextMenus {
         // Its commits are here once its changes were loaded.
         let isHere = page.changes != nil
         menu.addItem(header(name, (directory.isEmpty ? "" : directory + "/ · ") + "in #\(number)"))
+        if page.canMarkViewed, let isViewed = page.files.first(where: { $0.path == path })?.isViewed {
+            menu.addItem(item(isViewed ? "Mark as Not Viewed" : "Mark as Viewed", enabled: page.canSend) { page.setViewed(!isViewed, [path]) })
+        }
+        if page.canCommentOnLines {
+            menu.addItem(item("Comment on File") {
+                page.show(file: path)
+                page.write(on: path, line: nil)
+            })
+        }
+        if menu.items.count > 1 { menu.addItem(.separator()) }
         let hint = isHere ? nil : "Show the changes first"
         menu.addItem(item("Show File History", hint: hint, enabled: isHere) { r.showFileHistory(path, at: head) })
         if isHere {
@@ -389,8 +399,63 @@ enum ContextMenus {
         let name = path.isEmpty ? "\(r.name) (root)" : String(path.dropLast())
         let files = page.files.filter { $0.folder == path }, viewed = files.count(where: \.isViewed)
         menu.addItem(header(name, Formatters.count(files.count, "file", "files") + (viewed > 0 ? " · \(viewed) viewed" : "")))
+        if page.canMarkViewed, !files.isEmpty {
+            let isDone = viewed == files.count
+            menu.addItem(item("Mark \(Formatters.count(files.count, "File", "Files")) as \(isDone ? "Not Viewed" : "Viewed")", enabled: page.canSend) {
+                page.setViewed(!isDone, files.map(\.path))
+            })
+            menu.addItem(.separator())
+        }
         menu.addItem(item("Copy Path") { r.copy(name, toast: "Copied \(name)") })
         return menu
+    }
+
+    /// ⋯ on a comment: the reactions in a row, then what can be done with it.
+    static func commentMenu(_ comment: HostingComment, _ place: HostingCommentPlace, _ thread: ReviewThread?, _ page: OpenPullRequest) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if page.details?.canReact == true, !comment.isPending {
+            let palette = NSMenu()
+            palette.presentationStyle = .palette
+            palette.autoenablesItems = false
+            for kind in HostingReaction.Kind.allCases {
+                let choice = item(kind.name, enabled: page.canSend) { page.react(kind, to: comment) }
+                choice.image = picture(of: kind.emoji)
+                choice.state = comment.reactions.first { $0.kind == kind }?.isYours == true ? .on : .off
+                palette.addItem(choice)
+            }
+            // (A palette shows in its item's place, without the title.)
+            let row = NSMenuItem(title: "React", action: nil, keyEquivalent: "")
+            row.submenu = palette
+            menu.addItem(row)
+            menu.addItem(.separator())
+        }
+        if !comment.isPending, !comment.isEmpty, page.canComment, thread?.canReply != false {
+            menu.addItem(item("Quote Reply") { page.quote(comment, in: thread) })
+        }
+        if let address = comment.page {
+            menu.addItem(item("Copy Link") {
+                page.pulls?.repository?.copy(address.absoluteString, toast: "Copied the link to the \(place == .description ? "description" : "comment")")
+            })
+        }
+        let canDelete = comment.canDelete && (place == .conversation || place == .thread)
+        if comment.canEdit || canDelete { menu.addItem(.separator()) }
+        if comment.canEdit { menu.addItem(item("Edit") { page.edit(comment) }) }
+        if canDelete { menu.addItem(item("Delete…", enabled: page.canSend) { page.askToDelete(comment, place) }) }
+        return menu
+    }
+
+    /// An emoji as a menu's picture, in its own colors.
+    private static func picture(of emoji: String) -> NSImage {
+        let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 16)])
+        let size = text.size()
+        let image = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { frame in
+            text.draw(at: NSPoint(x: (frame.width - size.width) / 2, y: (frame.height - size.height) / 2))
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = emoji
+        return image
     }
 
     // MARK: Worktree

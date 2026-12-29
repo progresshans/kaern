@@ -381,6 +381,7 @@ struct DiffRowView: View {
     let item: DiffRowItem
     let repository: RepositoryModel
     var picking: LinePicking?
+    var commenting: LineCommenting?
     var onShowMore: () -> Void = {}
 
     var body: some View {
@@ -388,9 +389,9 @@ struct DiffRowView: View {
         case .header(let hunk):
             HunkHeaderRow(hunk: hunk, repository: repository)
         case .unified(_, let line, let hunk, let marks, let syntax):
-            UnifiedLineRow(line: line, hunk: hunk, picking: picking, marks: marks, syntax: syntax?.spans(of: line))
+            UnifiedLineRow(line: line, hunk: hunk, picking: picking, commenting: commenting, marks: marks, syntax: syntax?.spans(of: line))
         case .split(_, let left, let right, let hunk, let leftMarks, let rightMarks, let syntax):
-            SplitLineRow(left: left, right: right, hunk: hunk, picking: picking, leftMarks: leftMarks, rightMarks: rightMarks,
+            SplitLineRow(left: left, right: right, hunk: hunk, picking: picking, commenting: commenting, leftMarks: leftMarks, rightMarks: rightMarks,
                          leftSyntax: left.flatMap { syntax?.spans(of: $0) }, rightSyntax: right.flatMap { syntax?.spans(of: $0) })
         case .note(_, let text):
             Text(text)
@@ -503,17 +504,22 @@ private struct UnifiedLineRow: View {
     let line: DiffLine
     let hunk: ReviewHunk
     let picking: LinePicking?
+    var commenting: LineCommenting?
     var marks: WordMarks?
     var syntax: [SyntaxSpan]?
     @Environment(\.diffStyle) private var style
 
     var body: some View {
         let pick = picking?.pick(for: line, in: hunk)
-        let picked = picking?.isPicked(pick) ?? false
+        let picked = picking?.isPicked(pick) ?? commenting?.lights.left ?? false
         let metrics = DiffRowMetrics(split: false, marksColumn: picking != nil)
         DiffRowLayout(metrics: metrics) {
             DiffLineText(text: line.kind == .noNewline ? "No newline at end of file" : line.text, kind: line.kind,
                          marks: marks, syntax: line.kind == .noNewline ? nil : syntax, color: line.kind == .noNewline ? K.label2 : K.code)
+            if let commenting, line.kind != .noNewline, let number = line.kind == .deletion ? line.oldNumber : line.newNumber {
+                CommentArea(side: line.kind == .deletion ? .old : .new, line: number, plusX: z(82), commenting: commenting)
+                    .layoutValue(key: DiffRowPartKey.self, value: .area(0))
+            }
         }
         .font(style.font)
         .lineSpacing(style.lineSpacing)
@@ -611,6 +617,7 @@ private struct SplitLineRow: View {
     let right: DiffLine?
     let hunk: ReviewHunk
     let picking: LinePicking?
+    var commenting: LineCommenting?
     var leftMarks: WordMarks?
     var rightMarks: WordMarks?
     var leftSyntax: [SyntaxSpan]?
@@ -638,16 +645,23 @@ private struct SplitLineRow: View {
             if let rightPick, let picking {
                 PickArea(pick: rightPick, picking: picking).layoutValue(key: DiffRowPartKey.self, value: .area(1))
             }
+            // An unchanged line is the same on both sides: a comment on it goes to the new one.
+            if let commenting, leftChanged, let number = left?.oldNumber {
+                CommentArea(side: .old, line: number, plusX: z(34), commenting: commenting).layoutValue(key: DiffRowPartKey.self, value: .area(0))
+            }
+            if let commenting, let number = right?.newNumber {
+                CommentArea(side: .new, line: number, plusX: z(34), commenting: commenting).layoutValue(key: DiffRowPartKey.self, value: .area(1))
+            }
         }
         .font(style.font)
         .lineSpacing(style.lineSpacing)
         .background {
             DiffRowDrawing(metrics: metrics, font: style.font,
                            left: left.map { DiffRowDrawing.Side(kind: leftChanged ? $0.kind : .context, old: $0.oldNumber, new: nil,
-                                                                picked: picking?.isPicked(leftPick) ?? false,
+                                                                picked: picking?.isPicked(leftPick) ?? commenting?.lights.left ?? false,
                                                                 staged: leftChanged && hunk.stage == .staged) },
                            right: right.map { DiffRowDrawing.Side(kind: rightChanged ? $0.kind : .context, old: $0.newNumber, new: nil,
-                                                                  picked: picking?.isPicked(rightPick) ?? false,
+                                                                  picked: picking?.isPicked(rightPick) ?? commenting?.lights.right ?? false,
                                                                   staged: rightChanged && hunk.stage == .staged) })
                 .equatable()
         }
@@ -760,6 +774,50 @@ private struct PickArea: View {
             .onTapGesture { picking.pick(pick) }
             .pointerStyle(.link)
     }
+}
+
+/// Commenting on lines (a pull request's changes): a "+" on the line under the pointer.
+struct LineCommenting {
+    /// This row is one of those a comment is being written about. (A unified row has only a left side.)
+    var lights: (left: Bool, right: Bool)
+    /// The "+" of this side shows without a pointer (the debug driver's: test windows get none).
+    var shownPlus: (side: ReviewThread.Side, line: Int)?
+    /// A click on the "+" of a line, or a ⇧-click.
+    let begin: (ReviewThread.Side, Int, Bool) -> Void
+}
+
+/// `.lplus`: a side of a line row that shows a "+" while the pointer is over it.
+private struct CommentArea: View {
+    let side: ReviewThread.Side
+    let line: Int
+    let plusX: CGFloat
+    let commenting: LineCommenting
+    @State private var isUnderPointer = false
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onHover { isUnderPointer = $0 }
+            .overlay(alignment: .topLeading) {
+                if isUnderPointer || commenting.shownPlus.map({ $0 == (side, line) }) == true {
+                    Icon(Icons.plus, size: 12)
+                        .foregroundStyle(.white)
+                        .frame(width: z(20), height: z(20))
+                        .background(RoundedRectangle(cornerRadius: z(5), style: .continuous).fill(K.accent).shadow(color: .black.opacity(0.2), radius: 1.5, y: 1))
+                        .plainPress(size: CGSize(width: z(20), height: z(20))) { commenting.begin(side, line, KaernWindow.clickModifiers.contains(.shift)) }
+                        .help("Comment on " + title + "\n⇧-click for several lines")
+                        .debugFrame("plus")
+                        .offset(x: plusX)
+                        .transition(.opacity)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Comment on " + title)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { commenting.begin(side, line, false) }
+    }
+
+    private var title: String { (side == .old ? "old line " : "line ") + "\(line)" }
 }
 
 /// What a line row shows besides its text, in one drawing: the fill of each side, its gutter with the line number,

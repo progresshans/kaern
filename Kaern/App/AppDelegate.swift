@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Save before AppKit closes the windows, so they're in the session as open windows.
         AppModel.shared.saveNow()
+        PullRequestDraftStore.flush()
         AppModel.shared.isTerminating = true
         QuickLookCopies.removeLast()
         return .terminateNow

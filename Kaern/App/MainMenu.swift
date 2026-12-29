@@ -175,7 +175,8 @@ enum MainMenu {
     private static func editMenu() -> NSMenu {
         let menu = NSMenu(title: "Edit")
         // ⌘Z undoes typing while a text field has focus, and the last git action otherwise
-        // ("Undo Checkout develop").
+        // ("Undo Checkout develop"), also while a text that's only to be read is selected.
+        var textView: NSTextView? { self.textView.flatMap { $0.isEditable ? $0 : nil } }
         menu.addItem(MenuAction.item("Undo", key: "z", enabled: {
             if let text = textView { return text.undoManager?.canUndo == true }
             return repository?.canUndo == true

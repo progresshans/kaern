@@ -339,24 +339,85 @@ struct PullRequestReviewerList: View {
     let pull: PullRequest
 
     var body: some View {
-        ForEach(pull.reviewers, id: \.person.login) { reviewer in
-            row(StateMark(reviewer.verdict), page.details?.title(of: reviewer.person) ?? reviewer.person.displayName, Self.state(reviewer.verdict))
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(pull.reviewers, id: \.person.login) { reviewer in
+                let isYou = reviewer.person.login == page.details?.viewer.login
+                Row(mark: StateMark(reviewer.verdict), name: page.details?.title(of: reviewer.person) ?? reviewer.person.displayName, state: Self.state(reviewer.verdict),
+                    action: isYou || !page.canAskForReviews || !page.canSend ? nil : reviewer.verdict == .requested
+                        ? ("Remove", "Take back the request to \(reviewer.person.displayName)", { page.takeBackRequest(to: reviewer.person) })
+                        : ("Ask Again", "Ask \(reviewer.person.displayName) to review it again", { page.askForReview(reviewer.person, again: true) }))
+            }
+            if pull.asksTeam { Row(mark: StateMark(.asked), name: "A team", state: "review requested") }
+            if pull.reviewers.isEmpty, !pull.asksTeam {
+                Text(pull.isDraft ? "No one asked yet" : "No reviews yet").foregroundStyle(K.label2).frame(height: z(25))
+            }
         }
-        if pull.asksTeam { row(StateMark(.asked), "A team", "review requested") }
-        if pull.reviewers.isEmpty, !pull.asksTeam {
-            Text(pull.isDraft ? "No one asked yet" : "No reviews yet").foregroundStyle(K.label2).frame(height: z(25))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, page.canAskForReviews ? z(22) : 0)
+        .overlay(alignment: .topTrailing) { if page.canAskForReviews { AskButton(page: page).padding(.top, z(2.5)).padding(.trailing, -z(4)) } }
+    }
+
+    /// A reviewer and how the review stands; under the pointer what can be done about it.
+    private struct Row: View {
+        let mark: StateMark
+        let name: String
+        let state: String
+        var action: (title: String, help: String, run: () -> Void)?
+        @State private var hovering = false
+
+        var body: some View {
+            HStack(spacing: z(7)) {
+                mark
+                Text(name).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+                Spacer(minLength: 0)
+                if hovering, let action {
+                    Button(action: action.run) {
+                        Text(action.title)
+                            .font(.system(size: z(11.5), weight: .semibold))
+                            .foregroundStyle(K.accentText)
+                            .padding(.horizontal, z(6))
+                            .frame(height: z(20))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(AccentPlateStyle())
+                    .fixedSize()
+                    .padding(.trailing, -z(6))
+                    .help(action.help)
+                } else {
+                    Text(state).font(.system(size: z(11.5))).foregroundStyle(K.label2).lineLimit(1)
+                }
+            }
+            .frame(height: z(25))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(name), \(state)")
+            .accessibilityActions { if let action { Button(action.title, action: action.run) } }
         }
     }
 
-    private func row(_ mark: StateMark, _ name: String, _ state: String) -> some View {
-        HStack(spacing: z(7)) {
-            mark
-            Text(name).lineLimit(1).truncationMode(.tail).layoutPriority(1)
-            Spacer(minLength: 0)
-            Text(state).font(.system(size: z(11.5))).foregroundStyle(K.label2).lineLimit(1)
+    /// `.rqb`: +, which asks someone for a review.
+    private struct AskButton: View {
+        let page: OpenPullRequest
+        @State private var hovering = false
+
+        var body: some View {
+            @Bindable var page = page
+            Button { page.isAsking = true } label: {
+                Icon(Icons.plus, size: 12)
+                    .foregroundStyle(hovering || page.isAsking ? K.label : K.label2)
+                    .frame(width: z(20), height: z(20))
+                    .background(RoundedRectangle(cornerRadius: z(5), style: .continuous).fill(hovering || page.isAsking ? K.hover : .clear))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("Request a review")
+            .accessibilityLabel("Request a review")
+            .popover(isPresented: $page.isAsking, arrowEdge: .bottom) {
+                if let details = page.details { AskForReviewPopover(page: page, details: details) }
+            }
         }
-        .frame(height: z(25))
-        .accessibilityElement(children: .combine)
     }
 
     static func state(_ verdict: PullRequest.Reviewer.Verdict) -> String {
@@ -400,6 +461,19 @@ struct PullRequestCheckList: View {
             .help(isOpen ? "Hide the checks" : "Show the checks")
             .accessibilityValue(isOpen ? "Open" : "Folded")
             ForEach(rows) { check in CheckRow(check: check) { page.pulls?.openPage(check.page) } }
+            if !rows.isEmpty, !page.failedRuns.isEmpty {
+                Button { page.rerunFailedChecks() } label: {
+                    Text(failing.count == 1 ? "Re-run Failed Check" : "Re-run Failed Checks")
+                        .font(.system(size: z(11.5), weight: .semibold))
+                        .foregroundStyle(K.accentText)
+                        .padding(.horizontal, z(6))
+                        .frame(height: z(20))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AccentPlateStyle())
+                .disabled(!page.canSend || page.sending.contains("rerun"))
+                .padding(EdgeInsets(top: z(1), leading: z(31), bottom: z(3), trailing: 0))
+            }
         } else if page.details != nil {
             Text(page.checks == nil ? "This token can’t read checks" : "No checks").foregroundStyle(K.label2).lineLimit(1).frame(height: z(25))
         } else if pull.checks?.total == 0 {
@@ -580,12 +654,83 @@ struct PullRequestBottomBar: View {
             }
             .accessibilityElement(children: .contain)
             HStack(spacing: z(6)) {
+                if page.canReview { ReviewButton(page: page, pull: pull) }
+                if pull.isOpen, pull.isDraft, pull.isYours {
+                    PanelBarButton(title: "Ready for Review") { page.markReady() }.disabled(!page.canSend || page.sending.contains("ready"))
+                }
                 Spacer(minLength: 0)
                 PullRequestMoreMenu(repository: repository, page: page, pull: pull)
             }
         }
         .padding(EdgeInsets(top: z(10), leading: z(14), bottom: z(12), trailing: z(14)))
         .overlay(alignment: .top) { K.sep.frame(height: 1) }
+    }
+}
+
+/// A button of the bottom bar, 26 pt high.
+struct PanelBarButton<Trailing: View>: View {
+    let title: String
+    var isMain = false
+    let action: () -> Void
+    @ViewBuilder var trailing: Trailing
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: z(5)) {
+                Text(title).lineLimit(1).truncationMode(.tail)
+                trailing
+            }
+            .font(isMain ? KFont.weighted(12, 0.35) : .system(size: z(12), weight: .semibold))
+            .foregroundStyle(isMain ? .white : K.label)
+            .padding(.horizontal, z(11))
+            .frame(height: z(26))
+            .background {
+                if isMain {
+                    RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(K.accent).shadow(color: K.shadowCtl, radius: 0.75, y: 0.5)
+                } else {
+                    Color.clear.controlSurface(radius: z(7))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+extension PanelBarButton where Trailing == EmptyView {
+    init(title: String, isMain: Bool = false, action: @escaping () -> Void) {
+        self.init(title: title, isMain: isMain, action: action) { EmptyView() }
+    }
+}
+
+/// `.rvb`: Review ▾, with how many comments wait to go out with it.
+private struct ReviewButton: View {
+    let page: OpenPullRequest
+    let pull: PullRequest
+
+    var body: some View {
+        @Bindable var page = page
+        let count = page.pendingComments.count
+        // It's the thing to do when a review is waited for, or was begun.
+        let isMain = pull.waitsOnYou || count > 0
+        PanelBarButton(title: "Review", isMain: isMain) { page.isReviewing.toggle() } trailing: {
+            if count > 0 {
+                Text(count.formatted())
+                    .font(.system(size: z(10.5), weight: .bold))
+                    .monospacedDigit()
+                    .padding(.horizontal, z(4))
+                    .frame(minWidth: z(16), minHeight: z(16))
+                    .background(Capsule().fill(.white.opacity(0.3)))
+                    .accessibilityLabel(Formatters.count(count, "comment", "comments"))
+            }
+            Icon(Icons.chevronDown, size: 9)
+        }
+        .fixedSize()
+        .popover(isPresented: $page.isReviewing, arrowEdge: .top) {
+            if let details = page.details { ReviewPopover(page: page, details: details) }
+        }
     }
 }
 

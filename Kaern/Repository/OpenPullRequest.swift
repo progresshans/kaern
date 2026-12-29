@@ -33,7 +33,7 @@ final class OpenPullRequest {
     /// When GitHub gave `details`.
     private(set) var readAt: Date?
     /// Why the last read gave nothing: `details` are from before, or there are none.
-    private(set) var problem: HostingProblem?
+    var problem: HostingProblem?
     private(set) var isReading = false
     /// Every text in it, ready to draw, by its comment's identifier.
     private(set) var texts: [String: RenderedText] = [:]
@@ -73,6 +73,61 @@ final class OpenPullRequest {
     /// Files whose outdated conversations show.
     var filesWithOutdated: Set<String> = []
 
+    // Writing (`OpenPullRequest+Writing`).
+    // What you wrote here and haven't sent (`PullRequestDraft` is what's kept of it on disk).
+    @ObservationIgnored private(set) lazy var comment = WrittenText { [weak self] in self?.draftChanged() }
+    @ObservationIgnored private(set) lazy var reviewWords = WrittenText { [weak self] in self?.draftChanged() }
+    var decision = ReviewDecision.comment {
+        didSet { if decision != oldValue { draftChanged() } }
+    }
+    /// Answers, by the conversation they're for.
+    var replies: [String: WrittenText] = [:] {
+        didSet { draftChanged() }
+    }
+    /// Texts that are being changed, by their comments.
+    var edits: [String: WrittenText] = [:] {
+        didSet { draftChanged() }
+    }
+    /// Comments on lines or on files. (What's in one is its `text`, by its `id`.)
+    var lineDrafts: [PullRequestDraft.OnLines] = [] {
+        didSet {
+            draftChanged()
+            updateLinePlaces()
+        }
+    }
+    var lineTexts: [UUID: WrittenText] = [:]
+    /// The conversation whose answer is being written.
+    var replyingTo: String?
+    /// The one of `lineDrafts` that is being written.
+    var composing: UUID? {
+        didSet { if composing != oldValue { updateLinePlaces() } }
+    }
+    /// Where they are in the changes, by file.
+    var linePlaces: [String: [LinePlace]] = [:]
+    /// The box that is to have the keyboard.
+    var wantsFocus: Box?
+    /// What is on its way to GitHub.
+    var sending: Set<String> = []
+    /// What GitHub may have although its answer never came, by what was being sent.
+    @ObservationIgnored var unsure: [String: Unsure] = [:]
+    /// Asks the conversation to go to its end, where what was sent is.
+    var endRequest = 0
+    /// The popovers of the panel: a review, asking for one.
+    var isReviewing = false
+    var isAsking = false
+    /// Who can be asked for a review: once that was looked up, all of them (a hundred at most) or the ones with a name.
+    var people: [HostingPerson]?
+    @ObservationIgnored var peopleTask: Task<Void, Never>?
+    /// How many requests that change something are under way, and how many such changes there were: an answer to a question
+    /// from before one, or from while it was under way, may not have it.
+    @ObservationIgnored var changesUnderWay = 0
+    @ObservationIgnored var changeCount = 0
+
+    #if DEBUG
+    /// The line whose "+" shows without a pointer over it: "new 27 Sources/A.swift".
+    var debugPlus = ""
+    #endif
+
     /// Counts the times the page was opened: its scroll views start at the top each time.
     private(set) var visit = 0
 
@@ -87,11 +142,14 @@ final class OpenPullRequest {
     /// Asks the conversation to go to where they start.
     var newRequest = 0
 
-    @ObservationIgnored private var login: String?
+    /// The account the page was read with, which is the one that writes on it.
+    @ObservationIgnored private(set) var login: String?
     @ObservationIgnored private var readTask: Task<Void, Never>?
     @ObservationIgnored private var againTask: Task<Void, Never>?
     /// Asked for while a read was under way that may have begun too early for it.
     @ObservationIgnored private var readsAgain = false
+    /// The last answer wasn't taken because something was being sent: asked again once that's done.
+    @ObservationIgnored var readsAfterChange = false
     /// How often GitHub was still working out whether it can be merged.
     @ObservationIgnored private var mergingTries = 0
     @ObservationIgnored private var hasLookedOnDisk = false
@@ -126,6 +184,7 @@ final class OpenPullRequest {
             commit = nil
             updateFiles()
         }
+        startWriting()
         hasSeenNew = false
         if details == nil { pull = row ?? pull }
         if hasLookedOnDisk { look(after: details) }
@@ -205,6 +264,7 @@ final class OpenPullRequest {
         guard let pulls, let source = pulls.source else { return }
         // The first time what's there shows as it comes: a long conversation has many pages. Later it stands until all of it is new.
         let showsParts = details == nil
+        let changesBefore = changeCount
         do {
             let answer = try await pulls.ask(preferring: login) { client in
                 var details = try await client.pullRequestDetails(of: source.fullName, number: number)
@@ -218,6 +278,15 @@ final class OpenPullRequest {
             guard !Task.isCancelled, !isClosed else { return }
             login = answer.login
             problem = nil
+            // Something was sent meanwhile that this answer may not have. The next one does.
+            guard changesUnderWay == 0 else {
+                readsAfterChange = true
+                return
+            }
+            guard changeCount == changesBefore else {
+                readsAgain = true
+                return
+            }
             let before = showsParts ? nil : details, now = Date.now
             await update(answer.value, server: source.server, readAt: now)
             guard !Task.isCancelled, !isClosed else { return }
@@ -225,10 +294,12 @@ final class OpenPullRequest {
             if seen == nil { look(after: before) }
             PullRequestStore.store(answer.value, readAt: now, for: source, login: answer.login)
             pulls.noticed(answer.value.pull)
+            dropSentDrafts()
             askAgainAboutMerging()
         } catch {
             guard !Task.isCancelled, !isClosed, let problem = error as? HostingProblem else { return }
             self.problem = problem
+            if case .limit(let until) = problem { pulls.goOn(at: until) }
             if problem.isRefusal {
                 // This account can't open it (anymore): neither can it here.
                 if let login { PullRequestStore.remove(number, of: source, login: login) }
@@ -239,6 +310,25 @@ final class OpenPullRequest {
                 updateEntries()
             }
         }
+    }
+
+    /// Reads GitHub again, and waits for it. (A read under way may have begun too early: then it's the one after it.)
+    func reread() async {
+        refresh()
+        while let task = readTask { await task.value }
+    }
+
+    /// Shows what was sent, before GitHub is read again.
+    func change(_ body: (inout PullRequestDetails) -> Void) {
+        guard var changed = details, let source = pulls?.source else { return }
+        changeCount += 1
+        body(&changed)
+        var texts = texts
+        for comment in changed.comments where texts[comment.id]?.html != comment.html {
+            texts[comment.id] = RenderedText(html: comment.html, server: source.server)
+        }
+        show(changed, texts: texts, readAt: readAt)
+        pulls?.noticed(changed.pull)
     }
 
     private func update(_ details: PullRequestDetails, server: URL, readAt: Date? = nil) async {
@@ -254,6 +344,7 @@ final class OpenPullRequest {
             self.details = details
             pull = details.pull
             updateFiles()
+            updateLinePlaces()
             loadChanges()
         }
         updateEntries()
@@ -295,7 +386,7 @@ final class OpenPullRequest {
             default: false
             }
         }
-        return said + details.sharedThreads.reduce(0) { $0 + $1.commentCount }
+        return said + details.sharedThreads.reduce(0) { $0 + $1.commentCount - $1.comments.count(where: \.isPending) }
     }
 
     var unresolvedCount: Int { details?.sharedThreads.count { !$0.isResolved } ?? 0 }

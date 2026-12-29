@@ -24,7 +24,7 @@ final class PullRequestsModel {
         case ready
     }
 
-    @ObservationIgnored private weak var repository: RepositoryModel?
+    @ObservationIgnored private(set) weak var repository: RepositoryModel?
 
     /// The GitHub repository whose pull requests these are; `nil`: the remotes name none, and there's no section.
     private(set) var source: GitHubRepositoryName?
@@ -229,7 +229,7 @@ final class PullRequestsModel {
 
     /// The Mac has a network again.
     func cameOnline() {
-        if problem == .unreachable, repository?.isVisible == true { refresh() }
+        if problem == .unreachable || shownPage?.problem == .unreachable, repository?.isVisible == true { refresh() }
     }
 
     /// Asks GitHub again, unless the list is from the last `age` seconds.
@@ -327,8 +327,14 @@ final class PullRequestsModel {
         throw refusal ?? .signInTurnedDown
     }
 
+    /// Asks with the account a page was read with, and with no other: what's written there is by the one it shows.
+    func ask<T: Sendable>(as login: String?, _ request: (GitHubClient) async throws -> T) async throws -> T {
+        guard let source, let account = GitHubAccess.accounts(for: source).first(where: { $0.login == login }) else { throw HostingProblem.signInTurnedDown }
+        return try await request(try await GitHubAccess.client(for: account))
+    }
+
     /// Goes on by itself when GitHub's limit ends.
-    private func goOn(at date: Date?) {
+    func goOn(at date: Date?) {
         limitTask?.cancel()
         guard let date, date > .now else { return }
         let generation = generation

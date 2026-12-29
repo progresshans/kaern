@@ -24,6 +24,10 @@ struct Toast: Equatable, Identifiable {
     let id = UUID()
     var message: String
     var canUndo: Bool
+    /// Undo for something ⌘Z doesn't know of: a comment's draft that was thrown away.
+    var bringBack: (() -> Void)?
+
+    static func == (one: Toast, other: Toast) -> Bool { one.id == other.id }
 }
 
 /// One step ⌘Z (or ⇧⌘Z) can take: running it reverses an action and returns the step that
@@ -487,12 +491,12 @@ extension RepositoryModel {
         redoSteps.removeAll()
     }
 
-    func showToast(_ message: String, undo: Bool = false) {
-        toast = Toast(message: message, canUndo: undo)
+    func showToast(_ message: String, undo: Bool = false, bringBack: (() -> Void)? = nil) {
+        toast = Toast(message: message, canUndo: undo, bringBack: bringBack)
         toastTask?.cancel()
         let id = toast?.id
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(undo ? 5.2 : 3.2))
+            try? await Task.sleep(for: .seconds(undo || bringBack != nil ? 5.2 : 3.2))
             guard !Task.isCancelled, self?.toast?.id == id else { return }
             self?.toast = nil
         }

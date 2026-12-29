@@ -22,7 +22,10 @@ struct PullRequestPageView: View {
                     PullRequestConversationView(repository: repository, page: page, details: details)
                         .modifier(KeptSide(isShown: !showsChanges))
                     if hasShownChanges || showsChanges {
-                        PullRequestChangesView(repository: repository, page: page)
+                        PullRequestChangesView(repository: repository, page: page) {
+                            if isPanelHidden { showPanel() }
+                            page.isReviewing = true
+                        }
                             .modifier(KeptSide(isShown: showsChanges))
                     }
                 }

@@ -60,6 +60,8 @@ struct PullRequestChangesControls: View {
 struct PullRequestChangesView: View {
     let repository: RepositoryModel
     let page: OpenPullRequest
+    /// Opens the review's popover, in the panel.
+    let review: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +70,7 @@ struct PullRequestChangesView: View {
             case .ready:
                 if let files = page.changes?.files, !files.isEmpty {
                     // Another pull request, commit or visit: from the top, with nothing remembered.
-                    ChangesList(repository: repository, page: page, files: files).id("\(page.number) \(page.visit) \(page.commit ?? "")")
+                    ChangesList(repository: repository, page: page, files: files, review: review).id("\(page.number) \(page.visit) \(page.commit ?? "")")
                 } else {
                     nothing
                 }
@@ -133,6 +135,7 @@ private struct ChangesList: View {
     let repository: RepositoryModel
     let page: OpenPullRequest
     let files: [ReviewFile]
+    let review: () -> Void
     @AppStorage(DiffPreferences.layoutKey, store: .kaern) private var layout = DiffLayout.split
     @AppStorage(SettingsKey.diffWords, store: .kaern) private var words = true
     @AppStorage(SettingsKey.diffSyntax, store: .kaern) private var syntax = true
@@ -140,6 +143,7 @@ private struct ChangesList: View {
     /// How many files have rows: the first ones, and more as the end comes near (`ReviewView.fileLimit`).
     @State private var fileLimit = ChangesList.firstFiles
     @State private var rowCache = DiffRowCache()
+    @State private var gitHubLines = GitHubLines()
     /// Which files' headers are at the top or over it, of the ones that are there.
     @State private var tops = HeaderTops()
 
@@ -193,6 +197,7 @@ private struct ChangesList: View {
                 follow()
             }
             .onChange(of: page.fileRequest, initial: true) { _, request in if let request { go(to: request, proxy) } }
+            .onChange(of: openBox) { _, box in if let box { show(box, proxy) } }
         }
     }
 
@@ -235,12 +240,37 @@ private struct ChangesList: View {
         }
     }
 
+    /// The box a comment on lines is written in, and the lines it's about.
+    private var openBox: OpenBox? {
+        page.linePlaces.lazy.compactMap { path, places in places.first { $0.isOpen && $0.line != nil }.map { OpenBox(path: path, place: $0) } }.first
+    }
+
+    private struct OpenBox: Equatable {
+        var path: String
+        var place: OpenPullRequest.LinePlace
+    }
+
+    /// It comes under its line, which may have been the last one in sight: as little as it takes to see all of it.
+    private func show(_ box: OpenBox, _ proxy: ScrollViewProxy) {
+        let row = box.path + "|" + box.place.id.uuidString
+        Task {
+            for wait in [0, 40, 120] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard openBox == box else { return }
+                proxy.scrollTo(row)
+            }
+        }
+    }
+
     // MARK: Rows
 
     private func rows(of file: ReviewFile) -> [ChangesRow] {
         let places = page.threadPlaces[file.path]
-        var rows: [ChangesRow] = []
+        /// What you're writing on it: under its lines, and what has none here at the top.
+        var written = page.commit == nil ? page.linePlaces[file.path] ?? [] : []
         func key(_ id: String) -> String { file.path + "|" + id }
+        let lines = lineRows(of: file, places, &written)
+        var rows: [ChangesRow] = []
         if let places {
             if !places.outdated.isEmpty {
                 let isOpen = page.filesWithOutdated.contains(file.path)
@@ -249,18 +279,54 @@ private struct ChangesList: View {
             }
             if !places.onFile.isEmpty { rows.append(ChangesRow(id: key("file"), content: .threads(places.onFile, .file))) }
         }
-        if let special = file.special {
-            rows.append(ChangesRow(id: key("special"), content: .special(file, special)))
-            return rows
-        }
+        rows += written.map { ChangesRow(id: key($0.id.uuidString), content: .writing($0.id, .file)) }
+        return rows + lines
+    }
+
+    /// The lines, each with what's under it. What of `written` is under one of them is taken out of it.
+    private func lineRows(of file: ReviewFile, _ places: FileThreads?, _ written: inout [OpenPullRequest.LinePlace]) -> [ChangesRow] {
+        func key(_ id: String) -> String { file.path + "|" + id }
+        if let special = file.special { return [ChangesRow(id: key("special"), content: .special(file, special))] }
         let diff = rowCache.rows(for: file, layout: layout, limit: limits[file.path] ?? Self.lineLimit, words: words, syntax: syntax)
-        rows.reserveCapacity(rows.count + diff.count)
+        var rows: [ChangesRow] = []
+        rows.reserveCapacity(diff.count)
+        let lit = written.first(where: \.isOpen).flatMap { place in place.line.map { (side: place.side, lines: min(place.firstLine ?? $0, $0) ... $0) } }
+        /// The last new line above, for the removed ones between the lines that are lit.
+        var above: Int?
+        func isLit(_ side: ReviewThread.Side, _ line: Int?) -> Bool { lit.map { lit in lit.side == side && (line.map(lit.lines.contains) ?? false) } ?? false }
+        /// With more lines around the changes than GitHub shows, not all of them are its lines.
+        let showsMore = AppSettings.diffContext > GitHubLines.context
         for item in diff {
-            rows.append(ChangesRow(id: key(item.id), content: .diff(item)))
-            guard let places, !places.onLines.isEmpty else { continue }
+            var row = ChangesRow(id: key(item.id), content: .diff(item))
+            if showsMore {
+                switch item {
+                case .unified(_, let line, let hunk, _, _): row.isOnGitHub = gitHubLines.has(line, in: hunk, of: file)
+                case .split(_, let left, let right, let hunk, _, _, _): row.isOnGitHub = (right ?? left).map { gitHubLines.has($0, in: hunk, of: file) } ?? true
+                case .header, .note, .more: break
+                }
+            }
+            if lit != nil {
+                switch item {
+                case .unified(_, let line, _, _, _):
+                    if line.kind == .deletion {
+                        row.lights.left = isLit(.old, line.oldNumber) || (lit?.side == .new && above.map { above in lit.map { $0.lines.contains(above) && above < $0.lines.upperBound } ?? false } ?? false)
+                    } else {
+                        row.lights.left = isLit(.new, line.newNumber)
+                        above = line.newNumber
+                    }
+                case .split(_, let left, let right, _, _, _, _): row.lights = (left?.kind == .deletion && isLit(.old, left?.oldNumber), isLit(.new, right?.newNumber))
+                case .header, .note, .more: break
+                }
+            }
+            rows.append(row)
+            guard places?.onLines.isEmpty == false || !written.isEmpty else { continue }
             func add(_ side: ReviewThread.Side, _ line: Int?, _ place: ThreadPlacement) {
-                guard let line, let threads = places.onLines[DiffPlace(side: side, line: line)] else { return }
-                rows.append(ChangesRow(id: key("\(side.rawValue)\(line)"), content: .threads(threads, place)))
+                guard let line else { return }
+                if let threads = places?.onLines[DiffPlace(side: side, line: line)] {
+                    rows.append(ChangesRow(id: key("\(side.rawValue)\(line)"), content: .threads(threads, place)))
+                }
+                for one in written where one.side == side && one.line == line { rows.append(ChangesRow(id: key(one.id.uuidString), content: .writing(one.id, place))) }
+                written.removeAll { $0.side == side && $0.line == line }
             }
             switch item {
             case .unified(_, let line, _, _, _):
@@ -277,13 +343,18 @@ private struct ChangesList: View {
 
     @ViewBuilder
     private var end: some View {
-        let files = page.files
-        HStack(spacing: z(8)) {
-            if page.canMarkViewed, !files.isEmpty, files.allSatisfy(\.isViewed) {
-                Text(files.count == 1 ? "You’ve viewed the only file." : "You’ve viewed all \(files.count) files.").font(KFont.weighted(12.5, 0.35)).padding(.trailing, z(6))
+        let files = page.files, paths = Set(self.files.map(\.path))
+        let strays = page.commit == nil ? page.linePlaces.filter { !paths.contains($0.key) }.flatMap(\.value) : []
+        VStack(alignment: .leading, spacing: z(14)) {
+            if !strays.isEmpty { StrayDrafts(page: page, ids: strays.map(\.id)) }
+            HStack(spacing: z(8)) {
+                if page.canMarkViewed, !files.isEmpty, files.allSatisfy(\.isViewed) {
+                    Text(files.count == 1 ? "You’ve viewed the only file." : "You’ve viewed all \(files.count) files.").font(KFont.weighted(12.5, 0.35)).padding(.trailing, z(6))
+                    if page.canReview { PrimaryButton(title: "Review…", action: review) }
+                }
+                GhostButton(title: "Back to Conversation") { page.side = .conversation }
+                Spacer(minLength: 0)
             }
-            GhostButton(title: "Back to Conversation") { page.side = .conversation }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, z(16))
         .padding(.vertical, z(18))
@@ -301,6 +372,31 @@ private final class HeaderTops {
     var quietUntil = Date.distantPast
 }
 
+/// The lines GitHub's diff has when the one shown has more: three around each change. It takes comments on no others.
+@MainActor
+private final class GitHubLines {
+    static let context = 3
+    private var known: [String: Set<Int>] = [:]
+    private var key = ""
+
+    func has(_ line: DiffLine, in hunk: ReviewHunk, of file: ReviewFile) -> Bool {
+        // (Another version of the file, or another number of lines: other hunks.)
+        let version = "\(file.sides)"
+        if version != key, known.count > 200 { known = [:] }
+        key = version
+        let name = "\(version) \(hunk.id) \(hunk.hunk.lines.count)"
+        if let lines = known[name] { return lines.contains(line.id) }
+        var near: Set<Int> = []
+        let lines = hunk.hunk.lines
+        var since = Int.max
+        for line in lines { since = line.isChange ? 0 : since == .max ? .max : since + 1; if since <= Self.context { near.insert(line.id) } }
+        since = .max
+        for line in lines.reversed() { since = line.isChange ? 0 : since == .max ? .max : since + 1; if since <= Self.context { near.insert(line.id) } }
+        known[name] = near
+        return near.contains(line.id)
+    }
+}
+
 // MARK: - A row
 
 /// Where conversations stand under the lines they're about.
@@ -316,10 +412,16 @@ private struct ChangesRow: Identifiable {
         case special(ReviewFile, SpecialFile)
         case outdated(String, count: Int, isOpen: Bool)
         case threads([ReviewThread], ThreadPlacement)
+        /// A comment that isn't sent: its box, or a row that leads back to it.
+        case writing(UUID, ThreadPlacement)
     }
 
     let id: String
     let content: Content
+    /// A comment is being written about this line (its left or its right side).
+    var lights = (left: false, right: false)
+    /// GitHub's diff has the line, so there can be comments on it.
+    var isOnGitHub = true
 
     func holds(_ thread: String) -> Bool {
         if case .threads(let threads, _) = content { threads.contains { $0.id == thread } } else { false }
@@ -337,7 +439,7 @@ private struct ChangesRowView: View {
     var body: some View {
         switch row.content {
         case .diff(let item):
-            DiffRowView(item: item, repository: repository, onShowMore: showMore)
+            DiffRowView(item: item, repository: repository, commenting: commenting(item), onShowMore: showMore)
         case .special(let file, let special):
             SpecialFileView(file: file, special: special, repository: repository, inList: true)
         case .outdated(let path, let count, let isOpen):
@@ -348,7 +450,43 @@ private struct ChangesRowView: View {
             PlacedUnderLines(placement: placement) {
                 ForEach(threads) { PullRequestThreadView(repository: repository, page: page, thread: $0, now: now, isInChanges: true) }
             }
+        case .writing(let id, let placement):
+            PlacedUnderLines(placement: placement) { LineCommentView(page: page, id: id) }
         }
+    }
+
+    private func commenting(_ item: DiffRowItem) -> LineCommenting? {
+        guard page.canCommentOnLines, row.isOnGitHub else { return nil }
+        let path: String
+        switch item {
+        case .unified(_, _, let hunk, _, _): path = hunk.path
+        case .split(_, _, _, let hunk, _, _, _): path = hunk.path
+        case .header, .note, .more: return nil
+        }
+        var commenting = LineCommenting(lights: row.lights) { [page] side, line, isShifted in page.write(on: path, side: side, line: line, extending: isShifted) }
+        #if DEBUG
+        let shown = page.debugPlus.split(separator: " ", maxSplits: 2)
+        if shown.count == 3, shown[2] == path, let line = Int(shown[1]) { commenting.shownPlus = (shown[0] == "old" ? .old : .new, line) }
+        #endif
+        return commenting
+    }
+}
+
+/// Comments that weren't sent about files that aren't in the changes anymore: their texts can still be had.
+private struct StrayDrafts: View {
+    let page: OpenPullRequest
+    let ids: [UUID]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: z(8)) {
+            Text(ids.count == 1 ? "A comment you didn’t send is about a file that isn’t in the changes anymore" : "\(ids.count) comments you didn’t send are about files that aren’t in the changes anymore")
+                .font(.system(size: z(12)))
+                .foregroundStyle(K.label2)
+            ForEach(page.lineDrafts.filter { ids.contains($0.id) }) { line in
+                if let written = page.lineTexts[line.id] { LineDraftRow(page: page, line: line, written: written, isStray: true) }
+            }
+        }
+        .frame(maxWidth: z(620), alignment: .leading)
     }
 }
 
@@ -429,6 +567,8 @@ private struct ChangesFileHeader: View {
             .opacity(file.isViewed ? 0.5 : 1)
             Spacer(minLength: 0)
             LineCounts(additions: file.additions, deletions: file.deletions).opacity(file.isViewed ? 0.5 : 1)
+            if page.canCommentOnLines { CommentOnFile { page.write(on: file.path, line: nil) } }
+            if page.canMarkViewed { ViewedToggle(isOn: file.isViewed) { page.setViewed(!file.isViewed, [file.path]) }.disabled(!page.canSend) }
         }
         .padding(.leading, z(16))
         .padding(.trailing, z(14))
@@ -436,6 +576,52 @@ private struct ChangesFileHeader: View {
         .background(K.inspector)
         .overlay(alignment: .bottom) { K.sep.frame(height: 1) }
         .help(file.path)
+    }
+}
+
+/// `.fcmt`: a comment on the whole file. (Not a `Button`, like everything in this list: `plainPress`.)
+private struct CommentOnFile: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Icon(Icons.comment, size: 14)
+            .foregroundStyle(hovering ? K.label : K.label2)
+            .frame(width: z(24), height: z(24))
+            .background(RoundedRectangle(cornerRadius: z(6), style: .continuous).fill(hovering ? K.hover : .clear))
+            .plainPress(size: CGSize(width: z(24), height: z(24)), action: action)
+            .onHover { hovering = $0 }
+            .help("Comment on this file")
+            .accessibilityLabel("Comment on this file")
+    }
+}
+
+/// `.fview`: marks a file as viewed, which folds it.
+private struct ViewedToggle: View {
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: z(5)) {
+            CheckMark(isOn: isOn, size: 12)
+            Text("Viewed").font(.system(size: z(11.5), weight: .semibold)).foregroundStyle(isOn ? K.accentText : K.label2)
+        }
+        .padding(.leading, z(6))
+        .padding(.trailing, z(8))
+        .frame(height: z(22))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: z(6), style: .continuous)
+            if isOn { shape.fill(K.accentSoft) } else { shape.strokeBorder(K.sepStrong, lineWidth: 1) }
+        }
+        .fixedSize()
+        .plainPress(size: Self.size, action: action)
+        .help(isOn ? "Marks it as not viewed and shows it again" : "Folds the file and marks it as viewed. Only you see this.")
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+
+    private static var size: CGSize {
+        let text = NSAttributedString(string: "Viewed", attributes: [.font: NSFont.systemFont(ofSize: z(11.5), weight: .semibold)])
+        return CGSize(width: text.size().width.rounded(.up) + z(12 + 5 + 14), height: z(22))
     }
 }
 

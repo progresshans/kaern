@@ -471,8 +471,8 @@ final class DebugDriver {
             default: return nil
             }
         }
-        /// The menu for `spec`: a right-click menu (see `menuTarget`), `openIn` (the toolbar Open button's ▾) or
-        /// `openFile <path>` (a file's Open ▾ in Review).
+        /// The menu for `spec`: a right-click menu (see `menuTarget`), `openIn` (the toolbar Open button's ▾),
+        /// `openFile <path>` (a file's Open ▾ in Review) or `comment <id>` (⋯ on a comment of the pull request that's open).
         func builtMenu(_ spec: [String]) -> NSMenu? {
             switch spec.first {
             case "openIn": return ContextMenus.openInMenu(repository)
@@ -480,6 +480,7 @@ final class DebugDriver {
                 let path = spec.dropFirst().joined(separator: " ")
                 return ContextMenus.openFileMenu(repository.fileOpening(path), subtitle: repository.openSubtitle(repository.reviewFiles?.first { $0.path == path }),
                                                  repository)
+            case "comment": return commentMenu(spec.dropFirst().first ?? "")
             default: return menuTarget(spec).flatMap { ContextMenus.menu(for: $0, repository: repository, window: window) }
             }
         }

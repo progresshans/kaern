@@ -1,0 +1,166 @@
+import Foundation
+import KaernKit
+
+/// A text that is being written. What's observed of it is whether there's anything in it, and that something other than the
+/// keyboard changed it: a key typed into its box makes no view again, let alone a whole conversation around it.
+@Observable
+final class WrittenText {
+    @ObservationIgnored private var words: String
+    /// Nothing is in it, and nothing but spaces.
+    private(set) var isEmpty: Bool
+    private(set) var isBlank: Bool
+    /// Counts the times it was set, for its box.
+    private(set) var timesSet = 0
+    @ObservationIgnored private let changed: () -> Void
+
+    init(_ text: String = "", changed: @escaping () -> Void) {
+        words = text
+        isEmpty = text.isEmpty
+        isBlank = text.isBlank
+        self.changed = changed
+    }
+
+    var text: String {
+        get { words }
+        set {
+            guard newValue != words else { return }
+            typed(newValue)
+            timesSet += 1
+        }
+    }
+
+    /// Its box has it already.
+    func typed(_ text: String) {
+        guard text != words else { return }
+        words = text
+        if isEmpty != text.isEmpty { isEmpty = text.isEmpty }
+        if isBlank != text.isBlank { isBlank = text.isBlank }
+        changed()
+    }
+
+    /// Its first line with something in it. (Read where its box doesn't show.)
+    var firstLine: String? {
+        _ = timesSet
+        return words.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }.map(String.init)
+    }
+}
+
+/// What you wrote on a pull request and haven't sent, as it's kept on disk. It stays until you send it or throw it away, also
+/// when Kaern quits or GitHub can't be reached. Nothing of it is ever sent by itself.
+struct PullRequestDraft: Codable {
+    /// A comment on lines of the changes, or on a file.
+    struct OnLines: Codable, Identifiable {
+        var id = UUID()
+        var path: String
+        var side: ReviewThread.Side
+        /// `nil`: about the file.
+        var line: Int?
+        /// The first line, when there are several.
+        var firstLine: Int?
+        /// The line it was begun on: a ⇧-click takes the ones from there.
+        var begunAt: Int?
+        /// The commit its lines are counted in.
+        var commit: String
+        var text = ""
+    }
+
+    var comment = ""
+    /// By the conversation they answer in.
+    var replies: [String: String] = [:]
+    /// Texts that are being changed, by their comments.
+    var edits: [String: String] = [:]
+    var lines: [OnLines] = []
+    /// The words of the review, and what it says.
+    var review = ""
+    var decision = ReviewDecision.comment
+
+    init(comment: String = "", replies: [String: String] = [:], edits: [String: String] = [:], lines: [OnLines] = [], review: String = "",
+         decision: ReviewDecision = .comment) {
+        self.comment = comment
+        self.replies = replies
+        self.edits = edits
+        self.lines = lines
+        self.review = review
+        self.decision = decision
+    }
+
+    /// A file from another version of Kaern may miss something, or have more.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        comment = try values.decodeIfPresent(String.self, forKey: .comment) ?? ""
+        replies = try values.decodeIfPresent([String: String].self, forKey: .replies) ?? [:]
+        edits = try values.decodeIfPresent([String: String].self, forKey: .edits) ?? [:]
+        lines = (try? values.decodeIfPresent([OnLines].self, forKey: .lines)) ?? []
+        review = try values.decodeIfPresent(String.self, forKey: .review) ?? ""
+        decision = (try? values.decodeIfPresent(ReviewDecision.self, forKey: .decision)) ?? .comment
+    }
+
+    /// Nothing in it is worth keeping.
+    var isBlank: Bool {
+        comment.isBlank && replies.values.allSatisfy(\.isBlank) && edits.isEmpty && lines.allSatisfy(\.text.isBlank) && review.isBlank
+    }
+}
+
+extension String {
+    var isBlank: Bool { allSatisfy(\.isWhitespace) }
+
+    /// As it's sent: without empty lines around it. (Spaces at its beginning mean code in Markdown.)
+    var asSent: String {
+        var text = self[...]
+        while let first = text.firstIndex(where: \.isNewline), text[..<first].allSatisfy(\.isWhitespace) { text = text[text.index(after: first)...] }
+        while let last = text.last, last.isWhitespace { text.removeLast() }
+        return String(text)
+    }
+}
+
+/// The drafts on disk: a small file for each pull request with one. (Not among the caches, which macOS may clear.)
+enum PullRequestDraftStore {
+    /// What's still to be written: a draft changes with every key, and is put together only when it's written.
+    private static var waiting: [URL: () -> PullRequestDraft] = [:]
+    private static var task: Task<Void, Never>?
+
+    private static func file(_ number: Int, of repository: GitHubRepositoryName) -> URL {
+        folder.appending(path: repository.host.lowercased(), directoryHint: .isDirectory)
+            .appending(path: repository.owner.lowercased(), directoryHint: .isDirectory)
+            .appending(path: repository.name.lowercased(), directoryHint: .isDirectory)
+            .appending(path: "\(number).json")
+    }
+
+    private static var folder: URL {
+        #if DEBUG
+        if let stem = TestSession.stem { return URL(filePath: stem + ".drafts", directoryHint: .isDirectory) }
+        #endif
+        return SessionStore.defaultURL.deletingLastPathComponent().appending(path: "Drafts", directoryHint: .isDirectory)
+    }
+
+    static func draft(_ number: Int, of repository: GitHubRepositoryName) -> PullRequestDraft {
+        let file = file(number, of: repository)
+        if let draft = waiting[file] { return draft() }
+        return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(PullRequestDraft.self, from: $0) } ?? PullRequestDraft()
+    }
+
+    static func keep(_ number: Int, of repository: GitHubRepositoryName, _ draft: @escaping () -> PullRequestDraft) {
+        waiting[file(number, of: repository)] = draft
+        guard task == nil else { return }
+        task = Task {
+            try? await Task.sleep(for: .seconds(0.4))
+            task = nil
+            flush()
+        }
+    }
+
+    /// Writes what's still to be written: a moment after the last key, and when Kaern quits.
+    static func flush() {
+        for (file, made) in waiting {
+            let draft = made()
+            if draft.isBlank {
+                try? FileManager.default.removeItem(at: file)
+                continue
+            }
+            guard let data = try? JSONEncoder().encode(draft) else { continue }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        waiting = [:]
+    }
+}

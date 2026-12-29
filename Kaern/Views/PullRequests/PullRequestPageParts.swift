@@ -106,6 +106,27 @@ struct WordChip: View {
     }
 }
 
+/// `.rqck`: a checkbox's box.
+struct CheckMark: View {
+    let isOn: Bool
+    var size: CGFloat = 14
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: z(size * 0.28), style: .continuous)
+        ZStack {
+            if isOn {
+                shape.fill(K.accent)
+                Icon(Icons.check, size: size * 0.86).foregroundStyle(.white)
+            } else {
+                shape.fill(K.field)
+                shape.strokeBorder(K.label3, lineWidth: 1.2)
+            }
+        }
+        .frame(width: z(size), height: z(size))
+        .accessibilityHidden(true)
+    }
+}
+
 /// The line around something with round ends. (A stroked `Capsule` is drawn with a straight piece at each end.)
 struct PillBorder: View {
     let height: CGFloat
@@ -227,26 +248,33 @@ struct HostingCommentBody: View {
     }
 }
 
-/// The reactions to something, each with how many people left it.
+/// The reactions to something, each with how many people left it. A click adds yours to one, or takes it back.
 struct ReactionPills: View {
-    let reactions: [HostingReaction]
+    let page: OpenPullRequest
+    let comment: HostingComment
 
     var body: some View {
         FlowLayout(spacing: z(5)) {
-            ForEach(reactions) { reaction in
-                HStack(spacing: z(4)) {
-                    Text(reaction.kind.emoji).font(.system(size: z(12)))
-                    Text(reaction.count.formatted()).font(.system(size: z(11.5), weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(reaction.isYours ? K.accentText : K.label2)
+            ForEach(comment.reactions) { reaction in
+                Button { page.react(reaction.kind, to: comment) } label: {
+                    HStack(spacing: z(4)) {
+                        Text(reaction.kind.emoji).font(.system(size: z(12)))
+                        Text(reaction.count.formatted()).font(.system(size: z(11.5), weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(reaction.isYours ? K.accentText : K.label2)
+                    }
+                    .padding(.horizontal, z(7))
+                    .frame(height: z(22))
+                    .background(Capsule().fill(reaction.isYours ? K.accentSoft : .clear))
+                    .overlay(PillBorder(height: 22, color: reaction.isYours ? K.accent.opacity(0.5) : K.sepStrong))
+                    .contentShape(Capsule())
                 }
-                .padding(.horizontal, z(7))
-                .frame(height: z(22))
-                .background(Capsule().fill(reaction.isYours ? K.accentSoft : .clear))
-                .overlay(PillBorder(height: 22, color: reaction.isYours ? K.accent.opacity(0.5) : K.sepStrong))
+                .buttonStyle(.plain)
                 .help(people(reaction))
-                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(reaction.kind.name), \(reaction.count)")
+                .accessibilityAddTraits(reaction.isYours ? .isSelected : [])
             }
         }
+        .allowsHitTesting(page.canSend && page.details?.canReact == true)
     }
 
     private func people(_ reaction: HostingReaction) -> String {
@@ -285,6 +313,7 @@ struct PullRequestThreadView: View {
                     line
                     more
                 }
+                ThreadFooter(page: page, thread: thread)
             }
         }
         .background(RoundedRectangle(cornerRadius: z(8), style: .continuous).fill(K.content))
@@ -409,11 +438,16 @@ struct PullRequestThreadView: View {
                     }
                     if comment.edited != nil { Text("· edited").font(.system(size: z(11.5))).foregroundStyle(K.label2) }
                     Spacer(minLength: 0)
+                    CommentMenu(page: page, comment: comment, place: .thread, thread: thread)
                 }
                 .font(.system(size: z(12)))
                 .frame(minHeight: z(20))
-                HostingCommentBody(page: page, comment: comment)
-                if !comment.reactions.isEmpty { ReactionPills(reactions: comment.reactions).padding(.top, z(6)) }
+                if let written = page.edits[comment.id] {
+                    EditBox(page: page, comment: comment, place: .thread, written: written).padding(.top, z(4))
+                } else {
+                    HostingCommentBody(page: page, comment: comment)
+                }
+                if !comment.reactions.isEmpty { ReactionPills(page: page, comment: comment).padding(.top, z(6)) }
             }
         }
         .padding(.horizontal, z(12))

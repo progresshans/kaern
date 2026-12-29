@@ -159,6 +159,12 @@ enum Icons {
         .path("M4 4.7v4.6M4 5c.4 1.6 2.2 2.4 4.9 2.4", width: 1.4, cap: .round),
     ])
     static let eventDot = SVGIcon(14, [.circle(7, 7, 3, fill: .current)])
+    /// ⋯ on a comment.
+    static let dots = SVGIcon(14, [.circle(3, 7, 1.15, fill: .current), .circle(7, 7, 1.15, fill: .current), .circle(11, 7, 1.15, fill: .current)])
+    /// A comment on a whole file.
+    static let comment = SVGIcon(14, [.path(
+        "M3.2 2.8h7.6A1.2 1.2 0 0 1 12 4v4.5a1.2 1.2 0 0 1-1.2 1.2H7.3l-2.6 2.1V9.7H3.2A1.2 1.2 0 0 1 2 8.5V4a1.2 1.2 0 0 1 1.2-1.2z", width: 1.4, join: .round
+    )])
     static let eventEdit = SVGIcon(14, [.path("M3 11l.6-2.6 5.6-5.6a1.1 1.1 0 0 1 1.6 0l.4.4a1.1 1.1 0 0 1 0 1.6L5.6 10.4z", width: 1.4, join: .round)])
     /// A conversation on a line that isn't resolved (a file's row).
     static let bubble = SVGIcon(14, [.filled(

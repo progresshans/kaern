@@ -1,0 +1,644 @@
+import AppKit
+import KaernKit
+
+/// What you write on an open pull request. Every text is a draft until it's sent, which only you do; once it is, it shows at
+/// once, and the page is read again.
+extension OpenPullRequest {
+    /// A box that takes a text.
+    enum Box: Hashable {
+        case comment
+        /// An answer in a conversation.
+        case reply(String)
+        /// A comment that is being changed.
+        case edit(String)
+        /// A comment on lines or on a file.
+        case lines(UUID)
+        case review
+    }
+
+    /// Where a comment on lines that isn't sent goes in the changes: its box, or one row that leads back to it.
+    struct LinePlace: Equatable, Identifiable {
+        var id: UUID
+        var side: ReviewThread.Side
+        /// `nil`: at the top of its file, because it's about the file, or because its lines are an earlier commit's.
+        var line: Int?
+        var firstLine: Int?
+        var isOpen: Bool
+    }
+
+    /// A text that was on its way when the connection broke.
+    struct Unsure {
+        var text: String
+        /// The comments that were there then.
+        var known: Set<String>
+    }
+
+    // MARK: Drafts
+
+    /// The page opens: with what was written on it before, and no box open but the ones with a text to change.
+    func startWriting() {
+        replyingTo = nil
+        composing = nil
+        wantsFocus = nil
+        isReviewing = false
+        isAsking = false
+        people = nil
+        guard let source = pulls?.source else { return }
+        let draft = PullRequestDraftStore.draft(number, of: source)
+        comment.text = draft.comment
+        reviewWords.text = draft.review
+        decision = draft.decision
+        replies = draft.replies.mapValues(written)
+        edits = draft.edits.mapValues(written)
+        lineTexts = Dictionary(uniqueKeysWithValues: draft.lines.map { ($0.id, written($0.text)) })
+        lineDrafts = draft.lines.filter { !$0.text.isBlank }
+    }
+
+    func draftChanged() {
+        guard let source = pulls?.source else { return }
+        PullRequestDraftStore.keep(number, of: source) { [self] in
+            PullRequestDraft(comment: comment.text, replies: replies.mapValues(\.text), edits: edits.mapValues(\.text), lines: lineDrafts.map { line in
+                var line = line
+                line.text = lineTexts[line.id]?.text ?? ""
+                return line
+            }, review: reviewWords.text, decision: decision)
+        }
+    }
+
+    private func written(_ text: String) -> WrittenText { WrittenText(text) { [weak self] in self?.draftChanged() } }
+
+    func updateLinePlaces() {
+        let head = details?.pull.headCommit
+        let places = Dictionary(grouping: lineDrafts, by: \.path).mapValues { drafts in
+            drafts.map { LinePlace(id: $0.id, side: $0.side, line: $0.commit == head ? $0.line : nil, firstLine: $0.firstLine, isOpen: $0.id == composing) }
+        }
+        if places != linePlaces { linePlaces = places }
+    }
+
+    /// Why nothing can be sent now, as the boxes say it.
+    var draftNote: String? {
+        guard pulls?.isSignedIn == true else { return "Stays as a draft until you sign in again" }
+        switch problem {
+        case nil: return nil
+        case .signInTurnedDown: return "Stays as a draft until you sign in again"
+        case .limit(let until?): return "Stays as a draft until \(Formatters.time(until))"
+        case .unreachable where !AutoFetcher.shared.isOnline: return "Stays as a draft until you’re back online"
+        default: return "Stays as a draft until GitHub answers"
+        }
+    }
+
+    /// Changes can go to GitHub.
+    var canSend: Bool { details != nil && draftNote == nil }
+    /// (A locked conversation is for the people who can write to the repository.)
+    var canComment: Bool { details.map { !$0.isLocked || $0.access == .write } ?? false }
+    /// Comments on lines are about all of the changes, not one commit's.
+    var canCommentOnLines: Bool { canComment && commit == nil }
+    /// Someone else's open one is there to be reviewed, and what you added to a review goes out with it.
+    var canReview: Bool { isOpen && details != nil && (pull?.isYours == false || !pendingComments.isEmpty) }
+    var canAskForReviews: Bool { isOpen && details.map { $0.access >= .triage } ?? false }
+
+    /// The comments that go out with your review: conversations it begins, and answers in others'.
+    var pendingComments: [(thread: ReviewThread, comment: HostingComment)] {
+        (details?.threads ?? []).flatMap { thread in thread.comments.filter(\.isPending).map { (thread, $0) } }
+    }
+
+    // MARK: Sending
+
+    /// Sends something. `what` it is as a failure says it: "post the comment". `text`: what would be sent twice if the answer
+    /// got lost and it was sent again. `rereads`: the page is read again after.
+    private func send<Answer: Sendable>(_ key: String, _ what: String, text: String? = nil, rereads: Bool = true,
+                                        _ request: @escaping @MainActor (GitHubClient) async throws -> Answer, done: @escaping @MainActor (Answer) async -> Void,
+                                        failed: @escaping @MainActor () -> Void = {}) {
+        guard !sending.contains(key), canSend, let pulls else { return }
+        sending.insert(key)
+        changesUnderWay += 1
+        let login = login, known = Set(details?.comments.map(\.id) ?? [])
+        // It goes on when the page is left: what was sent is sent.
+        Task {
+            let result: Result<Answer, any Error>
+            do { result = .success(try await pulls.ask(as: login, request)) } catch { result = .failure(error) }
+            changesUnderWay -= 1
+            changeCount += 1
+            switch result {
+            case .success(let answer):
+                unsure[key] = nil
+                await done(answer)
+                sending.remove(key)
+                if rereads || readsAfterChange { refresh() } else { keepOnDisk() }
+            case .failure(let error):
+                sending.remove(key)
+                failed()
+                if let text, error as? HostingProblem == .unreachable { unsure[key] = Unsure(text: text, known: known) }
+                report(error, what)
+                if readsAfterChange { refresh() }
+            }
+            readsAfterChange = false
+        }
+    }
+
+    func isSending(_ box: Box) -> Bool { sending.contains(Self.key(box)) }
+
+    private static func key(_ box: Box) -> String {
+        switch box {
+        case .comment: "comment"
+        case .reply(let thread): "reply:" + thread
+        case .edit(let id): "edit:" + id
+        case .lines(let id): "lines:" + id.uuidString
+        case .review: "review"
+        }
+    }
+
+    private func report(_ error: any Error, _ what: String) {
+        guard let problem = error as? HostingProblem else { return }
+        let why: String
+        switch problem {
+        case .unreachable, .signInTurnedDown, .limit:
+            // The page says why over the conversation, and the boxes that what's in them stays.
+            self.problem = problem
+            if case .limit(let until) = problem { pulls?.goOn(at: until) }
+            toast("Couldn’t \(what)")
+            return
+        case .noPermission(let fineGrained):
+            why = "The token saved for this account may read the pull request, but not change it." + (fineGrained
+                ? " On GitHub, give it “Read and write” for pull requests (and for actions, to run checks again), or sign in with another one."
+                : " Sign in with another one, or ask for write access to the repository.")
+            refresh()
+        case .notFound:
+            why = "It isn’t on GitHub anymore. Someone may have deleted it."
+            refresh()
+        case .organizationApproval: why = "This organization hasn’t approved the app your token is from. A personal access token works too."
+        case .singleSignOn: why = "This organization wants your token authorized for its single sign-on first."
+        case .failed(let message):
+            why = message.prefix(1).uppercased() + message.dropFirst() + (message.hasSuffix(".") ? "" : ".")
+            refresh()
+        }
+        pulls?.repository?.alert = RepositoryAlert(title: "Couldn’t \(what)", message: why)
+    }
+
+    /// The page as it is now, for the next time it opens.
+    private func keepOnDisk() {
+        guard let details, let readAt, let login, let source = pulls?.source else { return }
+        PullRequestStore.store(details, readAt: readAt, for: source, login: login)
+    }
+
+    /// What was sent without an answer may be on GitHub after all: then its draft goes.
+    func dropSentDrafts() {
+        guard !unsure.isEmpty, let details else { return }
+        for (key, sent) in unsure {
+            unsure[key] = nil
+            guard details.comments.contains(where: { $0.isYours && !sent.known.contains($0.id) && $0.markdown.asSent == sent.text }) else { continue }
+            if key == Self.key(.comment), comment.text.asSent == sent.text { comment.text = "" }
+            if key == Self.key(.review), reviewWords.text.asSent == sent.text { reviewWords.text = "" }
+            for (thread, reply) in replies where key == Self.key(.reply(thread)) && reply.text.asSent == sent.text { replies[thread] = nil }
+            for line in lineDrafts where key == Self.key(.lines(line.id)) && lineTexts[line.id]?.text.asSent == sent.text { dropLines(line.id) }
+        }
+    }
+
+    private func toast(_ text: String) { pulls?.repository?.showToast(text) }
+
+    // MARK: The conversation
+
+    func postComment() {
+        let text = comment.text.asSent
+        guard !text.isEmpty, let id = details?.description.id else { return }
+        send(Self.key(.comment), "post the comment", text: text) {
+            try await $0.addComment(text, to: id)
+        } done: { [self] event in
+            comment.text = ""
+            change { $0.add(event) }
+            // Where it shows.
+            if filter == .unresolved { filter = .all }
+            endRequest += 1
+            toast("Comment posted to #\(number)")
+        }
+    }
+
+    /// Opens the box for an answer, with what was written in it before.
+    func reply(in thread: ReviewThread) {
+        if thread.isResolved { unfoldedThreads.insert(thread.id) }
+        if replies[thread.id] == nil { replies[thread.id] = written("") }
+        replyingTo = thread.id
+        wantsFocus = .reply(thread.id)
+    }
+
+    func sendReply(in thread: ReviewThread) {
+        let text = (replies[thread.id]?.text ?? "").asSent, review = details?.pendingReview?.id
+        guard !text.isEmpty else { return }
+        send(Self.key(.reply(thread.id)), "post the reply", text: text) {
+            try await $0.reply(text, in: thread.id, review: review)
+        } done: { [self] comment in
+            replies[thread.id] = nil
+            if replyingTo == thread.id { replyingTo = nil }
+            change { $0.add(comment, to: thread.id) }
+            toast(comment.isPending ? "Added to your review · send it with Review" : "Replied on " + thread.place)
+        }
+    }
+
+    /// Cancel: the answer goes, and can be brought back for a moment.
+    func discardReply(in thread: ReviewThread) {
+        let reply = replies[thread.id]
+        replies[thread.id] = nil
+        replyingTo = nil
+        guard let reply, !reply.isBlank else { return }
+        pulls?.repository?.showToast("Reply discarded") { [weak self] in
+            self?.replies[thread.id] = reply
+            self?.reply(in: thread)
+        }
+    }
+
+    func setResolved(_ isResolved: Bool, _ thread: ReviewThread) {
+        guard canSend else { return }
+        change { $0.setResolved(isResolved, thread: thread.id) }
+        unfoldedThreads.remove(thread.id)
+        if replyingTo == thread.id { replyingTo = nil }
+        toast(isResolved ? "Resolved the conversation on \(thread.name)" : "The conversation on \(thread.name) is open again")
+        send("resolve:" + thread.id, isResolved ? "resolve the conversation" : "open the conversation again", rereads: false) {
+            try await $0.setResolved(isResolved, thread: thread.id)
+        } done: { [self] answer in
+            change { $0.update(answer) }
+        } failed: { [self] in
+            change { $0.update(thread) }
+        }
+    }
+
+    /// Quote Reply: the text goes into the box where an answer to it is written, over what's in there.
+    func quote(_ comment: HostingComment, in thread: ReviewThread?) {
+        let lines = comment.markdown.replacing("\r\n", with: "\n").asSent.split(separator: "\n", omittingEmptySubsequences: false)
+        let quoted = lines.map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n") + "\n\n"
+        func added(to text: String) -> String { text.isBlank ? quoted : text.asSent + "\n\n" + quoted }
+        if let thread {
+            replies[thread.id] = written(added(to: replies[thread.id]?.text ?? ""))
+            reply(in: thread)
+        } else {
+            self.comment.text = added(to: self.comment.text)
+            wantsFocus = .comment
+            endRequest += 1
+        }
+    }
+
+    // MARK: Texts that are there
+
+    func edit(_ comment: HostingComment) {
+        if edits[comment.id] == nil { edits[comment.id] = written(comment.markdown.replacing("\r\n", with: "\n")) }
+        wantsFocus = .edit(comment.id)
+    }
+
+    /// Esc: closes the box, unless something in it would be lost.
+    func leaveEditing(_ comment: HostingComment) {
+        if edits[comment.id]?.text.asSent == comment.markdown.replacing("\r\n", with: "\n").asSent { edits[comment.id] = nil }
+    }
+
+    func discardEdit(_ comment: HostingComment) {
+        leaveEditing(comment)
+        guard let edit = edits[comment.id] else { return }
+        edits[comment.id] = nil
+        pulls?.repository?.showToast("Changes discarded") { [weak self] in
+            self?.edits[comment.id] = edit
+            self?.wantsFocus = .edit(comment.id)
+        }
+    }
+
+    func update(_ comment: HostingComment, _ place: HostingCommentPlace) {
+        leaveEditing(comment)
+        guard let text = edits[comment.id]?.text.asSent, !text.isEmpty || place == .description else { return }
+        let what = place == .description ? "the description" : "the comment"
+        send(Self.key(.edit(comment.id)), "update " + what) {
+            try await $0.edit(place, comment.id, to: text)
+        } done: { [self] changed in
+            edits[comment.id] = nil
+            change {
+                $0.update(comment.id) { there in
+                    there.markdown = changed.markdown
+                    there.html = changed.html
+                    there.edited = changed.edited
+                }
+            }
+            toast("Updated " + what)
+        }
+    }
+
+    func askToDelete(_ comment: HostingComment, _ place: HostingCommentPlace) {
+        pulls?.repository?.confirmation = Confirmation(
+            title: "Delete this comment?",
+            message: comment.isPending ? "It’s taken out of your review." : "It’s deleted on GitHub, for everyone. This can’t be undone.",
+            confirmTitle: "Delete") { [weak self] in self?.delete(comment, place) }
+    }
+
+    func delete(_ comment: HostingComment, _ place: HostingCommentPlace) {
+        send("delete:" + comment.id, "delete the comment") {
+            try await $0.delete(place, comment.id)
+        } done: { [self] in
+            edits[comment.id] = nil
+            change { $0.remove(comment.id) }
+            toast(comment.isPending ? "Removed the comment from your review" : "Comment deleted")
+        }
+    }
+
+    func react(_ kind: HostingReaction.Kind, to comment: HostingComment) {
+        guard canSend, details?.canReact == true else { return }
+        let before = comment.reactions, isOn = before.first { $0.kind == kind }?.isYours != true
+        var after = before
+        if let at = after.firstIndex(where: { $0.kind == kind }) {
+            after[at].count += isOn ? 1 : -1
+            after[at].isYours = isOn
+            if let you = details?.viewer { if isOn { after[at].people.append(you) } else { after[at].people.removeAll { $0.login == you.login } } }
+            after.removeAll { $0.count < 1 }
+        } else {
+            after.append(HostingReaction(kind: kind, count: 1, isYours: true, people: [details?.viewer].compactMap(\.self)))
+            after.sort { HostingReaction.Kind.allCases.firstIndex(of: $0.kind)! < HostingReaction.Kind.allCases.firstIndex(of: $1.kind)! }
+        }
+        let shown = after
+        change { $0.update(comment.id) { $0.reactions = shown } }
+        send("react:\(kind.rawValue):\(comment.id)", isOn ? "add the reaction" : "take the reaction back", rereads: false) {
+            try await $0.react(kind, on: isOn, to: comment.id)
+        } done: { [self] reactions in
+            change { $0.update(comment.id) { $0.reactions = reactions } }
+        } failed: { [self] in
+            change { $0.update(comment.id) { $0.reactions = before } }
+        }
+    }
+
+    // MARK: Lines
+
+    /// Opens the box under a line, or at the top of a file (`line` nil). `extending` (⇧): the open one takes the lines up to
+    /// this one, when they're in the same piece of the changes.
+    func write(on path: String, side: ReviewThread.Side = .new, line: Int?, extending: Bool = false) {
+        guard canCommentOnLines, let head = details?.pull.headCommit else { return }
+        if extending, let line, let at = lineDrafts.firstIndex(where: { $0.id == composing }), lineDrafts[at].path == path, lineDrafts[at].side == side,
+           lineDrafts[at].commit == head, let from = lineDrafts[at].begunAt, isOnePiece(path, side, min(from, line) ... max(from, line)) {
+            var changed = lineDrafts[at]
+            changed.line = max(from, line)
+            changed.firstLine = from == line ? nil : min(from, line)
+            lineDrafts[at] = changed
+            wantsFocus = .lines(changed.id)
+            return
+        }
+        leaveLines()
+        // One that was begun there goes on.
+        if let there = lineDrafts.first(where: { $0.path == path && $0.side == side && $0.line == line && $0.commit == head }) {
+            composing = there.id
+        } else {
+            composing = begin(PullRequestDraft.OnLines(path: path, side: side, line: line, begunAt: line, commit: head), text: "")
+        }
+        wantsFocus = composing.map(Box.lines)
+        if files.first(where: { $0.path == path }).map(isFolded) == true { folds[path] = false }
+        // At the top of the file, which may be out of sight.
+        if line == nil { fileRequest = FileRequest(path: path) }
+    }
+
+    /// GitHub takes a range only from one piece of the changes.
+    private func isOnePiece(_ path: String, _ side: ReviewThread.Side, _ lines: ClosedRange<Int>) -> Bool {
+        changes?.files.first { $0.path == path }?.hunks.contains { hunk in
+            let there = hunk.hunk.lines.compactMap { side == .old ? ($0.kind == .addition ? nil : $0.oldNumber) : ($0.kind == .deletion ? nil : $0.newNumber) }
+            return there.contains(lines.lowerBound) && there.contains(lines.upperBound)
+        } ?? false
+    }
+
+    private func begin(_ new: PullRequestDraft.OnLines, text: String) -> UUID {
+        lineTexts[new.id] = written(text)
+        lineDrafts.append(new)
+        return new.id
+    }
+
+    private func dropLines(_ id: UUID) {
+        if composing == id { composing = nil }
+        lineDrafts.removeAll { $0.id == id }
+        lineTexts[id] = nil
+    }
+
+    /// Esc, or another line: what was written stays as a draft under its line.
+    func leaveLines() {
+        composing = nil
+        for line in lineDrafts where lineTexts[line.id]?.isBlank != false { dropLines(line.id) }
+    }
+
+    func resume(_ id: UUID) {
+        leaveLines()
+        composing = id
+        wantsFocus = .lines(id)
+    }
+
+    func discardLines(_ id: UUID) {
+        guard let line = lineDrafts.first(where: { $0.id == id }), let text = lineTexts[id]?.text else { return }
+        dropLines(id)
+        guard !text.isBlank else { return }
+        pulls?.repository?.showToast("Draft discarded") { [weak self] in
+            guard let self else { return }
+            resume(begin(line, text: text))
+        }
+    }
+
+    /// Sends a comment on lines: right away, or with the review it begins or belongs to.
+    func post(_ id: UUID, inReview: Bool) {
+        guard let written = lineDrafts.first(where: { $0.id == id }), let text = lineTexts[id]?.text.asSent, !text.isBlank, let pull = details?.description.id else { return }
+        let review = details?.pendingReview?.id
+        let thread = NewReviewThread(path: written.path, line: written.line, firstLine: written.firstLine, side: written.side, text: text)
+        send(Self.key(.lines(id)), "post the comment", text: text, rereads: false) { client -> ReviewThread? in
+            if let review { return try await client.addThread(thread, to: review) }
+            try await client.beginThread(thread, on: pull, commit: written.commit, isPending: inReview)
+            return nil
+        } done: { [self] begun in
+            if let begun {
+                change { $0.update(begun) }
+                refresh()
+            } else {
+                // GitHub doesn't say what it made of it: the box stays until the page has it.
+                await reread()
+            }
+            dropLines(id)
+            toast(inReview || review != nil ? "Added to your review · send it with Review" : "Commented on " + written.place)
+        }
+    }
+
+    // MARK: The review
+
+    var reviewDecision: ReviewDecision { pull?.isYours == true ? .comment : decision }
+
+    /// GitHub wants words with everything but an approval, or comments on lines.
+    var canSubmitReview: Bool { canSend && (reviewDecision == .approve || !reviewWords.isBlank || !pendingComments.isEmpty) }
+
+    func submitReview() {
+        guard canSubmitReview, let details else { return }
+        let decision = reviewDecision, text = reviewWords.text.asSent, count = pendingComments.count
+        let review = details.pendingReview?.id, id = details.description.id, head = details.pull.headCommit, author = details.pull.author.displayName
+        send(Self.key(.review), "submit the review", text: text.isEmpty ? nil : text) {
+            try await $0.submitReview(review, on: id, commit: head, decision, text: text)
+        } done: { [self] event in
+            reviewWords.text = ""
+            self.decision = .comment
+            isReviewing = false
+            if let event { change { $0.submitted(event, decision) } }
+            if filter == .unresolved { filter = .all }
+            side = .conversation
+            endRequest += 1
+            let said = switch decision {
+            case .approve: "Approved #\(number) · \(author) gets a notification"
+            case .requestChanges: "Requested changes on #\(number)"
+            case .comment: "Review sent to #\(number)" + (count == 0 ? "" : " with " + Formatters.count(count, "comment", "comments"))
+            }
+            toast(said)
+        }
+    }
+
+    /// Takes a comment out of the review. It can be brought back for a moment, as a draft where it was.
+    func takeOut(_ comment: HostingComment, of thread: ReviewThread) {
+        send("delete:" + comment.id, "remove the comment from your review") {
+            try await $0.delete(.thread, comment.id)
+        } done: { [self] in
+            change { $0.remove(comment.id) }
+            pulls?.repository?.showToast("Removed the comment from your review") { [weak self] in
+                guard let self, let head = details?.pull.headCommit else { return }
+                if thread.isPending, thread.comments.first?.id == comment.id {
+                    let line = thread.isOnFile ? nil : thread.line
+                    _ = begin(.init(path: thread.path, side: thread.side, line: line, firstLine: thread.firstLine, begunAt: line, commit: head), text: comment.markdown)
+                } else {
+                    replies[thread.id] = written(comment.markdown)
+                }
+            }
+        }
+    }
+
+    func askToDiscardReview() {
+        guard let review = details?.pendingReview else { return }
+        let count = pendingComments.count
+        pulls?.repository?.confirmation = Confirmation(
+            title: "Discard your review of #\(number)?",
+            message: count == 0 ? "Nobody else has seen it yet." : (count == 1 ? "Its comment hasn’t" : "Its \(count) comments haven’t") + " been sent, and can’t be brought back.",
+            confirmTitle: "Discard Review") { [weak self] in
+                self?.send("discard", "discard the review") {
+                    try await $0.discardReview(review.id)
+                } done: { [weak self] in
+                    guard let self else { return }
+                    reviewWords.text = ""
+                    decision = .comment
+                    change {
+                        $0.pendingReview = nil
+                        for thread in $0.threads { for comment in thread.comments where comment.isPending { $0.remove(comment.id) } }
+                    }
+                    toast("Review discarded")
+                }
+            }
+        isReviewing = false
+    }
+
+    // MARK: Files
+
+    /// Marks files as viewed, or not. Viewed ones fold, and after the one you were reading the next one you haven't viewed
+    /// comes up.
+    func setViewed(_ isViewed: Bool, _ paths: [String]) {
+        guard canMarkViewed, canSend, let id = details?.description.id else { return }
+        let changed = paths.filter { path in files.first { $0.path == path }?.isViewed != isViewed }
+        guard !changed.isEmpty else { return }
+        let at = side == .changes ? files.firstIndex { $0.path == currentFile } : nil
+        // One above what you're reading stays as open as it is, or everything under it would move.
+        for (index, file) in files.enumerated() where changed.contains(file.path) { folds[file.path] = at.map { index < $0 } == true ? isFolded(file) : nil }
+        change { $0.setViewed(isViewed, Set(changed)) }
+        if isViewed, let at, changed.contains(files[at].path), let next = (files[(at + 1)...] + files[..<at]).first(where: { !$0.isViewed }) {
+            show(file: next.path)
+        }
+        send("viewed:" + changed.joined(separator: "\n"), changed.count == 1 ? "mark the file as viewed" : "mark the files as viewed", rereads: false) {
+            try await $0.setViewed(isViewed, changed, in: id)
+        } done: { _ in
+        } failed: { [self] in
+            change { $0.setViewed(!isViewed, Set(changed)) }
+        }
+    }
+
+    // MARK: Reviewers, checks, drafts
+
+    /// Looks up who can be asked: everyone the repository lets in, or the ones whose name or login has `text` in it.
+    func findPeople(matching text: String = "") {
+        guard let pulls, let repository = details?.repository, canSend else { return }
+        peopleTask?.cancel()
+        peopleTask = Task { [weak self, login] in
+            if !text.isEmpty { try? await Task.sleep(for: .seconds(0.3)) }
+            guard !Task.isCancelled, let found = try? await pulls.ask(as: login, { try await $0.reviewers(in: repository, matching: text) }), !Task.isCancelled else { return }
+            guard let self else { return }
+            // What a name found joins what's known.
+            let known = people ?? []
+            people = known + found.filter { person in !known.contains { $0.login == person.login } }
+        }
+    }
+
+    func askForReview(_ person: HostingPerson, again: Bool = false) {
+        guard let details else { return }
+        let isDraft = details.pull.isDraft, before = details
+        change { $0.asked(person) }
+        send("ask:" + person.login, "ask for the review") { [number] in
+            try await $0.askForReview([person.login], number: number, in: before.repository)
+        } done: { [self] in
+            toast(isDraft ? "\(person.displayName) hears about #\(number) once it’s ready for review" : "Asked \(person.displayName) to review #\(number)" + (again ? " again" : ""))
+        } failed: { [self] in
+            change { $0.pull.reviewers = before.pull.reviewers; $0.pull.review = before.pull.review; $0.suggestions = before.suggestions }
+        }
+    }
+
+    func takeBackRequest(to person: HostingPerson) {
+        guard let before = details else { return }
+        change { $0.tookBackRequest(to: person) }
+        send("ask:" + person.login, "take back the request") { [number] in
+            try await $0.takeBackRequest(to: person.login, number: number, in: before.repository)
+        } done: { [self] in
+            toast("Took back the request to \(person.displayName)")
+        } failed: { [self] in
+            change { $0.pull.reviewers = before.pull.reviewers; $0.pull.review = before.pull.review }
+        }
+    }
+
+    /// The runs of GitHub Actions with jobs that failed. (Another service runs its checks again on its own page.)
+    var failedRuns: [Int] {
+        guard isOpen, details?.access == .write else { return [] }
+        return Array(Set((checks ?? []).filter { $0.outcome == .failed }.compactMap(\.run))).sorted()
+    }
+
+    func rerunFailedChecks() {
+        let runs = failedRuns
+        guard !runs.isEmpty, let repository = details?.repository else { return }
+        let again = (checks ?? []).filter { $0.outcome == .failed && $0.run.map(runs.contains) == true }
+        send("rerun", again.count == 1 ? "run the check again" : "run the checks again", rereads: false) {
+            for run in runs { try await $0.rerunFailedJobs(run: run, in: repository) }
+        } done: { [self] in
+            change { details in
+                guard let checks = details.checks else { return }
+                details.checks = checks.map { check in
+                    guard again.contains(where: { $0.id == check.id }) else { return check }
+                    var check = check
+                    (check.outcome, check.note, check.started, check.finished) = (.waiting, nil, nil, nil)
+                    return check
+                }
+                if let checks = details.checks { details.pull.checks = ChecksSummary(checks) }
+            }
+            toast("Re-running " + Formatters.count(again.count, "failed check", "failed checks") + " on GitHub Actions")
+            // It takes GitHub a moment to start them.
+            pulls?.remoteChanged(pushed: true)
+        }
+    }
+
+    func markReady() {
+        guard let details, details.pull.isDraft else { return }
+        let id = details.description.id, asks = details.pull.reviewers.contains { $0.verdict == .requested } || details.pull.asksTeam
+        send("ready", "mark it as ready for review") {
+            try await $0.markReady(id)
+        } done: { [self] in
+            change { $0.pull.isDraft = false }
+            toast("#\(number) is ready for review" + (asks ? " · reviewers get a notification" : ""))
+        }
+    }
+}
+
+extension ReviewThread {
+    /// "CalendarService.swift".
+    var name: String { (path as NSString).lastPathComponent }
+
+    /// "CalendarService.swift, lines 27–31".
+    var place: String { Self.place(name, isOnFile ? nil : line ?? originalLine, line == nil ? originalFirstLine : firstLine) }
+
+    static func place(_ name: String, _ line: Int?, _ firstLine: Int?) -> String {
+        guard let line else { return name }
+        return name + (firstLine.map { $0 < line ? ", lines \($0)–\(line)" : ", line \(line)" } ?? ", line \(line)")
+    }
+}
+
+extension PullRequestDraft.OnLines {
+    var place: String { ReviewThread.place((path as NSString).lastPathComponent, line, firstLine) }
+}

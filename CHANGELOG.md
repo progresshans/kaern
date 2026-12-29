@@ -19,10 +19,16 @@ What changed in each version of Kaern. A version's section is what its update wi
 - Its changes are the diff GitHub shows, made on your Mac: side by side or in one column, with the conversations under
   their lines, all commits or one. The panel's file list, ‹ › and the arrow keys go from file to file. Nothing is
   checked out for it, and no branch is made.
+- You can write on it from Kaern, in Markdown: comment, answer, resolve, react, and change or delete what's yours. In the
+  changes, the + on a line (⇧-click another for several) or the button on a file starts a conversation, sent right away or
+  with your review: Comment, Approve or Request Changes. Viewed folds a file and brings up the next one. The panel asks for
+  reviews, runs failed checks again and marks your draft as ready for review.
+- What you haven't sent stays as a draft, also when Kaern quits or there's no connection. Nothing goes out by itself.
 - They're read with your GitHub sign-in (Settings › Accounts, or Sign In… in the section), again when you come back to
   Kaern, after a push, and every few minutes. The last list and the pull requests you opened stay on your Mac, so
-  they're there at once and without a connection, and signing out removes them. With a fork and its original among the remotes (`upstream`), the original's
-  pull requests show, and a menu by the repository's name in the list switches to the fork's own.
+  they're there at once and without a connection, and signing out removes them. With a fork and its original among the
+  remotes (`upstream`), the original's pull requests show, and a menu by the repository's name in the list switches to the
+  fork's own.
 
 ## [1.0.2] - 2026-12-02
 

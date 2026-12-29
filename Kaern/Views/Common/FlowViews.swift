@@ -45,8 +45,12 @@ struct ToastView: View {
             HStack(spacing: z(8)) {
                 Text(toast.message)
                     .lineLimit(1)
-                if toast.canUndo, repository.canUndo {
-                    Button { repository.undo() } label: {
+                if toast.bringBack != nil || (toast.canUndo && repository.canUndo) {
+                    Button {
+                        guard let bringBack = toast.bringBack else { return repository.undo() }
+                        repository.toast = nil
+                        bringBack()
+                    } label: {
                         Text("Undo")
                             .font(.system(size: z(12.5), weight: .bold))
                             .padding(.horizontal, z(8))
