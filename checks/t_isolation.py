@@ -1,4 +1,4 @@
-import json, os, re, subprocess, sys, time; sys.path.insert(0, os.path.dirname(__file__))
+import json, os, plistlib, re, subprocess, sys, time; sys.path.insert(0, os.path.dirname(__file__))
 from k5 import *
 # A launcher that forgets GIT_CONFIG_GLOBAL (no `open --env`): the test instance must still keep
 # git's global config and credentials next to its own session file, never ~/.gitconfig or the Keychain.
@@ -35,4 +35,17 @@ k('settings', 'close')
 until(lambda d: not window_open(d, ' Git'), label='the Settings window closed')
 kill_app()
 assert real_state() == real_before, 'the test instance wrote your ~/.gitconfig (%s, was %s)' % (real_state(), real_before)
+# Started without a test session, as by a click on the icon it leaves in the Dock, the checks' app ends before it opens
+# anything of yours. (Here with a home of its own, in case it doesn't end. An app KAERN_APP names is one that you run: not tried.)
+with open(os.path.join(APP, 'Contents', 'Info.plist'), 'rb') as f: app_id = plistlib.load(f)['CFBundleIdentifier']
+print('the app:', app_id)
+if 'KAERN_APP' not in os.environ:
+    assert app_id == 'com.progresshans.kaern.checks', 'the checks start an app with the ID %s' % app_id
+    home = os.path.join(RUN_DIR, 'home'); os.makedirs(home, exist_ok=True)
+    ended = subprocess.run([os.path.join(APP, 'Contents', 'MacOS', 'Kaern')], env={**os.environ, 'HOME': home, 'CFFIXED_USER_HOME': home},
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20 * PATIENCE)
+    print('without a test session:', ended.returncode, ended.stderr.strip())
+    assert ended.returncode == 0 and 'flow checks' in ended.stderr, 'it went on without a test session'
+    kept = [os.path.join(folder, name) for folder, _, names in os.walk(home) for name in names]
+    assert not kept, 'it wrote %s' % kept
 print('ISOLATION OK')

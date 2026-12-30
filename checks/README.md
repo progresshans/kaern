@@ -49,6 +49,11 @@ A test instance's Dock icon has a purple TEST tag, and a Debug build you run you
 (`Kaern/App/DockTag.swift`), so neither is taken for the Kaern you use. `t_isolation` checks it and keeps a picture
 of each tag in `shots/`.
 
+The app the checks start is one of its own to macOS, "Kaern Checks" (`com.progresshans.kaern.checks`), and it ends at once
+without a test session. Its icon stays among the Dock's recent apps after a check. Under Kaern's own ID, a click there
+opened a second Kaern on your repositories and sign-ins, and macOS asked for the same permissions again and again:
+it keeps them by the ID and the signature, and the two are signed differently.
+
 A test instance opens nothing in another app (an editor, Finder, a terminal, an agent): it notes what it would have
 opened in the dump's `driver.opened` (`OpenIn`; a command for the terminal as `terminal <terminal> <folder>
 <command>`), and `driver.openIn` says which of those apps and agents this Mac has. `t_openin` goes by both, so it

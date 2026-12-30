@@ -14,6 +14,19 @@ enum TestSession {
         SessionStore.testSessionPath.map { (($0 as NSString).expandingTildeInPath as NSString).deletingPathExtension }
     }
 
+    /// The ID of the build the flow checks start (`checks/build.sh`). macOS keeps what you allow an app by its ID, and by
+    /// who signed it: under Kaern's own ID that build passes for the Kaern you use, and each takes the other's permissions away.
+    static let checksBuildID = "com.progresshans.kaern.checks"
+
+    /// The checks' build ends here when nobody gave it a test session. It stays among the Dock's recent apps after a check,
+    /// and a click there would open it on your own repositories, settings and sign-ins.
+    static func endUnlessTesting() {
+        guard Bundle.main.bundleIdentifier == checksBuildID, stem == nil else { return }
+        let note = "This Kaern is the flow checks' own: checks/launch.sh starts it on a test session.\n"
+        FileHandle.standardError.write(Data(note.utf8))
+        exit(0)
+    }
+
     /// `-KaernDebugWindowsAside <points>`: how far to the right of where they'd be this instance's windows are put,
     /// far enough to be beside every screen (`AppWindow`). `nil`: they stay where they are put.
     static var windowsAside: CGFloat? {
