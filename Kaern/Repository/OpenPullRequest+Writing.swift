@@ -253,10 +253,21 @@ extension OpenPullRequest {
         for (key, sent) in unsure {
             unsure[key] = nil
             guard details.comments.contains(where: { $0.isYours && !sent.known.contains($0.id) && $0.markdown.asSent == sent.text }) else { continue }
-            if key == Self.key(.comment), comment.text.asSent == sent.text { comment.text = "" }
+            if key == Self.key(.comment), let rest = comment.text.added(after: sent.text) { comment.text = rest }
             if key == Self.key(.review), reviewWords.text.asSent == sent.text { reviewWords.text = "" }
-            for (thread, reply) in replies where key == Self.key(.reply(thread)) && reply.text.asSent == sent.text { replies[thread] = nil }
+            for (thread, reply) in replies where key == Self.key(.reply(thread)) { wasSent(sent.text, from: reply, to: thread) }
             for line in lineDrafts where key == Self.key(.lines(line.id)) && lineTexts[line.id]?.text.asSent == sent.text { dropLines(line.id) }
+        }
+    }
+
+    /// An answer is on GitHub: its box goes, unless something was added to it meanwhile.
+    private func wasSent(_ text: String, from reply: WrittenText?, to thread: String) {
+        guard let rest = reply?.text.added(after: text) else { return }
+        if rest.isEmpty {
+            replies[thread] = nil
+            if replyingTo == thread { replyingTo = nil }
+        } else {
+            reply?.text = rest
         }
     }
 
@@ -270,7 +281,7 @@ extension OpenPullRequest {
         send(Self.key(.comment), "post the comment", text: text) {
             try await $0.addComment(text, to: id)
         } done: { [self] event in
-            comment.text = ""
+            comment.text = comment.text.added(after: text) ?? comment.text
             change { $0.add(event) }
             // Where it shows.
             if filter == .unresolved { filter = .all }
@@ -293,8 +304,7 @@ extension OpenPullRequest {
         send(Self.key(.reply(thread.id)), "post the reply", text: text) {
             try await $0.reply(text, in: thread.id, review: review)
         } done: { [self] comment in
-            replies[thread.id] = nil
-            if replyingTo == thread.id { replyingTo = nil }
+            wasSent(text, from: replies[thread.id], to: thread.id)
             change { $0.add(comment, to: thread.id) }
             toast(comment.isPending ? "Added to your review · send it with Review" : "Replied on " + thread.place)
         }
@@ -331,16 +341,22 @@ extension OpenPullRequest {
     func quote(_ comment: HostingComment, in thread: ReviewThread?) {
         let lines = comment.markdown.replacing("\r\n", with: "\n").asSent.split(separator: "\n", omittingEmptySubsequences: false)
         let quoted = lines.map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n") + "\n\n"
-        func added(to text: String) -> String { text.isBlank ? quoted : text.asSent + "\n\n" + quoted }
         if let thread {
-            replies[thread.id] = written(added(to: replies[thread.id]?.text ?? ""))
-            reply(in: thread)
+            add(quoted, to: thread)
         } else {
-            self.comment.text = added(to: self.comment.text)
+            self.comment.text = Self.text(self.comment.text, with: quoted)
             wantsFocus = .comment
             endRequest += 1
         }
     }
+
+    /// Puts a text into the box for an answer, under what's in it.
+    private func add(_ text: String, to thread: ReviewThread) {
+        if let there = replies[thread.id] { there.text = Self.text(there.text, with: text) } else { replies[thread.id] = written(text) }
+        reply(in: thread)
+    }
+
+    private static func text(_ there: String, with more: String) -> String { there.isBlank ? more : there.asSent + "\n\n" + more }
 
     // MARK: Texts that are there
 
@@ -571,7 +587,7 @@ extension OpenPullRequest {
                     let line = thread.isOnFile ? nil : thread.line
                     _ = begin(.init(path: thread.path, side: thread.side, line: line, firstLine: thread.firstLine, begunAt: line, commit: head), text: comment.markdown)
                 } else {
-                    replies[thread.id] = written(comment.markdown)
+                    add(comment.markdown, to: thread)
                 }
             }
         }

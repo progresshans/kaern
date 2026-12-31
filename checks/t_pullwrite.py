@@ -174,6 +174,13 @@ try:
     k('pulls', 'bringBack')
     d = settle(lambda d: writing(d)['lines'] == ['draft RIGHT18 %s: Why is this final?' % TRACKER], label='a draft again')
     k('pulls', 'discardLines')
+    # An answer comes back under one that was begun there meanwhile.
+    said = next(p.split(' ')[0] for p in writing(d)['pending'] if p.endswith('It does now.'))
+    k('pulls', 'takeOut', next(t for t in PAGE()['threads'] if t['id'] == said)['comments'][-1]['id'])
+    until(lambda d: len(writing(d)['pending']) == 1, label='the answer taken out')
+    k('pulls', 'reply', c); k('pulls', 'answer', c, 'And one more.'); k('pulls', 'bringBack')
+    until(lambda d: writing(d)['replies'].get(c) == 'And one more.\n\nIt does now.', label='both of them')
+    k('pulls', 'sendReply', c); sent('the answer again')
     # GitHub wants a reason with Request Changes only when there are no comments: these have some.
     k('pulls', 'decide', 'approve')
     k('pulls', 'summary', 'Reads well.')

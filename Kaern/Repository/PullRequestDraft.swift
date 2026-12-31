@@ -111,6 +111,12 @@ extension String {
         while let last = text.last, last.isWhitespace { text.removeLast() }
         return String(text)
     }
+
+    /// What was added after a text while that was being sent from here (a quote). `nil`: it doesn't begin with it anymore.
+    func added(after sent: String) -> String? {
+        guard let there = range(of: sent), self[..<there.lowerBound].allSatisfy(\.isWhitespace) else { return nil }
+        return String(self[there.upperBound...].drop(while: \.isWhitespace))
+    }
 }
 
 /// The drafts on disk: a small file for each pull request with one. (Not among the caches, which macOS may clear.)
