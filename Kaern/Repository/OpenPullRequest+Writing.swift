@@ -687,10 +687,12 @@ extension OpenPullRequest {
         }
     }
 
-    /// The runs of GitHub Actions with jobs that failed. (Another service runs its checks again on its own page.)
+    /// The runs of GitHub Actions with jobs that failed, once all of their jobs are done: GitHub doesn't run any again before.
+    /// (Another service runs its checks again on its own page.)
     var failedRuns: [Int] {
         guard isOpen, details?.access == .write else { return [] }
-        return Array(Set((checks ?? []).filter { $0.outcome == .failed }.compactMap(\.run))).sorted()
+        func runs(_ outcomes: HostingCheck.Outcome...) -> Set<Int> { Set((checks ?? []).filter { outcomes.contains($0.outcome) }.compactMap(\.run)) }
+        return runs(.failed).subtracting(runs(.running, .waiting)).sorted()
     }
 
     func rerunFailedChecks() {

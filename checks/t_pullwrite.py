@@ -220,6 +220,11 @@ try:
     # --- Your own: no approving it. A draft becomes ready, failed checks run again.
     d = open_page(13)
     assert not writing(d)['canReview'] and not writing(d)['canMark'] and writing(d)['failedRuns'] == [77], writing(d)
+    # (Not while another job of that run is still going.)
+    hub.pages[13]['checks'].append(check('notarize', status='IN_PROGRESS', conclusion=None, run=77))
+    k('pulls', 'reload'); settle(lambda d: writing(d)['failedRuns'] == [], label='a job that still runs')
+    hub.pages[13]['checks'].pop()
+    k('pulls', 'reload'); settle(lambda d: writing(d)['failedRuns'] == [77], label='all of them done')
     k('pulls', 'rerun')
     d = sent('the checks run again')
     assert PAGE and hub.pages[13]['checks'][1]['status'] == 'QUEUED' and hub.count('rerun-failed-jobs') == 1 and writing(d)['failedRuns'] == [], writing(d)['failedRuns']

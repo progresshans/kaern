@@ -84,7 +84,9 @@ extension HostingProblem {
         }
         if text.contains("oauth app access restrictions") { return .organizationApproval }
         if types.contains("NOT_FOUND") || status == 404 { return .notFound }
-        if status == 403 || types.contains("FORBIDDEN") || types.contains("INSUFFICIENT_SCOPES") || text.contains("not accessible by") {
+        // (403 is also how GitHub says that something can't be done now, like running jobs again that still run: then its words count.)
+        let isForbidden = status == 403 && (message.isEmpty || ["not accessible", "must have", "permission", "rights", "forbidden", "not allowed", "authorized"].contains { text.contains($0) })
+        if isForbidden || types.contains("FORBIDDEN") || types.contains("INSUFFICIENT_SCOPES") || text.contains("not accessible by") {
             return .noPermission(fineGrained: token.hasPrefix("github_pat_"))
         }
         let said = errors.first?.message ?? message

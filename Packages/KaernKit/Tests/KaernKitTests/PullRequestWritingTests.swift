@@ -196,6 +196,13 @@ struct PullRequestWritingTests {
         #expect(await problem(.init(status: 403, body: #"{"message": "Resource not accessible by personal access token"}"#)) {
             try await $0.rerunFailedJobs(run: 1, in: "a/b")
         } == .noPermission(fineGrained: false))
+        // Not everything it turns down is a matter of permission.
+        #expect(await problem(.init(status: 403, body: #"{"message": "This workflow is already running"}"#)) {
+            try await $0.rerunFailedJobs(run: 1, in: "a/b")
+        } == .failed("This workflow is already running"))
+        #expect(await problem(.init(status: 403, body: #"{"message": "Must have admin rights to Repository."}"#)) {
+            try await $0.rerunFailedJobs(run: 1, in: "a/b")
+        } == .noPermission(fineGrained: false))
         #expect(await problem(.init(status: 422, body: #"{"message": "Review cannot be requested from pull request author."}"#)) {
             try await $0.askForReview(["a"], number: 1, in: "a/b")
         } == .failed("Review cannot be requested from pull request author."))
