@@ -148,8 +148,19 @@ try:
     hub.pulls, hub.team = board(), []
     hub.pulls[0]['asked'] = ['person-%d' % n for n in range(30)] + ['progresshans']
     k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts'] == {'all': 5, 'mine': 1, 'review': 2}, label='asked as the last of many')
+    # Asked through a team: only the list knows that it's one of yours. It stays under Review when the page is read, and goes
+    # once you've reviewed.
     hub.pulls = board()
-    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts'] == {'all': 5, 'mine': 1, 'review': 1}, label='the usual ones')
+    hub.pulls[2]['asked'], hub.team = ['?'], [14]
+    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts']['review'] == 2 and row(d, 14)['review'] == 'waitingOnYou', label='your team is asked')
+    d = open_page(14)
+    assert pulls(d)['counts']['review'] == 2 and shown(d)['stand'][0] == 'Waiting for the checks', (pulls(d)['counts'], shown(d)['stand'])
+    hub.pulls[2]['checks'] = {'SUCCESS': 4}
+    k('pulls', 'reload'); settle(lambda d: shown(d)['stand'][0] == 'Waiting on your review' and pulls(d)['counts']['review'] == 2, label='the page says so, too')
+    k('pulls', 'summary', 'Fine by me.'); k('pulls', 'submit')
+    settle(lambda d: pulls(d)['counts']['review'] == 1 and hub.pulls[2]['asked'] == [], label='reviewed')
+    hub.pulls, hub.team = board(), []
+    k('pulls', 'list'); k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts'] == {'all': 5, 'mine': 1, 'review': 1}, label='the usual ones')
 
     # --- The next launch shows the kept list, from a while ago, before GitHub answers.
     quit_app()

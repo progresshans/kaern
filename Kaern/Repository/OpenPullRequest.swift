@@ -369,12 +369,20 @@ final class OpenPullRequest {
         if !isClosed { pulls?.noticed(changed.pull, of: source) }
     }
 
+    /// What's known of it: what GitHub says about it, and what only the list knows.
+    func updatePull() {
+        guard let details else { return }
+        let row = pulls?.source == source ? pulls?.pullRequest(number) : nil
+        let known = details.pull.knowing(row ?? pull)
+        if known != pull { pull = known }
+    }
+
     private func show(_ details: PullRequestDetails, texts: [String: RenderedText], readAt: Date?) {
         self.readAt = readAt
         self.texts = texts
         if details != self.details {
             self.details = details
-            pull = details.pull
+            updatePull()
             updateFiles()
             updateLinePlaces()
             loadChanges()

@@ -80,7 +80,8 @@ class Writer:
         page['timeline'].append(item)
         if pull['author'] != you:
             pull['reviews'] = [r for r in pull['reviews'] if not (r.startswith(you + ' ') and state != 'COMMENTED')] + ['%s %s' % (you, state)]
-            pull['asked'] = [a for a in pull['asked'] if a != you]
+            # (One of a team that was asked is enough.)
+            pull['asked'] = [a for a in pull['asked'] if a != you and not (a == '?' and pull['number'] in self.hub.team)]
         return item[1]
 
     def _review_answer(self, item): return {'pullRequestReview': dict(self.hub._text(item), state=item['state'], submittedAt=item['at'])}

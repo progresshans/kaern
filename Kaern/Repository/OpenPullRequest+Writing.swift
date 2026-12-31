@@ -569,13 +569,20 @@ extension OpenPullRequest {
         guard canSubmitReview, let details else { return }
         let decision = reviewDecision, text = reviewWords.text.asSent, count = pendingComments.count
         let review = details.pendingReview, id = details.description.id, head = details.pull.headCommit, author = details.pull.author.displayName
+        let wasAsked = pull?.waitsOnYou == true
         send(Self.key(.review), "submit the review", text: text.isEmpty ? nil : text) {
             try await $0.submitReview(review, on: id, commit: head, decision, text: text)
         } done: { [self] event in
             reviewWords.text = ""
             self.decision = .comment
             isReviewing = false
-            if let event { change { $0.submitted(event, decision) } }
+            if let event {
+                change {
+                    $0.submitted(event, decision)
+                    // (GitHub takes a request to a team back once one of them has reviewed.)
+                    if wasAsked { $0.pull.asksTeam = false }
+                }
+            }
             if filter == .unresolved { filter = .all }
             side = .conversation
             endRequest += 1

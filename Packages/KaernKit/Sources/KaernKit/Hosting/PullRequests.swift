@@ -190,6 +190,15 @@ public struct PullRequest: Sendable, Hashable, Identifiable, Codable {
         return checksPassed && isReviewed ? .ready : .waiting
     }
 
+    /// With what only the list knows of it (`row`): that a team that's asked to review it is one of yours. GitHub's search says
+    /// that, and an answer about the pull request alone doesn't.
+    public func knowing(_ row: PullRequest?) -> PullRequest {
+        guard isOpen, asksTeam, let row, row.asksTeam, row.waitsOnYou else { return self }
+        var known = self
+        known.review = .waitingOnYou
+        return known
+    }
+
     /// What a filter field looks for: `text` in the number ("15", "#15"), the title, the author or the branch.
     public func matches(_ text: String) -> Bool {
         let wanted = text.trimmingCharacters(in: .whitespaces)

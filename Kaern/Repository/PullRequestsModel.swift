@@ -333,6 +333,7 @@ final class PullRequestsModel {
             problem = nil
             login = answer.login
             self.closed = closed.map { self.closed?.refreshed(with: $0) ?? $0 }
+            page?.updatePull()
             // Open ones that were asked for by their branches have to be asked for again: the list doesn't say how they stand now.
             if found.contains(where: \.isOpen) {
                 found.removeAll(where: \.isOpen)
@@ -672,7 +673,9 @@ final class PullRequestsModel {
 
     /// A pull request was read by itself: its row says the same, when the list is its repository's.
     func noticed(_ pull: PullRequest, of source: GitHubRepositoryName) {
-        guard source == self.source, let known = pullRequest(pull.number), known != pull else { return }
+        guard source == self.source, let known = pullRequest(pull.number) else { return }
+        let pull = pull.knowing(known)
+        guard known != pull else { return }
         if known.state != pull.state {
             // It's in the other list now. (Only the list is read again: the page was just now, and it would come back here.)
             refreshList()

@@ -211,6 +211,21 @@ struct PullRequestWritingTests {
         } == .notFound)
     }
 
+    /// Its own answer doesn't say that a team that's asked is one of yours: the list's row does.
+    @Test func keepsThatYourTeamIsAsked() {
+        func pull(_ review: ReviewSummary, team: Bool = true, _ state: PullRequest.State = .open) -> PullRequest {
+            PullRequest(number: 15, title: "One", page: URL(string: "https://github.com")!, state: state, isDraft: false, created: .distantPast, updated: .distantPast,
+                        author: HostingPerson(login: "sungho-lee"), isYours: false, isFromFork: false, headBranch: "x", headCommit: "c1", baseBranch: "develop",
+                        checks: nil, reviewers: [], review: review, asksTeam: team)
+        }
+        #expect(pull(.approved).knowing(pull(.waitingOnYou)).review == .waitingOnYou)
+        #expect(pull(.waitingForReview).knowing(pull(.waitingForReview)).review == .waitingForReview, "not one of yours")
+        #expect(pull(.approved, team: false).knowing(pull(.waitingOnYou)).review == .approved, "the team isn't asked anymore")
+        #expect(pull(.approved).knowing(pull(.waitingOnYou, team: false)).review == .approved, "you were asked by name, and aren't anymore")
+        #expect(pull(.approved, .merged).knowing(pull(.waitingOnYou)).review == .approved)
+        #expect(pull(.approved).knowing(nil).review == .approved)
+    }
+
     // MARK: Showing it at once
 
     private static let you = HostingPerson(login: "progresshans"), minji = HostingPerson(login: "minji-park")
