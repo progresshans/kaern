@@ -295,12 +295,16 @@ final class OpenPullRequest {
         /// Nothing was changed here since GitHub was asked: it may not have that yet.
         func isCurrent() -> Bool { changesUnderWay == 0 && changeCount == changesBefore }
         do {
-            let answer = try await pulls.ask(about: source, preferring: login) { client in
+            let answer = try await pulls.ask(about: source, preferring: login) { client, login in
                 var details = try await client.pullRequestDetails(of: source.fullName, number: number)
                 while details.isPartial {
                     if showsParts {
                         let texts = await Self.render(details.comments, known: texts, server: source.server)
-                        if !Task.isCancelled, !isClosed, isCurrent() { show(details, texts: texts, readAt: readAt) }
+                        if !Task.isCancelled, !isClosed, isCurrent() {
+                            // (What's there can be written on, with the account it was read with.)
+                            self.login = login
+                            show(details, texts: texts, readAt: readAt)
+                        }
                     }
                     try Task.checkCancellation()
                     details = try await client.rest(of: details)

@@ -132,7 +132,21 @@ try:
     d = settle(lambda d: shown(d)['number'] == 14 and not shown(d)['partial'] and shown(d)['comments'] == 230, label='all of the long one')
     assert len(shown(d)['files']) == 130 and len(entries(d)) == 230 and entries(d)[-1] == 'comment minji-park: Comment 229'
     assert asked(hub, before) == sorted(PAGE_QUERIES + ['PullRequestTimeline', 'PullRequestTimeline', 'PullRequestFiles']), asked(hub, before)
+    # One that's opened for the first time can be written on while the rest of it still comes.
+    hub.pulls.append(pull(18, 'feat: a long talk', 'minji-park', 'feature/long-talk', opened=90, updated=1))
+    hub.pages[18] = page(timeline=[comment('minji-park', 'Comment %d' % i, 900 - i) for i in range(130)])
+    hub.more.clear()
+    k('pulls', 'open', '18')
+    until(lambda d: shown(d) and shown(d)['number'] == 18 and shown(d)['has'] and shown(d)['partial'], label='its beginning')
+    k('pulls', 'comment', 'Before the end'); k('pulls', 'post')
+    d = until(lambda d: hub.count('AddComment') == 1 and not shown(d)['writing']['sending'], label='a comment on it')
+    assert shown(d)['problem'] == '' and shown(d)['writing']['comment'] == '', shown(d)['problem']
+    hub.more.set()
+    d = settle(lambda d: not shown(d)['partial'] and shown(d)['comments'] == 131, label='all of it, with the comment')
+    assert entries(d)[-1] == 'comment progresshans: Before the end', entries(d)[-1]
+    hub.pulls.pop()
 finally:
+    hub.more.set()
     quit_app()
 
 # --- Another day, and at first GitHub says nothing at all.

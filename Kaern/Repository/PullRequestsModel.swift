@@ -314,7 +314,7 @@ final class PullRequestsModel {
         let searched = list.flatMap { $0.open.next != nil || !$0.beyond.isEmpty ? $0.repository : nil }
         let wantsClosed = showsClosedOnes
         do {
-            let answer = try await ask(about: source, preferring: login) { client in
+            let answer = try await ask(about: source, preferring: login) { client, _ in
                 async let closed = wantsClosed ? client.pullRequestPage(of: source.fullName, closed: true) : nil
                 let first = try await client.pullRequests(of: source.fullName, searching: searched)
                 var list = first
@@ -358,12 +358,13 @@ final class PullRequestsModel {
 
     /// Asks about a repository with the accounts on its server, one after another: a private one is there for the ones that may
     /// see it. When none may, what the first one was told is what counts.
-    func ask<T: Sendable>(about source: GitHubRepositoryName, preferring login: String?, _ request: (GitHubClient) async throws -> T) async throws -> (value: T, login: String) {
+    func ask<T: Sendable>(about source: GitHubRepositoryName, preferring login: String?,
+                          _ request: (GitHubClient, _ login: String) async throws -> T) async throws -> (value: T, login: String) {
         let accounts = GitHubAccess.accounts(for: source).sorted { $0.login == login && $1.login != login }
         var refusal: HostingProblem?
         for account in accounts {
             do {
-                return (try await request(try await GitHubAccess.client(for: account)), account.login)
+                return (try await request(try await GitHubAccess.client(for: account), account.login), account.login)
             } catch let problem as HostingProblem where problem.isRefusal || problem == .signInTurnedDown {
                 refusal = refusal ?? problem
             }
@@ -415,8 +416,8 @@ final class PullRequestsModel {
             let result: Result<PullRequestPage, any Error>
             do {
                 guard let self else { return }
-                result = .success(try await ask(about: source, preferring: login) {
-                    try await $0.pullRequestPage(of: source.fullName, closed: isClosed, after: cursor)
+                result = .success(try await ask(about: source, preferring: login) { client, _ in
+                    try await client.pullRequestPage(of: source.fullName, closed: isClosed, after: cursor)
                 }.value)
             } catch {
                 result = .failure(error)
@@ -592,8 +593,8 @@ final class PullRequestsModel {
         askedAbout.formUnion(asked)
         let generation = generation, login = login
         branchTask = Task { [weak self] in
-            let answer = try? await self?.ask(about: source, preferring: login) {
-                try await $0.pullRequests(of: source.fullName, from: names.sorted(), numbers: numbers.sorted())
+            let answer = try? await self?.ask(about: source, preferring: login) { client, _ in
+                try await client.pullRequests(of: source.fullName, from: names.sorted(), numbers: numbers.sorted())
             }.value
             guard let self, self.generation == generation, !Task.isCancelled else { return }
             branchTask = nil
