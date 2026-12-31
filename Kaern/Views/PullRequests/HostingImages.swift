@@ -8,7 +8,12 @@ final class HostingImages {
     static let shared = HostingImages()
 
     private var images: [String: NSImage] = [:]
+    /// Their names, in the order they came, and where each came from.
     @ObservationIgnored private var order: [String] = []
+    @ObservationIgnored private var origins: [String: URL] = [:]
+    /// Counts the pages that were opened, and says for each picture which was the last one while a text had it.
+    @ObservationIgnored private var visit = 0
+    @ObservationIgnored private var lastShown: [String: Int] = [:]
     /// The ones that were asked for, whether they came or not.
     @ObservationIgnored private var asked: Set<URL> = []
     /// Those of them that didn't come because of the connection, or trouble at the server.
@@ -16,6 +21,7 @@ final class HostingImages {
     /// Counts the times those got another try, for the views that still wait for one.
     private var tries = 0
 
+    /// How many stay when another page opens.
     private static let most = 200
     /// GitHub's own servers, and what's under them.
     private static let hosts = ["github.com", "githubusercontent.com", "githubassets.com"]
@@ -23,10 +29,28 @@ final class HostingImages {
     /// The picture at `url`, when it's here. Asking for one that isn't loads it, and the view that asked is made again then.
     func image(at url: URL) -> NSImage? {
         let key = Self.key(url)
+        lastShown[key] = visit
         if let image = images[key] { return image }
         _ = tries
         load(url, key: key)
         return nil
+    }
+
+    /// A page opens: of many pictures the oldest go, and the ones that didn't come get another try. None goes that a text still
+    /// has: it would ask for it again at once, and with more of them than stay that never ends. (The page that was open until
+    /// now is still there for a moment, so its pictures stay until the next time.)
+    func pageOpened() {
+        let extra = order.count - Self.most
+        if extra > 0 {
+            for key in order.filter({ lastShown[$0, default: 0] < visit }).prefix(extra) {
+                images[key] = nil
+                lastShown[key] = nil
+                if let url = origins.removeValue(forKey: key) { asked.remove(url) }
+            }
+            order.removeAll { images[$0] == nil }
+        }
+        visit += 1
+        tryAgain()
     }
 
     /// Gives the ones that didn't come one more try, when there's a reason to: the Mac is online again, or a page was opened or
@@ -66,11 +90,7 @@ final class HostingImages {
             guard let image else { return }
             if images[key] == nil { order.append(key) }
             images[key] = image
-            if order.count > Self.most {
-                for old in order.prefix(Self.most / 4) { images[old] = nil }
-                order.removeFirst(Self.most / 4)
-                asked.removeAll()
-            }
+            origins[key] = url
         }
     }
 

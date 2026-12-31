@@ -201,7 +201,7 @@ final class OpenPullRequest {
             updateFiles()
         }
         startWriting()
-        HostingImages.shared.tryAgain()
+        HostingImages.shared.pageOpened()
         hasSeenNew = false
         if hasLookedOnDisk { look(after: lastSeen ?? Self.comments(in: details)) }
         load(with: row)

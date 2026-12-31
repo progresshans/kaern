@@ -122,6 +122,16 @@ try:
     k('pulls', 'list'); open_page(9)
     until(lambda d: pictures(d) == (['away.svg'], 4, 1), label='there, when the page opens again')
     snap('pullpage-pictures', mode)
+    # More of them than stay from page to page (a long list of badges): each is asked for once, and once more after another page.
+    badge = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><rect width="60" height="20" rx="4" fill="#2f6fdb"/></svg>'
+    names = ['badge%d.svg' % i for i in range(230)]
+    hub.troubles = {name: (200, {}, badge) for name in names}
+    hub.pages[9] = page(body='<p>%s</p>' % ' '.join('<img src="%s/%s" alt="a badge">' % (hub.address, name) for name in names))
+    def badges(d): return len([p for p in shown(d)['pictures'] if p in names]), len([n for n, _ in hub.asked if n in names])
+    k('pulls', 'reload'); until(lambda d: badges(d)[0] == 230, label='all of the badges')
+    time.sleep(0.5); d = settle(); assert badges(d)[1] == 230, badges(d)
+    open_page(15); k('pulls', 'open', '9'); until(lambda d: shown(d)['number'] == 9 and badges(d)[0] == 230, label='all of them again')
+    time.sleep(0.5); d = settle(); assert badges(d)[1] <= 260, badges(d)
     hub.troubles = {}
 
     # --- A long one: the first pages show while the rest comes, and nothing is there twice.
