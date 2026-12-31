@@ -281,6 +281,7 @@ struct PullRequestDetailsTests {
         #expect(details.isPartial)
         #expect(details.files.map(\.path) == ["A.swift", "B.swift"])
         #expect(details.checks?.map(\.name) == ["a", "b"])
+        #expect(details.pull.checks == ChecksSummary(passed: 1, failed: 1), "all of them are here now")
         #expect(details.threads.map(\.id) == ["T1", "T2"])
         details = try await client.rest(of: details)
         #expect(!details.isPartial)

@@ -152,6 +152,8 @@ extension GitHubClient {
         let (checkPage, moreChecks) = try await checks
         if !checkPage.isEmpty { details.checks = HostingCheck.latest((details.checks ?? []) + checkPage) }
         details.rest.checks = moreChecks
+        // Now that all of them are here, they say how it stands. (The row's own counts have the ones from before a workflow ran again.)
+        if rest.checks != nil, moreChecks == nil, let checks = details.checks { details.pull.checks = ChecksSummary(checks) }
         try Task.checkCancellation()
         return details
     }
