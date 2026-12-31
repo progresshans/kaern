@@ -502,12 +502,23 @@ final class PullRequestsModel {
     /// How many a filter shows. `nil`: not known before every closed one is read.
     func count(_ filter: Filter, closed isClosed: Bool = false) -> Int? {
         guard let list else { return nil }
-        guard isClosed else { return filter == .all ? list.open.total : known.count { passes($0, filter) } }
+        guard isClosed else { return filter == .all ? list.open.total : foundTotal(filter) ?? known.count { passes($0, filter) } }
         switch filter {
         case .all: return list.closedTotal
         case .review: return 0
         case .mine: return closed.flatMap { $0.next == nil ? $0.items.count { $0.isYours } : nil }
         }
+    }
+
+    /// How many of yours, or of the ones waiting on you, GitHub has, when not all of them are here.
+    func foundTotal(_ filter: Filter) -> Int? {
+        let total = switch filter {
+        case .all: nil as Int?
+        case .mine: list?.yoursTotal
+        case .review: list?.waitingTotal
+        }
+        // (Load More may have brought the others.)
+        return total.flatMap { $0 > known.count { passes($0, filter) } ? $0 : nil }
     }
 
     // MARK: Branches

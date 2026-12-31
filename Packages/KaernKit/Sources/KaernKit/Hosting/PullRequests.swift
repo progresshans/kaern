@@ -19,6 +19,9 @@ public struct GitHubRepositoryName: Sendable, Hashable, Codable {
     public var fullName: String { "\(owner)/\(name)" }
     /// The repository's pull requests in the browser.
     public var pullRequestsPage: URL? { URL(string: "https://\(host)/\(fullName)/pulls") }
+    /// The same, with only the open ones that are yours, or that wait on your review.
+    public var yoursPage: URL? { pullRequestsPage?.appending(queryItems: [URLQueryItem(name: "q", value: "is:open is:pr author:@me")]) }
+    public var waitingPage: URL? { pullRequestsPage?.appending(queryItems: [URLQueryItem(name: "q", value: "is:open is:pr review-requested:@me")]) }
 
     /// The repository a remote's address names, when it's on GitHub: github.com, a host with "github" in its name, or one
     /// of `servers` (GitHub Enterprise servers someone signed in to).
@@ -255,6 +258,10 @@ public struct PullRequestList: Sendable, Hashable, Codable {
     /// Open ones of yours or waiting on you that aren't in `open`: it is one page, the last updated. They're looked for
     /// when there are more, or when a team is asked to review (GitHub's search knows whose teams those are).
     public var beyond: [PullRequest]
+    /// How many of yours and of the ones waiting on you GitHub has, when that's more than the search reads of each: then not all
+    /// of them are here. `nil`: they are.
+    public var yoursTotal: Int?
+    public var waitingTotal: Int?
 
     public init(repository: String, defaultBranch: String? = nil, viewer: HostingPerson, open: PullRequestPage, closedTotal: Int = 0,
                 beyond: [PullRequest] = []) {
@@ -281,8 +288,11 @@ public struct PullRequestList: Sendable, Hashable, Codable {
         return list
     }
 
-    /// Adds what the search for yours and for the ones waiting on you found.
-    mutating func add(yours: [PullRequest], waiting: [PullRequest]) {
+    /// Adds what the search for yours and for the ones waiting on you found: the last updated of each, and how many there are.
+    mutating func add(_ found: YourPullRequests) {
+        let (yours, waiting) = (found.yours, found.waiting)
+        yoursTotal = found.yoursTotal > yours.count ? found.yoursTotal : nil
+        waitingTotal = found.waitingTotal > waiting.count ? found.waitingTotal : nil
         let waitingNumbers = Set(waiting.map(\.number))
         // The search lags a little behind: right after your review it still has the pull request. So a request to you by
         // name goes by the pull request itself, and the search decides only where a team is asked.
@@ -297,6 +307,14 @@ public struct PullRequestList: Sendable, Hashable, Codable {
         }
         beyond.sort { $0.updated > $1.updated }
     }
+}
+
+/// What GitHub's search found.
+struct YourPullRequests {
+    var yours: [PullRequest]
+    var waiting: [PullRequest]
+    var yoursTotal: Int
+    var waitingTotal: Int
 }
 
 // MARK: - Asking GitHub
@@ -354,7 +372,7 @@ extension GitHubClient {
             // A search that fails leaves the list as it is: only what GitHub has beyond this page is missing then. (A
             // renamed repository is searched by its new name: only that one is found.)
             let result = if searched == found.nameWithOwner { await search } else { await searchYours(found.nameWithOwner) }
-            if let result { list.add(yours: result.yours, waiting: result.waiting) }
+            if let result { list.add(result) }
         }
         try Task.checkCancellation()
         return list
@@ -409,30 +427,37 @@ extension GitHubClient {
             .filter { seen.insert($0.number).inserted }
     }
 
-    private func searchYours(_ repository: String?) async -> (yours: [PullRequest], waiting: [PullRequest])? {
+    private func searchYours(_ repository: String?) async -> YourPullRequests? {
         guard let repository else { return nil }
         return try? await yours(in: repository)
     }
 
+    /// How many of each the search reads. (Some reviewers have hundreds waiting: reading them all would take half a minute.)
+    static let searchPage = 30
+
     /// Open ones of yours, and the ones that wait on your review, your teams' included.
-    private func yours(in repository: String) async throws -> (yours: [PullRequest], waiting: [PullRequest]) {
+    private func yours(in repository: String) async throws -> YourPullRequests {
         let answer = try await graphQL("""
         query YourPullRequests($yours: String!, $waiting: String!, $count: Int!) {
           viewer { login name }
-          yours: search(type: ISSUE, query: $yours, first: $count) { nodes { ...Row } }
-          waiting: search(type: ISSUE, query: $waiting, first: $count) { nodes { ...Row } }
+          yours: search(type: ISSUE, query: $yours, first: $count) { issueCount nodes { ...Row } }
+          waiting: search(type: ISSUE, query: $waiting, first: $count) { issueCount nodes { ...Row } }
         }
         \(Self.pullRequestFields)
         """, variables: [
             "yours": "repo:\(repository) is:pr is:open author:@me sort:updated-desc",
             "waiting": "repo:\(repository) is:pr is:open review-requested:@me sort:updated-desc",
-            "count": 30,
+            "count": Self.searchPage,
         ], as: SearchData.self)
         let viewer = answer.data.viewer.person
-        func items(_ found: GraphQLNodes<GraphQLPullRequest>) -> [PullRequest] {
-            found.values.map { $0.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
+        func items(_ found: SearchData.Found) -> [PullRequest] {
+            (found.nodes ?? []).compactMap { $0?.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
         }
-        return (items(answer.data.yours), items(answer.data.waiting))
+        let found = answer.data
+        // (One that can't be read isn't one that's missing.)
+        func total(_ found: SearchData.Found, _ read: Int) -> Int { (found.nodes ?? []).count < Self.searchPage ? read : found.issueCount ?? read }
+        let yours = items(found.yours), waiting = items(found.waiting)
+        return YourPullRequests(yours: yours, waiting: waiting, yoursTotal: total(found.yours, yours.count), waitingTotal: total(found.waiting, waiting.count))
     }
 
     static func split(_ repository: String) -> (owner: String, name: String)? {
@@ -498,9 +523,13 @@ private struct BranchData: Decodable {
 }
 
 private struct SearchData: Decodable {
+    struct Found: Decodable {
+        var issueCount: Int?
+        var nodes: [GraphQLPullRequest?]?
+    }
     var viewer: GraphQLPerson
-    var yours: GraphQLNodes<GraphQLPullRequest>
-    var waiting: GraphQLNodes<GraphQLPullRequest>
+    var yours: Found
+    var waiting: Found
 }
 
 private struct Connection: Decodable {

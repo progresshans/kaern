@@ -209,7 +209,8 @@ struct PullRequestListView: View {
 
     /// The page that's shown, for its total and what comes after it.
     private var page: PullRequestPage? { pulls.showsClosed ? pulls.closed : pulls.list?.open }
-    /// More are on GitHub than are here. (Yours and the ones waiting on you are all here: they're searched for.)
+    /// More are on GitHub than are here, and come with Load More. (Yours and the ones waiting on you are searched for. When they're
+    /// more than that reads, the list says so.)
     private var hasMore: Bool { page?.next != nil && (pulls.showsClosed || pulls.filter == .all) }
 
     @ViewBuilder
@@ -321,11 +322,15 @@ struct PullRequestListView: View {
     private func foot(_ shown: Int) -> some View {
         let total = page?.total ?? 0
         let kind = (pulls.showsClosed ? "closed" : "open") + (total == 1 ? " pull request" : " pull requests")
+        let found = pulls.showsClosed ? nil : pulls.foundTotal(pulls.filter)
         return HStack(spacing: z(10)) {
-            Text(shown == total ? "\(total.formatted()) \(kind)" : "Showing \(shown.formatted()) of \(total.formatted()) \(kind)")
+            Text(found.map { "Showing \(shown.formatted()) of \($0.formatted()) that \(pulls.filter == .mine ? "are yours" : "wait on your review")" }
+                ?? (shown == total ? "\(total.formatted()) \(kind)" : "Showing \(shown.formatted()) of \(total.formatted()) \(kind)"))
                 .font(.system(size: z(11.5)))
                 .foregroundStyle(K.label3)
-            if hasMore {
+            if found != nil {
+                GhostButton(title: "Show All on GitHub") { pulls.openPage(pulls.filter == .mine ? pulls.source?.yoursPage : pulls.source?.waitingPage) }
+            } else if hasMore {
                 GhostButton(title: pulls.isReadingMore ? "Loading…" : "Load More") { pulls.readMore() }
                     .disabled(pulls.isReadingMore)
             }

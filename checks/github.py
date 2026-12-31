@@ -112,8 +112,10 @@ class GitHub:
         if name == 'YourPullRequests':
             opened = [p for p in self.pulls if p['state'] == 'OPEN']
             waiting = [p for p in opened if self.viewer in p['asked'] or p['number'] in self.team]
-            return 200, {}, {'data': {'viewer': viewer, 'yours': {'nodes': [self._row(p) for p in opened if p['author'] == self.viewer]},
-                                      'waiting': {'nodes': [self._row(p) for p in waiting]}}}
+            def found(some):
+                some = sorted(some, key=lambda p: p['updated'], reverse=True)
+                return {'issueCount': len(some), 'nodes': [self._row(p) for p in some[:variables['count']]]}
+            return 200, {}, {'data': {'viewer': viewer, 'yours': found([p for p in opened if p['author'] == self.viewer]), 'waiting': found(waiting)}}
         asked = variables['owner'] + '/' + variables['name']
         if name == 'ReviewersToAsk':
             words = (variables.get('text') or '').lower()

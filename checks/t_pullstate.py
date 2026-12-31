@@ -150,6 +150,13 @@ try:
     hub.pulls, hub.team = board(), []
     hub.pulls[0]['asked'] = ['person-%d' % n for n in range(30)] + ['progresshans']
     k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts'] == {'all': 5, 'mine': 1, 'review': 2}, label='asked as the last of many')
+    # More of them wait on you than are searched for: how many, and the way to the others.
+    hub.pulls = [pull(1000 + n, 'change %d' % n, 'yuna-seo', 'change/%d' % n, asked=['progresshans'] if n > 50 else [], updated=10 + n) for n in range(95)]
+    k('pulls', 'refresh'); d = settle(lambda d: pulls(d)['counts'] == {'all': 95, 'mine': 0, 'review': 44}, label='44 wait on you')
+    k('pulls', 'filter', 'review'); until(lambda d: len(pulls(d)['rows']) == 30, label='the last updated of them')
+    snap('pullstate-many', mode)
+    k('pulls', 'filter', 'all'); k('pulls', 'more')
+    settle(lambda d: len(pulls(d)['rows']) == 95 and pulls(d)['counts']['review'] == 44, label='all of them, each once')
     # Asked through a team: only the list knows that it's one of yours. It stays under Review when the page is read, and goes
     # once you've reviewed.
     hub.pulls = board()

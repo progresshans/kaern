@@ -134,9 +134,9 @@ struct PullRequestJSON {
             + #""nodes": [\#(items.map(\.text).joined(separator: ","))]}"#
     }
 
-    static func search(yours: [PullRequestJSON], waiting: [PullRequestJSON]) -> GitHubStandIn.Answer {
-        GitHubStandIn.Answer(body: #"{"data": {\#(viewer), "yours": {"nodes": [\#(yours.map(\.text).joined(separator: ","))]}, "#
-            + #""waiting": {"nodes": [\#(waiting.map(\.text).joined(separator: ","))]}}}"#)
+    static func search(yours: [PullRequestJSON], waiting: [PullRequestJSON], waitingTotal: Int? = nil) -> GitHubStandIn.Answer {
+        GitHubStandIn.Answer(body: #"{"data": {\#(viewer), "yours": {"issueCount": \#(yours.count), "nodes": [\#(yours.map(\.text).joined(separator: ","))]}, "#
+            + #""waiting": {"issueCount": \#(waitingTotal ?? waiting.count), "nodes": [\#(waiting.map(\.text).joined(separator: ","))]}}}"#)
     }
 }
 
@@ -261,7 +261,21 @@ struct GitHubTests {
             #expect(list.open.items.map(\.number) == [90, 89])
             #expect(list.beyond.map(\.number) == [3, 4])
             #expect(list.beyond.map(\.waitsOnYou) == [false, true])
+            #expect(list.yoursTotal == nil && list.waitingTotal == nil, "all of them are here")
         }
+    }
+
+    /// Hundreds wait on some reviewers: the last updated are read, and how many there are.
+    @Test func saysHowManyWaitWhenTheyreMany() async throws {
+        let github = GitHubStandIn { name, _ in
+            name == "YourPullRequests" ? PullRequestJSON.search(yours: [], waiting: (1 ... 30).map { PullRequestJSON(number: $0, asked: ["progresshans"]) }, waitingTotal: 133)
+                : PullRequestJSON.list([PullRequestJSON(number: 200)], total: 240, next: "x")
+        }
+        let list = try await github.client().pullRequests(of: "a/b")
+        #expect(list.beyond.count == 30 && list.waitingTotal == 133 && list.yoursTotal == nil)
+        let name = GitHubRepositoryName(host: "github.com", owner: "a", name: "b")
+        #expect(name.waitingPage?.absoluteString == "https://github.com/a/b/pulls?q=is:open%20is:pr%20review-requested:@me")
+        withExtendedLifetime(github) {}
     }
 
     /// The next pages bring some of the ones that were searched for: each is there once, with what the search knew.
