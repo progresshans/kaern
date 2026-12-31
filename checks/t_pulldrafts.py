@@ -236,6 +236,23 @@ try:
     k('dismiss')
     hub.troubles = {}
 
+    # --- Thrown away, and brought back when something else was begun in its place: that isn't lost.
+    hold_at('toast')
+    mine, was = last('IssueComment')['id'], last('IssueComment')['body']
+    for begin, words, cancel, kind, id_ in (('reply', 'answer', 'cancelReply', 'replies', a), ('edit', 'edited', 'cancelEdit', 'edits', mine)):
+        k('pulls', begin, id_); k('pulls', words, id_, 'First'); k('pulls', cancel, id_)
+        k('pulls', begin, id_); k('pulls', words, id_, 'Second'); k('pulls', 'bringBack')
+        d = settle(); assert writing(d)[kind].get(id_) == 'Second\n\nFirst', (kind, writing(d)[kind])
+        # (With nothing new in the box only the old words are in it.)
+        k('pulls', cancel, id_); k('pulls', begin, id_); k('pulls', 'bringBack')
+        d = settle(); assert writing(d)[kind].get(id_) == 'Second\n\nFirst', (kind, writing(d)[kind])
+        k('pulls', cancel, id_)
+    # Undo when another page is open already: it's there when you come back.
+    k('pulls', 'reply', a); k('pulls', 'answer', a, 'Left behind'); k('pulls', 'cancelReply', a)
+    open_page(16); k('pulls', 'bringBack'); d = open_page(15)
+    assert writing(d)['replies'].get(a) == 'Left behind', writing(d)['replies']
+    k('pulls', 'reply', a); k('pulls', 'cancelReply', a); k('release', 'toast')
+
     # --- The tab closes while the page is read again for a comment that was just posted: Kaern goes on, and the draft is gone.
     open_page(14)
     k('pulls', 'side', 'changes'); settle(lambda d: shown(d)['changes'] == 'ready', label='the notes again')

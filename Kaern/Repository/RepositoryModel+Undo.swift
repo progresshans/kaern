@@ -519,6 +519,10 @@ extension RepositoryModel {
         let id = toast?.id
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(undo || bringBack != nil ? 5.2 : 3.2))
+            guard !Task.isCancelled else { return }
+            #if DEBUG
+            await self?.debugHold(.toast)
+            #endif
             guard !Task.isCancelled, self?.toast?.id == id else { return }
             self?.toast = nil
         }

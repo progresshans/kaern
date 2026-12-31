@@ -18,6 +18,7 @@ import Foundation
 ///                       stream made (a switch to another tab meanwhile stops it: the read is cut)
 ///     hold pullPage     a read of the pull request that's open waits once its texts are made, before
 ///                       it's shown
+///     hold toast        a toast stays when its time is over (its Undo with it)
 ///     release [point]   what waits there goes on, and the point isn't held anymore
 ///                       (every point when none is named)
 ///     refresh           a full refresh of the shown repository, as when Kaern becomes active
@@ -58,7 +59,7 @@ extension DebugDriver {
 extension RepositoryModel {
     /// Where the debug driver can make a refresh wait (`hold <point>`).
     enum DebugHold: String, CaseIterable {
-        case status, decide, statusNow, decideNow, lineStats, history, pullPage, unmerged
+        case status, decide, statusNow, decideNow, lineStats, history, pullPage, unmerged, toast
     }
 
     /// Waits while the debug driver holds `point`; returns at once when it doesn't.

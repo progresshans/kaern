@@ -124,8 +124,8 @@ extension OpenPullRequest {
         replyingTo = nil
         guard let reply, !reply.isBlank else { return }
         pulls?.repository?.showToast("Reply discarded") { [weak self] in
-            self?.drafts.replies[thread.id] = reply
-            self?.reply(in: thread)
+            // (Under one that was begun there meanwhile.)
+            self?.add(reply.text, to: thread)
         }
     }
 
@@ -180,8 +180,11 @@ extension OpenPullRequest {
         guard let edit = edits[comment.id] else { return }
         drafts.edits[comment.id] = nil
         pulls?.repository?.showToast("Changes discarded") { [weak self] in
-            self?.drafts.edits[comment.id] = edit
-            self?.wantsFocus = .edit(comment.id)
+            guard let self else { return }
+            leaveEditing(comment)
+            // Under others that were begun there meanwhile. (Set, so it isn't taken for what may be on its way to GitHub.)
+            if let there = edits[comment.id] { there.text = there.text.asSent + "\n\n" + edit.text } else { drafts.edits[comment.id] = edit }
+            wantsFocus = .edit(comment.id)
         }
     }
 
