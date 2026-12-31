@@ -162,6 +162,21 @@ try:
     k('pulls', 'checkOut', 'feature/charge-limit-notify')
     d = done('switched', lambda d: shown(d)['isCheckedOut'])
     assert git('rev-parse', 'HEAD') == made['notify'] and d['active']['toast']['message'] == 'Switched to feature/charge-limit-notify and pulled 1 commit', d['active']['toast']
+    # ⌘Z takes back both.
+    k('undo'); done('taken back', lambda d: d['active']['branch'] == 'develop')
+    assert git('rev-parse', 'feature/charge-limit-notify') == git('rev-parse', made['notify'] + '~1'), 'the commit it pulled is still on it'
+    k('redo'); done('and again', lambda d: shown(d)['isCheckedOut'])
+    assert git('rev-parse', 'HEAD') == made['notify']
+    # A file of yours is in the way of its new commit: you're where you were.
+    k('undo'); done('back once more', lambda d: d['active']['branch'] == 'develop')
+    mine = os.path.join(PL, git('diff', '--name-only', '--diff-filter=A', made['notify'] + '~1', made['notify']))
+    open(mine, 'w').write('// mine\n')
+    k('pulls', 'checkOut', 'feature/charge-limit-notify')
+    d = done('what is in the way', lambda d: d['active']['alert'])
+    assert head() == 'develop' and open(mine).read() == '// mine\n' and git('rev-parse', 'feature/charge-limit-notify') != made['notify'], (head(), d['active']['alert'])
+    k('dismiss'); os.remove(mine)
+    k('pulls', 'checkOut', 'feature/charge-limit-notify')
+    done('and there', lambda d: shown(d)['isCheckedOut'])
 
     # --- Merged: it can be found in the graph, and its branch can go.
     d = open_page(10)

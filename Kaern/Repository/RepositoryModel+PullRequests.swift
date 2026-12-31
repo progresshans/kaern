@@ -24,14 +24,17 @@ extension RepositoryModel {
             // HEAD as git has it now, not as the status showed it (see `headNow`).
             let previous = await Self.headNow(in: repository).map { HeadPosition(branch: $0.branch, id: $0.id) } ?? shown
             let stash = stashing ? try await repository.stashAll(message: stashMessage, includeUntracked: true) : nil
-            var pulled = 0
+            var pulled = 0, forward: ReversibleStep?
             do {
                 if existing {
                     if previous != .branch(name) { try await repository.switchBranch(name) }
                     // Commits of your own on it stay as they are: then Pull is what brings the others.
                     if let tip = await repository.resolve("HEAD"), await repository.mergeBase(tip, pull.headCommit) == tip {
                         pulled = await repository.countCommits(from: tip, to: pull.headCommit)
-                        if pulled > 0 { try await repository.fastForward(to: pull.headCommit) }
+                        if pulled > 0 {
+                            try await repository.fastForward(to: pull.headCommit)
+                            forward = .moveBranch(label: label, branch: name, from: tip, to: pull.headCommit)
+                        }
                     }
                 } else if pull.isFromFork {
                     try await repository.createBranch(name, startPoint: pull.headCommit, checkout: true)
@@ -40,6 +43,8 @@ extension RepositoryModel {
                     try await repository.switchToRemoteBranch("\(remote)/\(pull.headBranch)", localName: name)
                 }
             } catch {
+                // (A change of yours may be in the way of its new commits. Then you're where you were.)
+                if existing { try? await ReversibleStep.go(to: previous, in: repository) }
                 if let stash { try? await repository.popStash(object: stash) }
                 throw error
             }
@@ -48,17 +53,19 @@ extension RepositoryModel {
                 switchedBranches.removeAll { $0 == old || $0 == name }
                 switchedBranches.insert(old, at: 0)
             }
-            var step: ReversibleStep = existing ? .checkout(label: label, from: previous, to: .branch(name))
-                : .createdBranch(label: label, name: name, at: tip, upstream: pull.isFromFork ? nil : "\(remote)/\(pull.headBranch)",
+            var step: ReversibleStep? = !existing
+                ? .createdBranch(label: label, name: name, at: tip, upstream: pull.isFromFork ? nil : "\(remote)/\(pull.headBranch)",
                                  follows: pull.isFromFork ? (pull.number, remote) : nil, previous: previous)
-            if let stash { step = .afterStashing(step, stash: stash, message: stashMessage) }
+                : previous != .branch(name) ? .checkout(label: label, from: previous, to: .branch(name)) : nil
+            if let forward { step = step.map { .both($0, then: forward, label: label) } ?? forward }
+            if let stash { step = step.map { .afterStashing($0, stash: stash, message: stashMessage) } }
             var said = existing ? "Switched to \(name)" + (pulled > 0 ? " and pulled \(Formatters.count(pulled, "commit", "commits"))" : "") : "Checked out #\(pull.number) as \(name)"
             if stash != nil {
                 said += changes == 1 ? " · your change is in a stash" : " · your \(changes) changes are in a stash"
             } else if changes > 0 {
                 said += " · your \(Formatters.count(changes, "change", "changes")) came along"
             }
-            self.record(existing && previous == .branch(name) ? nil : step, toast: said)
+            self.record(step, toast: said)
         }, onSuccess: { [weak self] in self?.pullRequests.goesOn = next != nil })
         goOn(after: task, next)
     }
