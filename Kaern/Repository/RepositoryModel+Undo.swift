@@ -164,11 +164,16 @@ nonisolated extension ReversibleStep {
     }
 
     /// The changes went into the stash list as `stash` before what `step` takes back. Undo pops them after it, and redo puts
-    /// them aside again before.
+    /// them aside again before. When they can't come out, since there are new changes in the same files, nothing is taken back.
     static func afterStashing(_ step: ReversibleStep, stash: String, message: String) -> ReversibleStep {
         ReversibleStep(label: step.label) { repository in
+            let changed = await repository.changedFiles(ofStash: stash)
+            guard changed.isEmpty else {
+                let names = changed.count == 1 ? (changed[0] as NSString).lastPathComponent : "\(changed.count) files"
+                throw UndoRefusal(message: "\(names) changed since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
+            }
             let redo = try await step.run(repository)
-            try await repository.popStash(object: stash)
+            do { try await repository.popStash(object: stash) } catch { _ = try? await redo.run(repository); throw error }
             return ReversibleStep(label: step.label) { repository in
                 guard let again = try await repository.stashAll(message: message, includeUntracked: true) else { return try await redo.run(repository) }
                 do {

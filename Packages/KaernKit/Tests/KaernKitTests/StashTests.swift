@@ -69,4 +69,27 @@ struct StashTests {
         #expect(repository.read("a.txt") == "a changed\n")
         #expect(try await repository.stashes().isEmpty)
     }
+
+    /// What's in the way when a stash is to come out again: its files that have changes, or that are there as new ones.
+    @Test func knowsWhatIsInTheWayOfAStash() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        for name in ["a.txt", "b.txt", "c d.txt"] { try repository.write("one\n", to: name) }
+        try await repository.commitAll("first")
+        try repository.write("two\n", to: "a.txt")
+        try repository.write("two\n", to: "c d.txt")
+        try repository.write("new\n", to: "new.txt")
+        let stash = try #require(try await repository.stashAll(message: "Before", includeUntracked: true))
+        #expect(await repository.changedFiles(ofStash: stash).isEmpty)
+        // (Another file's changes aren't in its way.)
+        try repository.write("two\n", to: "b.txt")
+        #expect(await repository.changedFiles(ofStash: stash).isEmpty)
+        try repository.write("three\n", to: "c d.txt")
+        try repository.write("mine\n", to: "new.txt")
+        #expect(await repository.changedFiles(ofStash: stash) == ["c d.txt", "new.txt"])
+        // One that a commit has by now goes away with that commit.
+        try await repository.git(["add", "new.txt"])
+        try await repository.git(["commit", "-q", "-m", "second", "--", "new.txt", "c d.txt"])
+        #expect(await repository.changedFiles(ofStash: stash).isEmpty)
+    }
 }

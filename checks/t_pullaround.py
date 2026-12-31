@@ -126,6 +126,18 @@ try:
     d = done('and again', lambda d: shown(d)['isCheckedOut'])
     assert git('config', 'branch.pr/15-shortfall-markers.merge') == 'refs/pull/15/head' and git('status', '--porcelain') == ''
 
+    # Something new is in the way of what's in the stash: nothing is taken back, and the stash is still there.
+    stashed = next(name for name in git('stash', 'show', '--name-only').split('\n') if os.path.exists(os.path.join(PL, name)))
+    old = open(os.path.join(PL, stashed)).read()
+    open(os.path.join(PL, stashed), 'w').write('// new\n' + old)
+    settle(lambda d: git('status', '--porcelain') and d['phase6']['changeCount'] == 1, label='a new change')
+    k('undo')
+    d = done('what is in the way', lambda d: d['active']['alert'])
+    assert head() == 'pr/15-shortfall-markers' and 'Before checking out #15' in git('stash', 'list') and open(os.path.join(PL, stashed)).read().startswith('// new'), (head(), d['active']['alert'])
+    assert os.path.basename(stashed) + ' changed since' in d['active']['alert'], d['active']['alert']
+    k('dismiss'); open(os.path.join(PL, stashed), 'w').write(old)
+    settle(lambda d: d['phase6']['changeCount'] == 0, label='without it')
+
     # Deleted and brought back, it follows it still.
     git('switch', '-q', 'develop')
     settle(lambda d: d['active']['branch'] == 'develop' and shown(d)['localBranch'] == 'pr/15-shortfall-markers', label='somewhere else')
