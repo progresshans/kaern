@@ -112,7 +112,7 @@ struct PullRequestJSON {
          "isDraft": \(draft), "createdAt": "2026-09-29T06:00:00Z", "updatedAt": "\(updated)", "closedAt": \(ended),
          "mergedAt": \(state == "MERGED" ? ended : "null"), "author": \(author), "viewerDidAuthor": \(yours), "isCrossRepository": \(fork),
          "headRefName": "fix/shortfall-markers", "headRefOid": "abc", "baseRefName": "develop",
-         "headRepositoryOwner": {"login": "sungho-lee"}, "reviewDecision": \(decision),
+         "headRepositoryOwner": {"login": "sungho-lee"}, "headRepository": {"nameWithOwner": "sungho-lee/powerlens"}, "reviewDecision": \(decision),
          "reviewRequests": {"nodes": [\(asked.map { $0 == "?" ? #"{"requestedReviewer": null}"# : #"{"requestedReviewer": \#(person($0))}"# }.joined(separator: ","))]},
          "latestReviews": {"nodes": [\(reviews.map(review).joined(separator: ","))]},
          "latestOpinionatedReviews": {"nodes": [\(opinions.map(review).joined(separator: ","))]},

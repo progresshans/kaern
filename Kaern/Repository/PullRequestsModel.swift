@@ -584,24 +584,28 @@ final class PullRequestsModel {
     /// The pull request a local branch belongs to: the one from the branch it follows on GitHub, or from the branch with its name
     /// when it follows none.
     private func pullRequest(of branch: Ref) -> PullRequest? {
-        guard let (owner, name, number) = origin(of: branch) else { return nil }
-        let from = (known + found).filter {
-            $0.number == number || (number == nil && $0.headBranch == name && ($0.headOwner ?? "").caseInsensitiveCompare(owner) == .orderedSame)
-        }
+        guard let (place, name, number) = origin(of: branch) else { return nil }
+        let from = (known + found).filter { $0.number == number || (number == nil && $0.headBranch == name && isIn(place, $0)) }
         // One it was merged with says that the branch can go, so only while nothing was added to it.
         return from.first(where: \.isOpen) ?? from.first { $0.state == .merged && $0.headCommit == branch.target }
     }
 
+    /// The branch of a pull request is in `place`: the repository itself, or the fork it's from. Another repository may have a
+    /// branch with the same name, also one of the same owner.
+    private func isIn(_ place: GitHubRepositoryName, _ pull: PullRequest) -> Bool {
+        if let source, place.isSame(as: source) { return !pull.isFromFork }
+        // (A fork that this account can't see goes by its owner.)
+        return pull.isFromFork && (pull.headRepository ?? "\(pull.headOwner ?? "")/\(place.name)").caseInsensitiveCompare(place.fullName) == .orderedSame
+    }
+
     /// Where a local branch comes from: a branch of the repository or of a fork, or a pull request by its number.
-    private func origin(of branch: Ref) -> (owner: String, name: String, number: Int?)? {
-        guard let repository, let source, let list else { return nil }
-        // (The owner as GitHub has it: a repository that moved keeps its old address in the remote.)
-        let own = list.repository.split(separator: "/").first.map(String.init) ?? source.owner
-        guard let following = followings[branch.name] else { return (own, branch.name, nil) }
+    private func origin(of branch: Ref) -> (place: GitHubRepositoryName, name: String, number: Int?)? {
+        guard let repository, let source, list != nil else { return nil }
+        guard let following = followings[branch.name] else { return (source, branch.name, nil) }
         let address = repository.remotes.first { $0.name == following.remote }?.fetchURL ?? following.remote
         guard let place = RemoteURL(address).flatMap({ GitHubRepositoryName($0, servers: [source.host]) }), place.host == source.host else { return nil }
-        if let number = following.pullRequest { return place.isSame(as: source) ? (own, "", number) : nil }
-        return following.branch.map { (place.isSame(as: source) ? own : place.owner, $0, nil) }
+        if let number = following.pullRequest { return place.isSame(as: source) ? (place, "", number) : nil }
+        return following.branch.map { (place, $0, nil) }
     }
 
     /// Asks GitHub about the local branches it has seen that no open pull request is known for: they may have been merged. Each

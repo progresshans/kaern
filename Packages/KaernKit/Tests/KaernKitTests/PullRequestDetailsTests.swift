@@ -75,7 +75,7 @@ private struct Board: Sendable {
         let own = """
         \(Piece.text("PR_15", by: "sungho-lee", "Recovery cleared the markers.")), "viewerCanReact": true, "locked": false, "baseRefOid": "b0",
         "mergeable": "\(merging.0)", "mergeStateStatus": "\(merging.1)", "isInMergeQueue": false, "additions": 31, "deletions": 5, "changedFiles": 3,
-        "autoMergeRequest": null, "headRef": {"name": "fix/shortfall-markers"}, "headRepository": {"nameWithOwner": "sungho-lee/powerlens"}, "mergeCommit": null, "mergedBy": null,
+        "autoMergeRequest": null, "headRef": {"name": "fix/shortfall-markers"}, "mergeCommit": null, "mergedBy": null,
         "labels": {"nodes": [{"name": "bug", "color": "d73a4a", "description": "Something isn’t working"}, {"name": "menu bar", "color": "1d76db", "description": ""}]},
         "suggestedReviewers": [{"isAuthor": true, "isCommenter": false, "reviewer": {"login": "minji-park", "name": "Minji Park"}}, null],
         "pending": {"nodes": \(pending)},
@@ -133,7 +133,7 @@ struct PullRequestDetailsTests {
         #expect(details.description.html == "<p>Recovery cleared the markers.</p>")
         #expect(details.merging == .clean)
         #expect(details.baseCommit == "b0")
-        #expect(details.headRepository == "sungho-lee/powerlens")
+        #expect(details.pull.headRepository == "sungho-lee/powerlens")
         #expect(details.labels == [.init(name: "bug", color: "d73a4a", about: "Something isn’t working"), .init(name: "menu bar", color: "1d76db")])
         #expect(details.suggestions == [.init(person: HostingPerson(login: "minji-park", name: "Minji Park"), isAuthor: true)])
         #expect(details.pendingReview == .init(id: "PRR_mine", text: "So far"))

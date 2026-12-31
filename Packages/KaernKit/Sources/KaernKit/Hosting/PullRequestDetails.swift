@@ -442,8 +442,6 @@ public struct PullRequestDetails: Sendable, Hashable, Codable {
     public var baseCommit: String
     /// The branch with the changes is still there.
     public var hasHeadBranch: Bool
-    /// "owner/name"; `nil` once the fork was deleted.
-    public var headRepository: String?
     public var merging: Merging
     /// It goes in by itself: it waits in the merge queue, or auto-merge is on.
     public var mergesItself: Bool
@@ -464,7 +462,7 @@ public struct PullRequestDetails: Sendable, Hashable, Codable {
     var rest: Rest
 
     public init(pull: PullRequest, repository: String, viewer: HostingPerson, access: Access = .read, description: HostingComment, canReact: Bool = true,
-                isLocked: Bool = false, baseCommit: String, hasHeadBranch: Bool = true, headRepository: String? = nil, merging: Merging = .clean,
+                isLocked: Bool = false, baseCommit: String, hasHeadBranch: Bool = true, merging: Merging = .clean,
                 mergesItself: Bool = false, mergeCommit: String? = nil, mergedBy: HostingPerson? = nil, additions: Int = 0, deletions: Int = 0,
                 fileCount: Int = 0, labels: [Label] = [], checks: [HostingCheck]? = [], files: [PullRequestFile] = [], suggestions: [Suggestion] = [],
                 pendingReview: PendingReview? = nil, timeline: [TimelineEvent] = [], threads: [ReviewThread] = []) {
@@ -477,7 +475,6 @@ public struct PullRequestDetails: Sendable, Hashable, Codable {
         self.isLocked = isLocked
         self.baseCommit = baseCommit
         self.hasHeadBranch = hasHeadBranch
-        self.headRepository = headRepository
         self.merging = merging
         self.mergesItself = mergesItself
         self.mergeCommit = mergeCommit

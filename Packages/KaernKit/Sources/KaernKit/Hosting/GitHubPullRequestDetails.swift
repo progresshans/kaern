@@ -106,7 +106,6 @@ extension GitHubClient {
               viewerCanReact locked baseRefOid mergeable mergeStateStatus isInMergeQueue additions deletions changedFiles
               autoMergeRequest { enabledAt }
               headRef { name }
-              headRepository { nameWithOwner }
               mergeCommit { oid }
               mergedBy { ...Person }
               labels(first: 50) { nodes { name color description } }
@@ -558,7 +557,6 @@ private struct DetailsData: Decodable {
             var body: String?
         }
         struct Name: Decodable { var name: String }
-        struct FullName: Decodable { var nameWithOwner: String }
         struct AutoMerge: Decodable { var enabledAt: Date? }
         struct Fields: Decodable {
             var viewerCanReact: Bool
@@ -572,7 +570,6 @@ private struct DetailsData: Decodable {
             var changedFiles: Int
             var autoMergeRequest: AutoMerge?
             var headRef: Name?
-            var headRepository: FullName?
             var mergeCommit: CommitName?
             var mergedBy: GraphQLPerson?
             var labels: GraphQLNodes<Label>?
@@ -613,7 +610,7 @@ private struct DetailsData: Decodable {
             let files = fields.files?.values.map(\.file) ?? []
             var details = PullRequestDetails(
                 pull: pull, repository: repository.nameWithOwner, viewer: viewer, access: access, description: text.comment, canReact: fields.viewerCanReact,
-                isLocked: fields.locked, baseCommit: fields.baseRefOid, hasHeadBranch: fields.headRef != nil, headRepository: fields.headRepository?.nameWithOwner,
+                isLocked: fields.locked, baseCommit: fields.baseRefOid, hasHeadBranch: fields.headRef != nil,
                 merging: merging, mergesItself: fields.isInMergeQueue || fields.autoMergeRequest != nil, mergeCommit: fields.mergeCommit?.oid,
                 mergedBy: fields.mergedBy?.person, additions: fields.additions, deletions: fields.deletions, fileCount: fields.changedFiles,
                 labels: (fields.labels?.values ?? []).map { .init(name: $0.name, color: $0.color, about: $0.description.flatMap { $0.isEmpty ? nil : $0 }) },

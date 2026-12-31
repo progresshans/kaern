@@ -141,6 +141,8 @@ public struct PullRequest: Sendable, Hashable, Identifiable, Codable {
     /// The branch with the changes, the account it's in (`nil` once the fork was deleted), and its last commit.
     public var headBranch: String
     public var headOwner: String?
+    /// The repository it's in ("owner/name"); `nil` once that was deleted, or when this account can't see it.
+    public var headRepository: String?
     public var headCommit: String
     /// The branch the changes go into.
     public var baseBranch: String
@@ -332,7 +334,7 @@ extension GitHubClient {
       number title url state isDraft createdAt updatedAt closedAt mergedAt
       author { ...Person }
       viewerDidAuthor isCrossRepository headRefName headRefOid baseRefName
-      headRepositoryOwner { login }
+      headRepositoryOwner { login } headRepository { nameWithOwner }
       reviewDecision
       reviewRequests(first: 100) { nodes { requestedReviewer { __typename ...Person } } }
       latestReviews(first: 100) { nodes { state author { ...Person } } }
@@ -562,6 +564,7 @@ struct GraphQLPullRequest: Decodable {
         var state: String
         var author: GraphQLPerson?
     }
+    struct Repository: Decodable { var nameWithOwner: String }
     struct Rollup: Decodable {
         struct Contexts: Decodable {
             struct Count: Decodable {
@@ -590,6 +593,7 @@ struct GraphQLPullRequest: Decodable {
     var headRefOid: String
     var baseRefName: String
     var headRepositoryOwner: GraphQLPerson?
+    var headRepository: Repository?
     var reviewDecision: String?
     var reviewRequests: GraphQLNodes<Request>?
     var latestReviews: GraphQLNodes<Review>?
@@ -639,7 +643,7 @@ struct GraphQLPullRequest: Decodable {
         return PullRequest(
             number: number, title: title, page: url, state: state, isDraft: isDraft, created: createdAt, updated: updatedAt,
             ended: mergedAt ?? closedAt, author: author, isYours: viewerDidAuthor, isFromFork: isCrossRepository,
-            headBranch: headRefName, headOwner: headRepositoryOwner?.login, headCommit: headRefOid, baseBranch: baseRefName,
+            headBranch: headRefName, headOwner: headRepositoryOwner?.login, headRepository: headRepository?.nameWithOwner, headCommit: headRefOid, baseBranch: baseRefName,
             checks: checks(refused: checksRefused), reviewers: reviewers, review: review, asksTeam: asksTeam)
     }
 

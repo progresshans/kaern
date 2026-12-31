@@ -62,6 +62,14 @@ try:
     asked_for = [v for n, v in hub.asked if n == 'BranchPullRequests']
     assert len(asked_for) == 1 and [v for key, v in asked_for[0].items() if key[0] == 'b'] == ['feature/charge-limit-awareness'], asked_for
     assert pulls(d)['current'] == 13 and 'toolbarPull' in d['driver']['frames'], 'the toolbar has the checked-out branch’s'
+    # A branch that follows another repository's of the same owner isn't #14's, whatever its name. One that follows #14's is.
+    git('remote', 'add', 'other', 'https://github.com/progresshans/other-lens.git')
+    for name in ('elsewhere', 'notify-here'): git('branch', '--no-track', name, 'develop'); follow(name, 'refs/heads/feature/charge-limit-notify')
+    git('config', 'branch.elsewhere.remote', 'other')
+    d = settle(lambda d: 'notify-here' in pulls(d)['byBranch'], label='the branch that is #14’s')
+    assert pulls(d)['byBranch']['notify-here'].startswith('14 ') and 'elsewhere' not in pulls(d)['byBranch'], pulls(d)['byBranch']
+    git('branch', '-D', 'elsewhere', 'notify-here'); git('remote', 'remove', 'other')
+    d = settle(lambda d: len(pulls(d)['byBranch']) == 2 and len(pulls(d)['sources']) == 1, label='as it was')
     snap('pullaround-graph', mode)
     k('pulls', 'card', 'toolbar')
     settle(lambda d: hub.count('PullRequestDetails') == 1, label='its checks')
