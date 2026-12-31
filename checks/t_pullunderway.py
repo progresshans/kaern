@@ -2,7 +2,7 @@
 and does what it's asked).
 
 Clicks that come before GitHub answered the last one count: it ends up with what shows. What didn't get through leaves everything
-else as it is. A review waits for all that goes out with it."""
+else as it is. A review waits for all that goes out with it, and what's written while one is thrown away is for the next."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 import pullpages
@@ -141,6 +141,24 @@ try:
     without_answer('lost', 'send', 'single')
     d = again(); assert writing(d)['lines'] == [], writing(d)['lines']
     k('pulls', 'side', 'conversation')
+
+    # --- What's written while a review is thrown away is for the next one. When it can't be thrown away, its words are back.
+    PAGE()['pending'] = {'id': 'PRR_old', 'body': ''}
+    k('pulls', 'reload'); settle(lambda d: writing(d)['hasReview'], label='a review that was begun')
+    def discard():
+        k('pulls', 'review', 'on'); k('pulls', 'summary', 'The old words'); k('pulls', 'decide', 'changes'); k('pulls', 'discardReview'); k('confirm')
+    hub.troubles['DeletePullRequestReview'] = 'silence'
+    discard(); d = settle(lambda d: shown(d)['problem'] == 'unreachable' and not writing(d)['sending'], label='not thrown away')
+    assert writing(d)['review'] == 'The old words' and writing(d)['decision'] == 'REQUEST_CHANGES' and writing(d)['hasReview'], writing(d)['review']
+    hub.troubles = {}; again()
+    hub.hold.clear()
+    discard(); until(lambda d: writing(d)['sending'] == ['discard'], label='being thrown away')
+    k('pulls', 'review', 'on'); k('pulls', 'summary', 'The new words')
+    d = until(lambda d: writing(d)['review'] == 'The new words', label='words for the next one')
+    assert not writing(d)['canSubmit'], 'not before the old one is gone'
+    hub.hold.set(); d = sent('thrown away')
+    assert writing(d)['review'] == 'The new words' and not writing(d)['hasReview'] and PAGE()['pending'] is None, writing(d)['review']
+    k('pulls', 'review', 'off')
 
     # --- A review that was begun, in a conversation with many pages, one of it a long talk with your answer at its end: it can go out
     # once all that goes out with it is here.

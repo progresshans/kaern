@@ -642,17 +642,21 @@ extension OpenPullRequest {
             title: "Discard your review of #\(number)?",
             message: count == 0 ? "Nobody else has seen it yet." : (count == 1 ? "Its comment hasn’t" : "Its \(count) comments haven’t") + " been sent, and can’t be brought back.",
             confirmTitle: "Discard Review") { [weak self] in
-                self?.send("discard", "discard the review") {
+                guard let self, canEndReview else { return }
+                // Its box is empty at once: what's written there from now on is for the next one.
+                let words = reviewWords.text, kind = decision
+                reviewWords.text = ""
+                decision = .comment
+                send("discard", "discard the review") {
                     try await $0.discardReview(review.id)
-                } done: { [weak self] in
-                    guard let self else { return }
-                    reviewWords.text = ""
-                    decision = .comment
+                } done: { [self] in
                     change {
                         $0.pendingReview = nil
                         for thread in $0.threads { for comment in thread.comments where comment.isPending { $0.remove(comment.id) } }
                     }
                     toast("Review discarded")
+                } failed: { [self] _ in
+                    if reviewWords.isBlank { (reviewWords.text, decision) = (words, kind) }
                 }
             }
         isReviewing = false
