@@ -72,6 +72,15 @@ nonisolated extension ReversibleStep {
         }
     }
 
+    /// Before a step that ends with taking `stash` out again. When something is in its way git stops in the middle: nothing is
+    /// taken back then, and what's there now stays as it is.
+    static func requireRoom(for stash: String, in repository: GitRepository) async throws {
+        let changed = await repository.changedFiles(ofStash: stash)
+        guard !changed.isEmpty else { return }
+        let names = changed.count == 1 ? (changed[0] as NSString).lastPathComponent : "\(changed.count) files"
+        throw UndoRefusal(message: "\(names) changed since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
+    }
+
     static func go(to position: HeadPosition, in repository: GitRepository) async throws {
         switch position {
         case .branch(let name): try await repository.switchBranch(name)
@@ -102,6 +111,7 @@ nonisolated extension ReversibleStep {
     static func moveBranchKeepingStash(label: String, branch: String?, from: String, to: String, stash: String) -> ReversibleStep {
         ReversibleStep(label: label) { repository in
             try await requireHead(repository, branch: branch, at: to, label)
+            try await requireRoom(for: stash, in: repository)
             try await repository.resetKeepingStaged(to: from)
             try await repository.popStash(object: stash)
             return ReversibleStep(label: label) { repository in
@@ -167,11 +177,7 @@ nonisolated extension ReversibleStep {
     /// them aside again before. When they can't come out, since there are new changes in the same files, nothing is taken back.
     static func afterStashing(_ step: ReversibleStep, stash: String, message: String) -> ReversibleStep {
         ReversibleStep(label: step.label) { repository in
-            let changed = await repository.changedFiles(ofStash: stash)
-            guard changed.isEmpty else {
-                let names = changed.count == 1 ? (changed[0] as NSString).lastPathComponent : "\(changed.count) files"
-                throw UndoRefusal(message: "\(names) changed since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
-            }
+            try await requireRoom(for: stash, in: repository)
             let redo = try await step.run(repository)
             do {
                 // (Where they were made they come out as they went in. On other commits they might conflict.)
@@ -310,6 +316,7 @@ nonisolated extension ReversibleStep {
                     try await repository.restoreIndex(paths: paths, from: indexBefore)
                 }
             case .hard, .keep:
+                if let stash { try await requireRoom(for: stash, in: repository) }
                 try await repository.resetKeepingStaged(to: from)
                 if let stash { try await repository.popStash(object: stash) }
             }
@@ -414,6 +421,7 @@ nonisolated extension ReversibleStep {
     static func stashed(object: String) -> ReversibleStep {
         let label = "Stash Changes"
         return ReversibleStep(label: label) { repository in
+            try await requireRoom(for: object, in: repository)
             try await repository.popStash(object: object)
             return ReversibleStep(label: label) { repository in
                 guard let again = try await repository.stashAll(message: "", includeUntracked: true) else {

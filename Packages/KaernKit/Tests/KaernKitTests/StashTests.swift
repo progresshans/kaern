@@ -106,4 +106,47 @@ struct StashTests {
         try await repository.git(["commit", "-q", "-m", "second", "--", "new.txt", "c d.txt"])
         #expect(await repository.changedFiles(ofStash: stash).isEmpty)
     }
+
+    /// Before git takes out a stash that had something staged it unstages what's staged now, and that's lost when it can't go on.
+    /// With something staged it never can, whatever file that is, so it isn't begun.
+    @Test func whatIsStagedStaysWhenAStashCantComeOut() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        for name in ["a.txt", "b.txt", "other.txt"] { try repository.write("one\n", to: name) }
+        try await repository.commitAll("first")
+        func staged(_ name: String) async throws -> String { try await repository.git(["show", ":" + name]).text }
+        /// Staged, with the folder as it was committed: only the index has it.
+        func stage(_ name: String) async throws {
+            try repository.write("mine\n", to: name)
+            try await repository.git(["add", name])
+            try repository.write("one\n", to: name)
+        }
+        try repository.write("two\n", to: "a.txt")
+        try repository.write("two\n", to: "b.txt")
+        try await repository.git(["add", "b.txt"])
+        let stash = try #require(try await repository.stashAll(message: "With b staged", includeUntracked: true))
+        for name in ["other.txt", "a.txt", "b.txt"] {
+            try await stage(name)
+            #expect(await repository.changedFiles(ofStash: stash) == [name])
+            await #expect(throws: GitError.self) { try await repository.popStash(object: stash) }
+            #expect(try await staged(name) == "mine\n", "\(name) is still staged")
+            #expect(await repository.stash(withObject: stash) != nil)
+            try await repository.git(["reset", "-q", "--hard"])
+        }
+        try await repository.popStash(object: stash)
+        #expect(try await staged("b.txt") == "two\n")
+        #expect(try await staged("a.txt") == "one\n")
+
+        // A stash with nothing staged comes out beside another file's, and not over its own.
+        try await repository.git(["reset", "-q", "--hard"])
+        try repository.write("two\n", to: "a.txt")
+        let plain = try #require(try await repository.stashAll(message: "Nothing staged", includeUntracked: true))
+        try await stage("a.txt")
+        #expect(await repository.changedFiles(ofStash: plain) == ["a.txt"])
+        try await repository.git(["reset", "-q", "--hard"])
+        try await stage("other.txt")
+        #expect(await repository.changedFiles(ofStash: plain).isEmpty)
+        try await repository.popStash(object: plain)
+        #expect(try await staged("other.txt") == "mine\n")
+    }
 }

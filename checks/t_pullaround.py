@@ -157,6 +157,17 @@ try:
     k('undo'); d = done('it moved', lambda d: d['active']['alert'])
     assert head() == 'pr/15-shortfall-markers' and before + ' moved since' in d['active']['alert'] and git('stash', 'list').count('Before checking out #15') == 2 and git('status', '--porcelain') == '', d['active']['alert']
     k('dismiss'); git('update-ref', 'refs/heads/' + before, before_tip); git('stash', 'drop', '-q')
+    # And with something staged that's nowhere else (its file is as it was committed): it stays staged.
+    git('switch', '-q', before); open(os.path.join(PL, stashed), 'a').write('// staged\n'); git('add', stashed)
+    settle(lambda d: d['active']['branch'] == before and d['phase6']['changeCount'] == 1, label='a staged change where it began')
+    k('pulls', 'checkOut', 'pr/15-shortfall-markers', 'stash'); done('checked out with it', lambda d: shown(d)['isCheckedOut'])
+    other = next(n for n in git('ls-files').split('\n') if n.endswith('.swift') and n != stashed); kept = open(os.path.join(PL, other)).read()
+    open(os.path.join(PL, other), 'a').write('// only staged\n'); git('add', other); open(os.path.join(PL, other), 'w').write(kept)
+    settle(lambda d: d['phase6']['changeCount'] >= 1, label='staged only')
+    k('undo'); d = done('it is staged', lambda d: d['active']['alert'])
+    assert head() == 'pr/15-shortfall-markers' and git('show', ':' + other).endswith('// only staged') and git('stash', 'list').count('Before checking out #15') == 2, (head(), d['active']['alert'])
+    k('dismiss'); git('reset', '-q', '--hard'); git('stash', 'drop', '-q')
+    settle(lambda d: d['phase6']['changeCount'] == 0, label='clean again')
 
     # Deleted and brought back, it follows it still.
     git('switch', '-q', 'develop')
