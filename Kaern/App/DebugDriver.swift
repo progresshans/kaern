@@ -177,7 +177,7 @@ final class DebugDriver {
              "cherryPick", "revert", "reset", "merge", "rebase", "deleteBranch", "discard", "ignore", "apply", "popStash", "drop",
              "pickLines", "stageLines", "discardLines", "clearLines", "publish", "publishDraft", "confirm", "dismiss", "commitHooks",
              "commandLog", "commandLogFilter", "commandLogSelect", "snapshotAll", "snapshotWindow", "compareWorking", "toast", "rename",
-             "tag", "stopCommit", "hookAction":
+             "tag", "stopCommit", "stopCommand", "hookAction":
             phase3(command, args)
         case _ where DebugDriver.phase4Commands.contains(command):
             phase4(command, args)
@@ -720,6 +720,11 @@ final class DebugDriver {
             repository.from("Debug") { repository.commit(runHooks: args.first != "off") }
         case "stopCommit":
             repository.stopCommit()
+        case "stopCommand":
+            // stopCommand <words> — Stop in the Command Log, on the running command with these words.
+            if let running = CommandLog.shared.entries.last(where: { $0.record.isRunning && $0.record.arguments.joined(separator: " ").contains(rest) }) {
+                CommandLog.shared.stop(running.id)
+            }
         case "hookAction":
             // hookAction again|without
             repository.hookFailure = nil

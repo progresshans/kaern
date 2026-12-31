@@ -299,11 +299,19 @@ nonisolated extension ReversibleStep {
         ReversibleStep(label: label) { repository in
             let secondAgain = try await second.run(repository)
             let firstAgain: ReversibleStep
-            do { firstAgain = try await first.run(repository) } catch { _ = try? await secondAgain.run(repository); throw error }
+            do { firstAgain = try await first.run(repository) } catch {
+                let failure = error
+                await putBack { _ = try? await secondAgain.run(repository) }
+                throw failure
+            }
             return ReversibleStep(label: label) { repository in
                 let firstBack = try await firstAgain.run(repository)
                 let secondBack: ReversibleStep
-                do { secondBack = try await secondAgain.run(repository) } catch { _ = try? await firstBack.run(repository); throw error }
+                do { secondBack = try await secondAgain.run(repository) } catch {
+                    let failure = error
+                    await putBack { _ = try? await firstBack.run(repository) }
+                    throw failure
+                }
                 return both(firstBack, then: secondBack, label: label)
             }
         }

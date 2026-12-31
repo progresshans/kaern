@@ -123,6 +123,34 @@ try:
     time.sleep(.5)
     snap('pullaround-checkout', mode, composite=True, changed=True)
     k('pulls', 'checkout', 'off')
+    # Another program has git's configuration locked just then, so the new branch can't follow anything: you're where you were.
+    lock = os.path.join(PL, '.git', 'config.lock'); open(lock, 'w').close()
+    k('pulls', 'checkOut', 'pr/15-shortfall-markers', 'stash')
+    d = done('the configuration is locked', lambda d: d['active']['alert'])
+    os.remove(lock); k('dismiss')
+    def as_before(): return head() == before and 'pr/15' not in git('branch') and git('status', '--porcelain') == changes and 'Before checking out' not in git('stash', 'list')
+    assert as_before(), (head(), git('branch'), d['active']['alert'])
+    # The repository's own hook runs once git has switched, and git ends with its status. One that fails (git-lfs isn't there, for
+    # one), or is stopped because it takes too long, changes nothing about it: all of it is done, and taken back.
+    def all_there(): return head() == 'pr/15-shortfall-markers' and git('config', 'branch.pr/15-shortfall-markers.merge') == 'refs/pull/15/head' and git('status', '--porcelain') == '' and 'Before checking out #15' in git('stash', 'list')
+    def on_it(what):
+        d = done(what, lambda d: shown(d)['isCheckedOut'] or d['active']['alert'])
+        assert all_there() and not d['active']['alert'], (what, head(), git('stash', 'list'), d['active']['alert'])
+    def off_it(what):
+        d = done(what, lambda d: d['active']['branch'] == before or d['active']['alert'])
+        assert as_before() and not d['active']['alert'], (what, head(), git('branch'), git('stash', 'list'), d['active']['alert'])
+    hook, slow = os.path.join(PL, '.git', 'hooks', 'post-checkout'), os.path.join(RUN_DIR, 'slow-hook')
+    os.makedirs(os.path.dirname(hook), exist_ok=True)
+    with open(hook, 'w') as f: f.write('#!/bin/sh\necho "git-lfs was not found" >&2\n[ -e "%s" ] && rm "%s" && sleep 20\nexit 2\n' % (slow, slow))
+    os.chmod(hook, 0o755)
+    def stopped():
+        until(lambda d: not os.path.exists(slow), label='the hook'); k('stopCommand', 'switch')
+    k('pulls', 'checkOut', 'pr/15-shortfall-markers', 'stash'); on_it('checked out in spite of the hook')
+    k('undo'); off_it('taken back in spite of it')
+    open(slow, 'w').close(); k('redo'); stopped(); on_it('again, with the hook stopped')
+    open(slow, 'w').close(); k('undo'); stopped(); off_it('taken back, with the hook stopped')
+    open(slow, 'w').close(); k('pulls', 'checkOut', 'pr/15-shortfall-markers', 'stash'); stopped(); on_it('checked out, with the hook stopped')
+    k('undo'); off_it('back at the start'); os.remove(hook)
     k('pulls', 'checkOut', 'pr/15-shortfall-markers', 'stash')
     d = done('checked out', lambda d: shown(d)['isCheckedOut'])
     assert head() == 'pr/15-shortfall-markers' and git('rev-parse', 'HEAD') == made['head'] and git('remote') == 'origin'
@@ -132,7 +160,7 @@ try:
     snap('pullaround-here', mode)
     k('undo')
     d = done('taken back', lambda d: not shown(d)['isCheckedOut'])
-    assert head() == before and git('status', '--porcelain') == changes and 'pr/15' not in git('branch') and 'Before checking out' not in git('stash', 'list')
+    assert as_before()
     k('redo')
     d = done('and again', lambda d: shown(d)['isCheckedOut'])
     assert git('config', 'branch.pr/15-shortfall-markers.merge') == 'refs/pull/15/head' and git('status', '--porcelain') == ''

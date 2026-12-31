@@ -27,7 +27,7 @@ extension RepositoryModel {
             var pulled = 0, forward: ReversibleStep?
             do {
                 if existing {
-                    if previous != .branch(name) { try await repository.switchBranch(name) }
+                    if previous != .branch(name) { try await ReversibleStep.go(to: .branch(name), in: repository) }
                     // Commits of your own on it stay as they are: then Pull is what brings the others.
                     if let tip = await repository.resolve("HEAD"), await repository.mergeBase(tip, pull.headCommit) == tip {
                         pulled = await repository.countCommits(from: tip, to: pull.headCommit)
@@ -37,16 +37,24 @@ extension RepositoryModel {
                         }
                     }
                 } else if pull.isFromFork {
-                    try await repository.createBranch(name, startPoint: pull.headCommit, checkout: true)
-                    try await repository.follow(pullRequest: pull.number, of: remote, on: name)
+                    try await ReversibleStep.making(name, in: repository) {
+                        try await repository.createBranch(name, startPoint: pull.headCommit, checkout: true)
+                    } rest: {
+                        try await repository.follow(pullRequest: pull.number, of: remote, on: name)
+                    }
                 } else {
-                    try await repository.switchToRemoteBranch("\(remote)/\(pull.headBranch)", localName: name)
+                    try await ReversibleStep.making(name, in: repository) {
+                        try await repository.switchToRemoteBranch("\(remote)/\(pull.headBranch)", localName: name)
+                    }
                 }
             } catch {
-                // (A change of yours may be in the way of its new commits. Then you're where you were.)
-                if existing { try? await ReversibleStep.go(to: previous, in: repository) }
-                if let stash { try? await repository.popStash(object: stash) }
-                throw error
+                let failure = error
+                // You're where you were then. (A change of yours may be in the way of its new commits, once it's switched to.)
+                await ReversibleStep.putBack {
+                    if existing { try? await ReversibleStep.go(to: previous, in: repository) }
+                    if let stash { try? await repository.popStash(object: stash) }
+                }
+                throw failure
             }
             guard let self, let tip = await repository.resolve("HEAD") else { return }
             if case .branch(let old) = previous, old != name {
