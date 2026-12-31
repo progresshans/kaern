@@ -497,17 +497,19 @@ private struct RichTextReader {
 
     // MARK: Lines
 
-    /// The runs of inline nodes: white space as HTML reads it (one space, none at the ends of a line).
+    /// The runs of inline nodes: white space as HTML reads it (one space, none at the ends of a line), except in code, where every
+    /// space is one.
     private func runs(of nodes: [HTMLNode]) -> [RichRun] {
         var result: [RichRun] = []
         for node in nodes { add(node, style: [], link: nil, to: &result) }
         // Neighbors in one style are one run, and no line begins or ends with a space.
+        func isProse(_ run: RichRun) -> Bool { run.image == nil && !run.style.contains(.code) }
         var merged: [RichRun] = []
         for var run in result {
             if run.image == nil {
                 let atStart = merged.last.map { $0.image == nil && $0.text.hasSuffix("\n") } ?? true
-                if atStart || merged.last.map({ $0.image == nil && $0.text.hasSuffix(" ") }) == true { run.text = String(run.text.drop { $0 == " " }) }
-                if run.text.hasPrefix("\n"), let last = merged.last, last.image == nil {
+                if isProse(run), atStart || merged.last.map({ isProse($0) && $0.text.hasSuffix(" ") }) == true { run.text = String(run.text.drop { $0 == " " }) }
+                if run.text.hasPrefix("\n"), let last = merged.last, isProse(last) {
                     merged[merged.count - 1].text = last.text.trimmingSuffix { $0 == " " }
                 }
                 guard !run.text.isEmpty else { continue }
@@ -518,20 +520,20 @@ private struct RichTextReader {
                 merged.append(run)
             }
         }
-        while let last = merged.last, last.image == nil {
+        while let last = merged.last, isProse(last) {
             let text = last.text.trimmingSuffix { $0 == " " || $0 == "\n" }
             merged[merged.count - 1].text = text
             guard text.isEmpty else { break }
             merged.removeLast()
         }
-        while let first = merged.first, first.image == nil, first.text.allSatisfy({ $0 == "\n" || $0 == " " }) { merged.removeFirst() }
+        while let first = merged.first, isProse(first), first.text.allSatisfy({ $0 == "\n" || $0 == " " }) { merged.removeFirst() }
         return merged
     }
 
     private func add(_ node: HTMLNode, style: RichRun.Style, link: URL?, to result: inout [RichRun]) {
         switch node {
         case .text(let text):
-            result.append(RichRun(Self.collapsed(text), style: style, link: link))
+            result.append(RichRun(style.contains(.code) ? text : Self.collapsed(text), style: style, link: link))
         case .element(let name, _, let children):
             var style = style, link = link
             switch name {

@@ -26,6 +26,14 @@ struct RichTextTests {
         #expect(Self.blocks("just text") == [.paragraph([RichRun("just text")])])
     }
 
+    @Test func keepsTheSpacesOfCode() {
+        let html = "<p>Run  <code>printf 'a  b'</code> <code> x </code>  to see</p>"
+        #expect(Self.blocks(html) == [.paragraph([
+            RichRun("Run "), RichRun("printf 'a  b'", style: .code), RichRun(" "), RichRun(" x ", style: .code), RichRun(" to see"),
+        ])])
+        #expect(Self.blocks("<p> <code>  two</code><br> <code>end  </code> </p>") == [.paragraph([RichRun("  two", style: .code), RichRun("\n"), RichRun("end  ", style: .code)])])
+    }
+
     @Test func readsLinksAndMentions() throws {
         let html = """
         <p dir="auto"><span class="issue-keyword tooltipped tooltipped-se" aria-label="This pull request closes issue #12.">Fixes</span> <a class="issue-link js-issue-link"
