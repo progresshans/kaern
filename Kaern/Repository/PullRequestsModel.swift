@@ -320,7 +320,7 @@ final class PullRequestsModel {
                 var list = first
                 while list.open.items.count < loaded, let next = list.open.next {
                     let page = try await client.pullRequestPage(of: source.fullName, closed: false, after: next)
-                    list.open = list.open.appending(page)
+                    list = list.appending(page)
                     if page.items.isEmpty { break }
                 }
                 return (first, list, try await closed)
@@ -432,7 +432,7 @@ final class PullRequestsModel {
                     closed = cursor == nil ? page : closed?.appending(page)
                 } else if let list, list.open.next == cursor {
                     // (A refresh in between brought other pages: this one's place is gone.)
-                    self.list?.open = list.open.appending(page)
+                    self.list = list.appending(page)
                 }
             case .failure(let error):
                 if let problem = error as? HostingProblem {

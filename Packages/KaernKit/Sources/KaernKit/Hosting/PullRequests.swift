@@ -267,6 +267,18 @@ public struct PullRequestList: Sendable, Hashable, Codable {
     /// `open` doesn't say by itself which ones are yours or wait on you.
     var needsSearch: Bool { open.next != nil || open.items.contains(where: \.asksTeam) }
 
+    /// With the next page of the open ones. One that was looked for beyond the pages before is in there once, with what the
+    /// search knows of it.
+    public func appending(_ page: PullRequestPage) -> PullRequestList {
+        let known = Dictionary((open.items + beyond).map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+        var page = page, list = self
+        page.items = page.items.map { $0.knowing(known[$0.number]) }
+        list.open = open.appending(page)
+        let there = Set(list.open.items.map(\.number))
+        list.beyond.removeAll { there.contains($0.number) }
+        return list
+    }
+
     /// Adds what the search for yours and for the ones waiting on you found.
     mutating func add(yours: [PullRequest], waiting: [PullRequest]) {
         let waitingNumbers = Set(waiting.map(\.number))

@@ -264,6 +264,21 @@ struct GitHubTests {
         }
     }
 
+    /// The next pages bring some of the ones that were searched for: each is there once, with what the search knew.
+    @Test func countsEachOnceWithMorePages() throws {
+        func pull(_ number: Int, _ review: ReviewSummary = .noReviews, team: Bool = false, yours: Bool = false) -> PullRequest {
+            PullRequest(number: number, title: "\(number)", page: URL(string: "https://github.com")!, state: .open, isDraft: false, created: .distantPast, updated: .distantPast,
+                        author: HostingPerson(login: "a"), isYours: yours, isFromFork: false, headBranch: "x", headCommit: "c", baseBranch: "develop", checks: nil,
+                        reviewers: [], review: review, asksTeam: team)
+        }
+        let list = PullRequestList(repository: "a/b", viewer: HostingPerson(login: "you"), open: PullRequestPage(items: [pull(9), pull(8, .waitingOnYou, team: true)], total: 5, next: "x"),
+                                   beyond: [pull(3, yours: true), pull(4, .waitingOnYou, team: true), pull(1, yours: true)])
+        let more = list.appending(PullRequestPage(items: [pull(8, .waitingForReview, team: true), pull(4, .waitingForReview, team: true), pull(3, yours: true)], total: 5, next: "y"))
+        #expect(more.open.items.map(\.number) == [9, 8, 4, 3] && more.open.next == "y")
+        #expect(more.beyond.map(\.number) == [1])
+        #expect(more.open.items.map(\.waitsOnYou) == [false, true, true, false])
+    }
+
     /// Whether a team that's asked is one of yours, only GitHub's search says. A request to you by name doesn't need it: the
     /// search still has a pull request you've just reviewed.
     @Test func asksGitHubWhetherATeamIsYours() async throws {

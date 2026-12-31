@@ -142,8 +142,10 @@ try:
     k('pulls', 'filter', 'review'); until(lambda d: numbers(d) == [8], label='the one your team is asked about')
     k('pulls', 'filter', 'all'); k('pulls', 'more')
     d = settle(lambda d: len(pulls(d)['rows']) == 62 and not pulls(d)['more'], label='Load More')
+    assert pulls(d)['counts'] == {'all': 62, 'mine': 1, 'review': 1}, 'each of them once: %s' % pulls(d)['counts']
     k('pulls', 'refresh')
     d = settle(lambda d: len(pulls(d)['rows']) == 62 and not pulls(d)['reading'], label='a refresh keeping what was loaded')
+    assert pulls(d)['counts'] == {'all': 62, 'mine': 1, 'review': 1}, 'each of them once: %s' % pulls(d)['counts']
     # Asked as the last of many: it waits on you all the same.
     hub.pulls, hub.team = board(), []
     hub.pulls[0]['asked'] = ['person-%d' % n for n in range(30)] + ['progresshans']
