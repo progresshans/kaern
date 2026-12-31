@@ -365,9 +365,9 @@ extension RepositoryModel {
         perform(.working("Deleting \(name)…"), trigger: "Delete \(name)") { [weak self] repository in
             // The tip as git has it now: ⌘Z makes the branch again there, with any commit made on it
             // since the refs were read (git deletes a branch's reflog with it, so nothing else has them).
-            let tip = await repository.resolve("refs/heads/\(name)") ?? ref.target
+            let tip = await repository.resolve("refs/heads/\(name)") ?? ref.target, settings = await repository.settings(ofBranch: name)
             try await repository.deleteBranch(name, force: true)
-            self?.record(.deletedBranch(name: name, tip: tip, upstream: ref.upstream),
+            self?.record(.deletedBranch(name: name, tip: tip, settings: settings),
                          toast: "Deleted \(name)" + (merged ? "" : " (it wasn’t merged)") + " · ⌘Z brings it back")
         }
     }

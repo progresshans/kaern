@@ -193,7 +193,6 @@ extension RepositoryModel {
 
     private func removeWorktree(_ worktree: Worktree, deletingBranch branch: String?) {
         let label = branch.map { "Remove Worktree \(worktree.name) and \($0)" } ?? "Remove Worktree \(worktree.name)"
-        let upstream = branch.flatMap { refs.localBranch(named: $0)?.upstream }
         let unmerged = branch.flatMap { refs.localBranch(named: $0) }.map { !isOnCurrentBranch($0.target) } ?? false
         perform(.working("Removing \(worktree.name)…"), trigger: label) { [weak self] repository in
             let removed = try await repository.removeWorktree(worktree.path, keepingChangesAs: "Worktree \(worktree.name)")
@@ -209,7 +208,7 @@ extension RepositoryModel {
                 return
             }
             // The tip as git has it now: ⌘Z makes the branch again there (Delete does the same).
-            let tip = await repository.resolve("refs/heads/\(branch)") ?? removed.head
+            let tip = await repository.resolve("refs/heads/\(branch)") ?? removed.head, settings = await repository.settings(ofBranch: branch)
             do {
                 try await repository.deleteBranch(branch, force: true)
             } catch {
@@ -217,7 +216,7 @@ extension RepositoryModel {
                 self.record(removal, toast: "Removed the worktree \(worktree.name)" + keptNote)
                 throw error
             }
-            self.record(.both(removal, then: .deletedBranch(name: branch, tip: tip, upstream: upstream), label: label),
+            self.record(.both(removal, then: .deletedBranch(name: branch, tip: tip, settings: settings), label: label),
                         toast: "Removed the worktree \(worktree.name) and deleted \(branch)" + (unmerged ? " (it wasn’t merged)" : "") + keptNote)
         }
     }

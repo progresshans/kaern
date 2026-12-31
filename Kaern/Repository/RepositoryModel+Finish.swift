@@ -134,8 +134,9 @@ extension RepositoryModel {
                 return
             }
             self.recordMove(label: label, branch: target, from: before, to: after, kept: result.kept, toast: nil)
+            let settings = await repository.settings(ofBranch: name)
             try await repository.deleteBranch(name, force: true)
-            self.record(.deletedBranch(name: name, tip: tip, upstream: ref.upstream), toast: merged + " · deleted \(name)")
+            self.record(.deletedBranch(name: name, tip: tip, settings: settings), toast: merged + " · deleted \(name)")
         }
     }
 }

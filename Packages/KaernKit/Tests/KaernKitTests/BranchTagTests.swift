@@ -122,4 +122,28 @@ struct BranchTagTests {
         #expect(TagNaming.suggestion(after: ["v", "V", "-", "v-", "v-beta"]) == nil)
         #expect(TagNaming.suggestion(after: ["v", "v1.0.0", "v-"]) == "v1.0.1")
     }
+
+    /// git forgets what its configuration has about a branch when that's deleted. Undo writes it down again.
+    @Test func aBranchComesBackWithItsSettings() async throws {
+        let repository = try await TestRepositories.make()
+        defer { TestRepositories.remove(repository) }
+        #expect(await repository.settings(ofBranch: "main").isEmpty)
+        try repository.write("a\n", to: "a.txt")
+        let tip = try await repository.commitAll("first")
+        try await repository.git(["branch", "fix"])
+        try await repository.git(["branch", "fix.y"])
+        for (key, value) in [("fix.remote", "origin"), ("fix.merge", "refs/pull/15/head"), ("fix.merge", "refs/heads/more"), ("fix.pushRemote", "mine"),
+                             ("fix.description", "Two\nlines = one text"), ("fix.y.remote", "elsewhere")] {
+            try await repository.git(["config", "--add", "branch.\(key)", value])
+        }
+        let settings = await repository.settings(ofBranch: "fix")
+        #expect(settings.map { "\($0.key)=\($0.value)" } == ["remote=origin", "merge=refs/pull/15/head", "merge=refs/heads/more", "pushremote=mine",
+                                                             "description=Two\nlines = one text"])
+        try await repository.deleteBranch("fix", force: true)
+        #expect(await repository.settings(ofBranch: "fix").isEmpty)
+        try await repository.createBranch("fix", startPoint: tip, checkout: false)
+        try await repository.restore(settings, ofBranch: "fix")
+        #expect(await repository.settings(ofBranch: "fix") == settings)
+        #expect(await repository.settings(ofBranch: "fix.y") == [BranchSetting(key: "remote", value: "elsewhere")])
+    }
 }

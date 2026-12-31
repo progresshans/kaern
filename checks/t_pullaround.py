@@ -126,6 +126,17 @@ try:
     d = done('and again', lambda d: shown(d)['isCheckedOut'])
     assert git('config', 'branch.pr/15-shortfall-markers.merge') == 'refs/pull/15/head' and git('status', '--porcelain') == ''
 
+    # Deleted and brought back, it follows it still.
+    git('switch', '-q', 'develop')
+    settle(lambda d: d['active']['branch'] == 'develop' and shown(d)['localBranch'] == 'pr/15-shortfall-markers', label='somewhere else')
+    k('deleteBranch', 'pr/15-shortfall-markers')
+    done('deleted', lambda d: shown(d)['localBranch'] == '')
+    k('undo')
+    d = done('brought back', lambda d: shown(d)['localBranch'] == 'pr/15-shortfall-markers')
+    assert git('config', 'branch.pr/15-shortfall-markers.merge') == 'refs/pull/15/head' and git('config', 'branch.pr/15-shortfall-markers.remote') == 'origin'
+    git('switch', '-q', 'pr/15-shortfall-markers')
+    settle(lambda d: shown(d)['isCheckedOut'], label='and on it again')
+
     # What it follows is in the configuration only: the refs are the same when that changes (a remote that gets another name).
     for number, stands in ((14, '14 '), (15, '15 ')):
         git('config', 'branch.pr/15-shortfall-markers.merge', 'refs/pull/%d/head' % number)

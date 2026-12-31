@@ -221,19 +221,20 @@ nonisolated extension ReversibleStep {
         return stash.id
     }
 
-    /// A branch that wasn't checked out was deleted. Undo makes it again at the same commit,
-    /// tracking what it tracked.
-    static func deletedBranch(name: String, tip: String, upstream: String?) -> ReversibleStep {
+    /// A branch that wasn't checked out was deleted. Undo makes it again at the same commit, with what the configuration had
+    /// about it (`settings`): the branch or the pull request it follows, also when that's gone from the remote.
+    static func deletedBranch(name: String, tip: String, settings: [BranchSetting]) -> ReversibleStep {
         let label = "Delete \(name)"
         return ReversibleStep(label: label) { repository in
             try await repository.createBranch(name, startPoint: tip, checkout: false)
-            if let upstream { try? await repository.setUpstream(of: name, to: upstream) }
+            try? await repository.restore(settings, ofBranch: name)
             return ReversibleStep(label: label) { repository in
                 guard await repository.resolve("refs/heads/\(name)") == tip else {
                     throw UndoRefusal(message: "\(name) moved since, so Kaern won’t delete it again.")
                 }
+                let settings = await repository.settings(ofBranch: name)
                 try await repository.deleteBranch(name, force: true)
-                return deletedBranch(name: name, tip: tip, upstream: upstream)
+                return deletedBranch(name: name, tip: tip, settings: settings)
             }
         }
     }
