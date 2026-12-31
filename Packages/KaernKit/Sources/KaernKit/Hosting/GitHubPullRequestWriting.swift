@@ -78,10 +78,18 @@ extension GitHubClient {
     }
 
     /// Marks a conversation as resolved, or opens it again.
-    public func setResolved(_ isResolved: Bool, thread: String) async throws -> ReviewThread {
-        struct Payload: Decodable { var thread: GraphQLThread }
-        return try await change(isResolved ? "resolveReviewThread" : "unresolveReviewThread", ["threadId": thread], "thread { ...Thread }", fragments: Self.threadFields,
-                                as: Payload.self).thread.thread
+    public func setResolved(_ isResolved: Bool, thread: String) async throws -> ReviewThread.Resolution {
+        struct Payload: Decodable {
+            struct Thread: Decodable {
+                var isResolved, viewerCanResolve, viewerCanUnresolve: Bool
+                var resolvedBy: GraphQLPerson?
+            }
+            var thread: Thread
+        }
+        let result = try await change(isResolved ? "resolveReviewThread" : "unresolveReviewThread", ["threadId": thread],
+                                      "thread { isResolved resolvedBy { login name } viewerCanResolve viewerCanUnresolve }", as: Payload.self).thread
+        return .init(isResolved: result.isResolved, resolvedBy: result.resolvedBy?.person,
+                     canResolve: result.viewerCanResolve, canReopen: result.viewerCanUnresolve)
     }
 
     // MARK: Texts that are there
@@ -355,25 +363,17 @@ extension PullRequestDetails {
         threads[at].commentCount += 1
     }
 
-    public mutating func update(_ thread: ReviewThread) {
-        guard let at = threads.firstIndex(where: { $0.id == thread.id }) else {
-            threads.append(thread)
-            return
-        }
-        let known = threads[at]
-        threads[at] = thread
-        guard thread.next != nil else { return }
-        // Of a long one only the first comments come with an answer. The others are here already.
-        threads[at].comments += known.comments.filter { comment in !thread.comments.contains { $0.id == comment.id } }
-        threads[at].next = known.next
+    public mutating func add(_ thread: ReviewThread) {
+        if !threads.contains(where: { $0.id == thread.id }) { threads.append(thread) }
+    }
+
+    public mutating func setResolution(_ resolution: ReviewThread.Resolution, thread: String) {
+        guard let at = threads.firstIndex(where: { $0.id == thread }) else { return }
+        threads[at].resolution = resolution
     }
 
     public mutating func setResolved(_ isResolved: Bool, thread: String) {
-        guard let at = threads.firstIndex(where: { $0.id == thread }) else { return }
-        threads[at].isResolved = isResolved
-        threads[at].resolvedBy = isResolved ? viewer : nil
-        threads[at].canResolve = !isResolved
-        threads[at].canReopen = isResolved
+        setResolution(.init(isResolved: isResolved, resolvedBy: isResolved ? viewer : nil, canResolve: !isResolved, canReopen: isResolved), thread: thread)
     }
 
     /// The review went out: its comments are everyone's now, and you have reviewed.

@@ -349,9 +349,9 @@ extension OpenPullRequest {
         sendSwitches("resolve:" + thread.id, [thread.id], isResolved, what: { $1 ? "resolve the conversation" : "open the conversation again" }) { client, _, isOn in
             try await client.setResolved(isOn, thread: thread.id)
         } done: { [self] answer in
-            change { $0.update(answer) }
+            change { $0.setResolution(answer, thread: thread.id) }
         } failed: { [self] answer, _ in
-            change { $0.update(answer ?? thread) }
+            change { $0.setResolution(answer ?? thread.resolution, thread: thread.id) }
         }
     }
 
@@ -551,7 +551,7 @@ extension OpenPullRequest {
             return nil
         } done: { [self] begun in
             if let begun {
-                change { $0.update(begun) }
+                change { $0.add(begun) }
                 refresh()
             } else {
                 // GitHub doesn't say what it made of it: the box stays until the page has it.

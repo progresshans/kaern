@@ -276,6 +276,23 @@ struct PullRequestWritingTests {
         #expect(details.files.map(\.viewed) == [.no, .yes])
     }
 
+    @Test func resolutionOwnsNeitherCommentsNorTheLifetimeOfAThread() {
+        var details = Self.details()
+        let original = details.threads[0].resolution
+        details.setResolved(true, thread: "T1")
+        let resolved = details.threads[0].resolution
+        details.update("C1") { $0.reactions = [.init(kind: .heart, count: 1, isYours: true, people: [Self.you])] }
+        details.add(HostingComment(id: "reply", author: Self.you, created: .now, markdown: "Here", html: "Here"), to: "T1")
+        let current = details.threads[0].comments
+        for resolution in [original, resolved] {
+            details.setResolution(resolution, thread: "T1")
+            #expect(details.threads[0].comments == current && details.threads[0].resolution == resolution)
+        }
+        for comment in current { details.remove(comment.id) }
+        details.setResolution(resolved, thread: "T1")
+        #expect(!details.threads.contains { $0.id == "T1" })
+    }
+
     @Test func aReviewThatWentOut() {
         func after(_ decision: ReviewDecision, _ reviewers: [PullRequest.Reviewer], _ review: ReviewSummary, yours: Bool = false) -> PullRequestDetails {
             var details = Self.details(reviewers: reviewers, review: review, yours: yours)

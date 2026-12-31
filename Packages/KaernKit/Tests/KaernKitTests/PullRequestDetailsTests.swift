@@ -295,10 +295,10 @@ struct PullRequestDetailsTests {
         #expect(!details.isPartial && details.isReviewComplete)
         #expect(details.threads[0].comments.map(\.id) == ["T1-0", "T1-1", "T1-2", "T1-3", "T1-4"] && details.threads[0].comments.last?.isPending == true)
         #expect(details.threads[0].commentCount == 5 && details.threads[1].comments.count == 1)
-        // What comes back when it's resolved has its first comments only: the others stay.
+        // Only the resolution changes, even if the request started with a partial conversation.
         var again = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15).threads[0]
         again.isResolved = true
-        details.update(again)
+        details.setResolution(again.resolution, thread: again.id)
         #expect(details.threads[0].isResolved && details.threads[0].comments.count == 5 && !details.isPartial)
         withExtendedLifetime(github) {}
     }

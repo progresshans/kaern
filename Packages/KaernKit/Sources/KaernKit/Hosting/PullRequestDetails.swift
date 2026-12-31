@@ -171,6 +171,24 @@ public struct ReviewThread: Sendable, Hashable, Codable, Identifiable {
         case old = "LEFT", new = "RIGHT"
     }
 
+    /// These are the only fields a resolve, reopen or rollback owns.
+    public struct Resolution: Sendable, Hashable {
+        public let isResolved: Bool
+        public let resolvedBy: HostingPerson?
+        public let canResolve: Bool
+        public let canReopen: Bool
+    }
+
+    public var resolution: Resolution {
+        get { Resolution(isResolved: isResolved, resolvedBy: resolvedBy, canResolve: canResolve, canReopen: canReopen) }
+        set {
+            isResolved = newValue.isResolved
+            resolvedBy = newValue.resolvedBy
+            canResolve = newValue.canResolve
+            canReopen = newValue.canReopen
+        }
+    }
+
     public var id: String
     public var path: String
     /// About the file, not a line of it.
