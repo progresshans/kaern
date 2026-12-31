@@ -55,6 +55,15 @@ try:
     k('pulls', 'viewed', TRACKER); k('pulls', 'viewed', RECOVERY); k('pulls', 'viewed', MARKER)
     d = sent('as it was')
     assert is_viewed(d) == on_github() == [False, True, False], (is_viewed(d), on_github())
+    # Thirty at once, and GitHub is gone after the first request: the twenty-five it marked stay marked.
+    hub.pages[14] = page(files=[pullpages.file('Sources/F%02d.swift' % i, 1, 0) for i in range(30)])
+    answers = iter((None, 'silence')); hub.troubles['MarkFilesAsViewed'] = lambda: next(answers)
+    open_page(14); k('pulls', 'viewedFolder', 'Sources/')
+    until(lambda d: toast(d) == 'Couldn’t mark the files as viewed', label='not all of them'); d = sent('some of them')
+    assert sum(is_viewed(d)) == 25 == sum(f['viewed'] == 'VIEWED' for f in hub.pages[14]['files']), sum(is_viewed(d))
+    hub.troubles = {}
+    k('pulls', 'reload'); settle(lambda d: writing(d)['note'] == '', label='GitHub answers after that')
+    open_page(15)
     # A click while an answer from before it is about to be shown: it stays, and the page is read again.
     hold_at('pullPage')
     k('pulls', 'reload'); until(lambda d: 'pullPage' in d['driver']['holding'], label='an answer that is about to be shown')

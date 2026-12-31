@@ -191,20 +191,27 @@ extension GitHubClient {
 
     // MARK: The rest of the page
 
-    /// Marks files as viewed by you, or not.
-    public func setViewed(_ isViewed: Bool, _ paths: [String], in pullRequest: String) async throws {
+    /// Marks files as viewed by you, or not: the ones GitHub did, and what was in the way of the others.
+    public func setViewed(_ isViewed: Bool, _ paths: [String], in pullRequest: String) async throws -> (done: [String], problem: HostingProblem?) {
         let field = isViewed ? "markFileAsViewed" : "unmarkFileAsViewed", type = isViewed ? "MarkFileAsViewedInput" : "UnmarkFileAsViewedInput"
         // One request changes many: GitHub works through its fields one after another.
-        var rest = paths[...]
+        var done: [String] = [], rest = paths[...]
         while !rest.isEmpty {
             let some = rest.prefix(25)
             rest = rest.dropFirst(25)
             let names = some.indices.map { "$i\($0): \(type)!" }.joined(separator: ", ")
             let fields = some.indices.map { "f\($0): \(field)(input: $i\($0)) { clientMutationId }" }.joined(separator: "\n")
             let inputs = Dictionary(uniqueKeysWithValues: some.indices.map { ("i\($0)", ["pullRequestId": pullRequest, "path": paths[$0]]) })
-            let answer = try await graphQL("mutation \(isViewed ? "MarkFilesAsViewed" : "UnmarkFilesAsViewed")(\(names)) {\n\(fields)\n}", variables: inputs, as: Nothing.self)
-            if !answer.errors.isEmpty { throw answer.problem }
+            do {
+                let answer = try await graphQL("mutation \(isViewed ? "MarkFilesAsViewed" : "UnmarkFilesAsViewed")(\(names)) {\n\(fields)\n}", variables: inputs, as: [String: Nothing?].self)
+                // (The ones it couldn't do are `null`.)
+                done += answer.errors.isEmpty ? Array(some) : some.indices.filter { (answer.data["f\($0)"] ?? nil) != nil }.map { paths[$0] }
+                if !answer.errors.isEmpty { return (done, answer.problem) }
+            } catch let problem as HostingProblem {
+                return (done, problem)
+            }
         }
+        return (done, nil)
     }
 
     /// A draft becomes ready for review.

@@ -161,11 +161,29 @@ struct PullRequestWritingTests {
             sent.add(name, variables)
             return .init(body: #"{"data": {}}"#)
         }
-        try await github.client().setViewed(true, (0 ..< 60).map { "F\($0).swift" }, in: "PR_15")
+        let all = try await github.client().setViewed(true, (0 ..< 60).map { "F\($0).swift" }, in: "PR_15")
+        #expect(all.done.count == 60 && all.problem == nil)
         #expect(sent.names == ["MarkFilesAsViewed", "MarkFilesAsViewed", "MarkFilesAsViewed"])
         #expect(sent.input(2).split(separator: "} ").count == 10)
-        try await github.client().setViewed(false, ["A.swift"], in: "PR_15")
+        _ = try await github.client().setViewed(false, ["A.swift"], in: "PR_15")
         #expect(sent.names.last == "UnmarkFilesAsViewed" && sent.input(3) == "i0={path=A.swift pullRequestId=PR_15}")
+    }
+
+    /// Of many files GitHub may mark some, and then turn one down or be gone: the ones it did are known.
+    @Test func saysWhichFilesWereMarked() async throws {
+        let paths = (0 ..< 30).map { "F\($0).swift" }
+        let sent = Sent()
+        let gone = GitHubStandIn { name, variables in
+            sent.add(name, variables)
+            return sent.names.count == 1 ? .init(body: #"{"data": {}}"#) : .init(status: 502, body: "<html>")
+        }
+        let half = try await gone.client().setViewed(true, paths, in: "PR_15")
+        #expect(half.done == Array(paths.prefix(25)) && half.problem != nil)
+        let picky = GitHubStandIn { _, _ in
+            .init(body: #"{"data": {"f0": {"clientMutationId": null}, "f1": null, "f2": {"clientMutationId": null}}, "errors": [{"type": "NOT_FOUND", "path": ["f1"], "message": "Could not resolve to a file"}]}"#)
+        }
+        let some = try await picky.client().setViewed(true, Array(paths.prefix(3)), in: "PR_15")
+        #expect(some.done == ["F0.swift", "F2.swift"] && some.problem == .notFound)
     }
 
     @Test func asksPeopleAndRunsChecksAgain() async throws {
@@ -206,9 +224,6 @@ struct PullRequestWritingTests {
         #expect(await problem(.init(status: 422, body: #"{"message": "Review cannot be requested from pull request author."}"#)) {
             try await $0.askForReview(["a"], number: 1, in: "a/b")
         } == .failed("Review cannot be requested from pull request author."))
-        #expect(await problem(.init(body: #"{"data": {"f0": null}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a node"}]}"#)) {
-            try await $0.setViewed(true, ["A.swift"], in: "PR_15")
-        } == .notFound)
     }
 
     /// Its own answer doesn't say that a team that's asked is one of yours: the list's row does.

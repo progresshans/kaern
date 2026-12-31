@@ -166,10 +166,12 @@ extension OpenPullRequest {
 
     /// Sends what is on or off and shows so already: the switches of a `group`, one request after another (or the ones that go
     /// the same way `together`). One that's switched again while it's on its way goes out again after that, so GitHub ends up with
-    /// what shows here, however fast the clicks come. When GitHub can't be told, `failed` gets its last answer and how it has them.
+    /// what shows here, however fast the clicks come. `taken`: which of them GitHub did, and what was in the way of the others, when
+    /// its answer may be about some only. When GitHub can't be told, `failed` gets its last answer and how it has them.
     private func sendSwitches<Answer: Sendable>(_ group: String, _ names: [String], _ isOn: Bool, together: Bool = false,
                                                 what: @escaping @MainActor (_ names: [String], _ isOn: Bool) -> String,
                                                 _ request: @escaping @MainActor (GitHubClient, _ names: [String], _ isOn: Bool) async throws -> Answer,
+                                                taken: @escaping @MainActor (Answer) -> (names: [String], problem: HostingProblem?)? = { _ in nil },
                                                 done: @escaping @MainActor (Answer) -> Void = { _ in },
                                                 failed: @escaping @MainActor (Answer?, _ there: [String: Bool]) -> Void) {
         switches[group, default: Switches()].set(names, to: isOn)
@@ -182,8 +184,9 @@ extension OpenPullRequest {
         send(group, failure(), rereads: false) { [self] client -> Answer? in
             // Switched back before it went out: there's nothing to tell.
             guard let next = next() else { return nil }
-            let answer = try await request(client, next.names, next.isOn)
-            for name in next.names { switches[group]?.there[name] = next.isOn }
+            let answer = try await request(client, next.names, next.isOn), taken = taken(answer) ?? (next.names, nil)
+            for name in taken.names { switches[group]?.there[name] = next.isOn }
+            if let problem = taken.problem { throw problem }
             return answer
         } isDone: {
             next() == nil
@@ -679,6 +682,8 @@ extension OpenPullRequest {
         }
         sendSwitches("viewed", changed, isViewed, together: true, what: { "mark the \($0.count == 1 ? "file" : "files") as \($1 ? "" : "not ")viewed" }) { client, paths, isViewed in
             try await client.setViewed(isViewed, paths, in: id)
+        } taken: { answer in
+            (answer.done, answer.problem)
         } failed: { [self] _, there in
             change { for isViewed in [true, false] { $0.setViewed(isViewed, Set(there.filter { $0.value == isViewed }.keys)) } }
         }
