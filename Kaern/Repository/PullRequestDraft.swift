@@ -1,6 +1,12 @@
 import Foundation
 import KaernKit
 
+/// The box a text is written in.
+protocol WrittenTextBox: AnyObject {
+    /// The same text was typed on in another box.
+    func follow(_ text: String)
+}
+
 /// A text that is being written. What's observed of it is whether there's anything in it, and that something other than the
 /// keyboard changed it: a key typed into its box makes no view again, let alone a whole conversation around it.
 @Observable
@@ -11,6 +17,8 @@ final class WrittenText {
     private(set) var isBlank: Bool
     /// Counts the times it was set, for its box.
     private(set) var timesSet = 0
+    /// The boxes it's in: more than one when a pull request is open in two windows.
+    @ObservationIgnored private let boxes = NSHashTable<AnyObject>.weakObjects()
     @ObservationIgnored private let changed: () -> Void
     @ObservationIgnored private var revision = 0
 
@@ -56,13 +64,19 @@ final class WrittenText {
         get { words }
         set {
             guard newValue != words else { return }
-            typed(newValue)
+            replace(newValue, appending: false)
             timesSet += 1
         }
     }
 
-    /// Its box has it already.
-    func typed(_ text: String) { replace(text, appending: false) }
+    /// `box` has it already. Another window's gets it at once, or the next key in that one would bring back what it had.
+    func typed(_ text: String, in box: WrittenTextBox) {
+        replace(text, appending: false)
+        for case let other as WrittenTextBox in boxes.allObjects where other !== box { other.follow(text) }
+    }
+
+    func show(in box: WrittenTextBox) { boxes.add(box) }
+    func leave(_ box: WrittenTextBox) { boxes.remove(box) }
 
     private func replace(_ text: String, appending: Bool) {
         guard text != words else { return }

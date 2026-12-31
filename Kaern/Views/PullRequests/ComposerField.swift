@@ -71,7 +71,7 @@ private struct MarkdownEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> MarkdownTextView { MarkdownTextView() }
 
     func updateNSView(_ view: MarkdownTextView, context: Context) {
-        view.typed = written.typed
+        view.written = written
         _ = lines
         view.grew = { lines += 1 }
         view.focusChanged = { isFocused = $0 }
@@ -91,8 +91,14 @@ private struct MarkdownEditor: NSViewRepresentable {
     }
 }
 
-final class MarkdownTextView: NSTextView, NSTextViewDelegate {
-    var typed: (String) -> Void = { _ in }
+final class MarkdownTextView: NSTextView, NSTextViewDelegate, WrittenTextBox {
+    var written: WrittenText? {
+        didSet {
+            guard written !== oldValue else { return }
+            oldValue?.leave(self)
+            written?.show(in: self)
+        }
+    }
     /// Another height is right for what's in it now.
     var grew: () -> Void = {}
     private var lastHeight: CGFloat = 0
@@ -166,7 +172,16 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
 
     override func didChangeText() {
         super.didChangeText()
-        if !isShowing { typed(string) }
+        if !isShowing { written?.typed(string, in: self) }
+        askForRoom()
+    }
+
+    func follow(_ text: String) {
+        show(text)
+        askForRoom()
+    }
+
+    private func askForRoom() {
         let before = lastHeight
         if frame.width >= 1, height(for: frame.width) != before { grew() }
     }
@@ -251,7 +266,7 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     private func finishTyping() {
         guard hasMarkedText() else { return }
         endMarkedText()
-        typed(string)
+        written?.typed(string, in: self)
     }
 
     private func endMarkedText() {

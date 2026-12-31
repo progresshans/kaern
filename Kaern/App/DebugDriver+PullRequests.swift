@@ -164,8 +164,14 @@ extension DebugDriver {
             "reviewing": page.isReviewing, "asking": page.isAsking, "canReview": page.canReview, "canAsk": page.canAskForReviews, "canSubmit": page.canSubmitReview,
             "people": page.people?.map(\.login) ?? [], "comments": comments, "threads": (page.details?.threads ?? []).map { "\($0.id) \($0.path) \($0.side.rawValue)\($0.firstLine.map { "\($0)-" } ?? "")\($0.line ?? 0) \($0.isResolved ? "resolved" : "open")\($0.isPending ? " pending" : "") \($0.comments.count)" },
             "failedRuns": page.failedRuns, "typing": box?.string ?? NSNull(), "marking": box?.hasMarkedText() ?? false, "reviewers": (page.pull?.reviewers ?? []).map { "\($0.person.login) \($0.verdict.rawValue)" },
-            "canMark": page.canMarkViewed,
+            "canMark": page.canMarkViewed, "boxes": boxTexts,
         ]
+    }
+
+    /// What's in the boxes for Markdown, in every window and tab.
+    private var boxTexts: [String] {
+        func inside(_ view: NSView) -> [String] { ((view as? MarkdownTextView).map { [$0.string] } ?? []) + view.subviews.flatMap(inside) }
+        return NSApp.windows.compactMap(\.contentView).flatMap(inside)
     }
 
     /// The number of the pull request whose page is open.

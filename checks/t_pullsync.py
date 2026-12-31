@@ -174,6 +174,21 @@ try:
     show_tab('powerlens')
     d = open_page(16)
     assert writing(d)['comment'] == new and writing(d)['review'] == 'Independent', writing(d)['comment']
+
+    # The same pull request open in two windows, here with a worktree in the second one: what's typed into one box is in the other
+    # at once. Else the next key there would bring back what it had.
+    k('newWindow'); until(lambda d: d['welcome']['open'], label='the start window')
+    k('open', os.path.join(SAMPLES, 'powerlens-hotfix'))
+    until(lambda d: len(d['windows']) == 2 and not d['welcome']['open'], label='the second window')
+    k('useWindow', '1')
+    settle(lambda d: active_name(d) == 'powerlens-hotfix' and pulls(d)['stage'] == 'ready', label='the worktree')
+    d = open_page(16)
+    assert writing(d)['boxes'] == [new, new], writing(d)['boxes']
+    k('pulls', 'quote', next(c for c in writing(d)['comments'] if ': ' + old in c).split(' ')[0])
+    settle(lambda d: writing(d)['typing'], label='the box with the keyboard')
+    k('pulls', 'type', 'typed in the worktree')
+    d = settle(lambda d: 'typed in the worktree' in writing(d)['comment'], label='typed')
+    assert writing(d)['boxes'] == [writing(d)['comment']] * 2, writing(d)['boxes']
     print('OK t_pullsync', mode)
 finally:
     hub.first.set()
