@@ -25,6 +25,8 @@ final class OpenPullRequest {
     }
 
     let number: Int
+    /// The repository it's in. (The list may show another one's by the time something of this page is done.)
+    let source: GitHubRepositoryName
     @ObservationIgnored private(set) weak var pulls: PullRequestsModel?
 
     /// What the list knows of it, until the rest is here.
@@ -162,10 +164,11 @@ final class OpenPullRequest {
     /// How often GitHub was still working out whether it can be merged.
     @ObservationIgnored private var mergingTries = 0
     @ObservationIgnored private var hasLookedOnDisk = false
-    @ObservationIgnored private var isClosed = false
+    @ObservationIgnored private(set) var isClosed = false
 
-    init(number: Int, pull: PullRequest?, pulls: PullRequestsModel) {
+    init(number: Int, of source: GitHubRepositoryName, pull: PullRequest?, pulls: PullRequestsModel) {
         self.number = number
+        self.source = source
         self.pull = pull
         self.pulls = pulls
     }
@@ -207,9 +210,9 @@ final class OpenPullRequest {
             return
         }
         hasLookedOnDisk = true
-        guard let pulls, let source = pulls.source else { return }
+        guard let pulls else { return }
         let logins = [pulls.login].compactMap(\.self) + GitHubAccess.accounts(for: source).map(\.login).filter { $0 != pulls.login }
-        readTask = Task { [weak self, number] in
+        readTask = Task { [weak self, number, source] in
             // What was kept, then what GitHub has now.
             for login in logins {
                 guard let kept = await PullRequestStore.details(number, of: source, login: login) else { continue }
@@ -276,12 +279,12 @@ final class OpenPullRequest {
     }
 
     private func read() async {
-        guard let pulls, let source = pulls.source else { return }
+        guard let pulls else { return }
         // The first time what's there shows as it comes: a long conversation has many pages. Later it stands until all of it is new.
         let showsParts = details == nil
         let changesBefore = changeCount
         do {
-            let answer = try await pulls.ask(preferring: login) { client in
+            let answer = try await pulls.ask(about: source, preferring: login) { client in
                 var details = try await client.pullRequestDetails(of: source.fullName, number: number)
                 while details.isPartial {
                     if showsParts { await update(details, server: source.server) }
@@ -308,7 +311,7 @@ final class OpenPullRequest {
             // Comments that came in while the page was open are new as well.
             if seen == nil { look(after: Self.comments(in: before)) }
             PullRequestStore.store(answer.value, readAt: now, for: source, login: answer.login)
-            pulls.noticed(answer.value.pull)
+            pulls.noticed(answer.value.pull, of: source)
             dropSentDrafts()
             askAgainAboutMerging()
         } catch {
@@ -335,7 +338,7 @@ final class OpenPullRequest {
 
     /// Shows what was sent, before GitHub is read again.
     func change(_ body: (inout PullRequestDetails) -> Void) {
-        guard var changed = details, let source = pulls?.source else { return }
+        guard var changed = details else { return }
         changeCount += 1
         body(&changed)
         var texts = texts
@@ -343,7 +346,8 @@ final class OpenPullRequest {
             texts[comment.id] = RenderedText(html: comment.html, server: source.server)
         }
         show(changed, texts: texts, readAt: readAt)
-        pulls?.noticed(changed.pull)
+        // (After its account signed out the list is another one's.)
+        if !isClosed { pulls?.noticed(changed.pull, of: source) }
     }
 
     private func update(_ details: PullRequestDetails, server: URL, readAt: Date? = nil) async {
@@ -495,7 +499,7 @@ final class OpenPullRequest {
     /// A link in a text: a pull request of this repository opens here, a commit that's here shows in the graph, and the rest
     /// is the browser's.
     func openLink(_ url: URL) {
-        guard let pulls, let source = pulls.source, url.host()?.lowercased() == source.host else {
+        guard let pulls, url.host()?.lowercased() == source.host else {
             pulls?.openPage(url)
             return
         }

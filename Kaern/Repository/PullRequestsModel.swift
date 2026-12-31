@@ -131,6 +131,8 @@ final class PullRequestsModel {
         startOver()
         source = next
         isSignedIn = !accounts.isEmpty
+        // Pages stay for when their repository is chosen again, except what an account saw that isn't there anymore.
+        drop { page in !GitHubAccess.accounts(for: page.source).contains { $0.login == page.login } }
         // The remote that had them is gone; or the page is of another repository now, and the list says what's in the way.
         if next == nil { repository.leavePullRequests() } else if case .pullRequest = repository.screen { repository.screen = .pullRequests }
         guard let next, !accounts.isEmpty else { return }
@@ -176,8 +178,6 @@ final class PullRequestsModel {
     private func startOver() {
         generation += 1
         for task in [readTask, moreTask, laterTask, limitTask, unmergedTask, followingsTask, branchTask] { task?.cancel() }
-        for page in opened { page.close() }
-        opened = []
         page = nil
         readTask = nil
         moreTask = nil
@@ -202,6 +202,11 @@ final class PullRequestsModel {
         branchTask = nil
         showsClosed = false
         query = ""
+    }
+
+    private func drop(_ isGone: (OpenPullRequest) -> Bool) {
+        for page in opened where isGone(page) { page.close() }
+        opened.removeAll(where: \.isClosed)
     }
 
     // MARK: Reading
@@ -304,7 +309,7 @@ final class PullRequestsModel {
         let searched = list.flatMap { $0.open.next != nil || !$0.beyond.isEmpty ? $0.repository : nil }
         let wantsClosed = showsClosedOnes
         do {
-            let answer = try await ask(preferring: login) { client in
+            let answer = try await ask(about: source, preferring: login) { client in
                 async let closed = wantsClosed ? client.pullRequestPage(of: source.fullName, closed: true) : nil
                 let first = try await client.pullRequests(of: source.fullName, searching: searched)
                 var list = first
@@ -346,10 +351,9 @@ final class PullRequestsModel {
         }
     }
 
-    /// Asks with the accounts on the repository's server, one after another: a private repository is there for the ones
-    /// that may see it. When none may, what the first one was told is what counts.
-    func ask<T: Sendable>(preferring login: String?, _ request: (GitHubClient) async throws -> T) async throws -> (value: T, login: String) {
-        guard let source else { throw HostingProblem.notFound }
+    /// Asks about a repository with the accounts on its server, one after another: a private one is there for the ones that may
+    /// see it. When none may, what the first one was told is what counts.
+    func ask<T: Sendable>(about source: GitHubRepositoryName, preferring login: String?, _ request: (GitHubClient) async throws -> T) async throws -> (value: T, login: String) {
         let accounts = GitHubAccess.accounts(for: source).sorted { $0.login == login && $1.login != login }
         var refusal: HostingProblem?
         for account in accounts {
@@ -363,8 +367,8 @@ final class PullRequestsModel {
     }
 
     /// Asks with the account a page was read with, and with no other: what's written there is by the one it shows.
-    func ask<T: Sendable>(as login: String?, _ request: (GitHubClient) async throws -> T) async throws -> T {
-        guard let source, let account = GitHubAccess.accounts(for: source).first(where: { $0.login == login }) else { throw HostingProblem.signInTurnedDown }
+    func ask<T: Sendable>(about source: GitHubRepositoryName, as login: String?, _ request: (GitHubClient) async throws -> T) async throws -> T {
+        guard let account = GitHubAccess.accounts(for: source).first(where: { $0.login == login }) else { throw HostingProblem.signInTurnedDown }
         return try await request(try await GitHubAccess.client(for: account))
     }
 
@@ -406,7 +410,7 @@ final class PullRequestsModel {
             let result: Result<PullRequestPage, any Error>
             do {
                 guard let self else { return }
-                result = .success(try await ask(preferring: login) {
+                result = .success(try await ask(about: source, preferring: login) {
                     try await $0.pullRequestPage(of: source.fullName, closed: isClosed, after: cursor)
                 }.value)
             } catch {
@@ -486,14 +490,15 @@ final class PullRequestsModel {
 
     // MARK: Branches
 
-    /// The remote that is the repository on GitHub.
-    private var sourceRemote: RemoteInfo? {
-        guard let source else { return nil }
-        return repository?.remotes.first { RemoteURL($0.fetchURL).flatMap { GitHubRepositoryName($0, servers: [source.host]) }?.isSame(as: source) == true }
+    /// The remote that is a repository on GitHub.
+    private func info(of source: GitHubRepositoryName) -> RemoteInfo? {
+        repository?.remotes.first { RemoteURL($0.fetchURL).flatMap { GitHubRepositoryName($0, servers: [source.host]) }?.isSame(as: source) == true }
     }
+    private var sourceRemote: RemoteInfo? { source.flatMap(info) }
 
     /// The same for git: its name, and what a person calls it.
-    var remote: (address: String, title: String)? { sourceRemote.map { ($0.name, $0.name) } }
+    func remote(of source: GitHubRepositoryName) -> (address: String, title: String)? { info(of: source).map { ($0.name, $0.name) } }
+    var remote: (address: String, title: String)? { source.flatMap(remote(of:)) }
 
     var git: GitRepository? { repository?.repository }
 
@@ -582,7 +587,7 @@ final class PullRequestsModel {
         askedAbout.formUnion(asked)
         let generation = generation, login = login
         branchTask = Task { [weak self] in
-            let answer = try? await self?.ask(preferring: login) {
+            let answer = try? await self?.ask(about: source, preferring: login) {
                 try await $0.pullRequests(of: source.fullName, from: names.sorted(), numbers: numbers.sorted())
             }.value
             guard let self, self.generation == generation, !Task.isCancelled else { return }
@@ -628,13 +633,13 @@ final class PullRequestsModel {
 
     /// Opens a pull request's page in the center. The one that's open already goes back to its conversation.
     func open(_ number: Int, row: PullRequest? = nil) {
-        guard let repository, source != nil, isSignedIn else { return }
+        guard let repository, let source, isSignedIn else { return }
         if let shownPage, shownPage.number == number {
             shownPage.side = .conversation
             return
         }
         let row = row ?? pullRequest(number)
-        let page = kept(number, row: row)
+        let page = kept(number, of: source, row: row)
         self.page = page
         repository.review = nil
         repository.clearPicks()
@@ -643,26 +648,25 @@ final class PullRequestsModel {
     }
 
     /// What there is of a pull request, read now if it wasn't lately: for a look at it from somewhere else than its page.
-    func look(at pull: PullRequest) -> OpenPullRequest {
-        let page = kept(pull.number, row: pull)
+    func look(at pull: PullRequest) -> OpenPullRequest? {
+        guard let source else { return nil }
+        let page = kept(pull.number, of: source, row: pull)
         page.load(with: pull)
         return page
     }
 
-    private func kept(_ number: Int, row: PullRequest?) -> OpenPullRequest {
-        let page = opened.first { $0.number == number } ?? OpenPullRequest(number: number, pull: row, pulls: self)
+    private func kept(_ number: Int, of source: GitHubRepositoryName, row: PullRequest?) -> OpenPullRequest {
+        let page = opened.first { $0.number == number && $0.source == source } ?? OpenPullRequest(number: number, of: source, pull: row, pulls: self)
         opened.removeAll { $0 === page }
         opened.append(page)
-        if opened.count > 8, let first = opened.first(where: { $0 !== self.page }) {
-            opened.removeAll { $0 === first }
-            first.close()
-        }
+        // (One that is sending something stays: opened again, it has to know what became of it.)
+        if opened.count > 8, let first = opened.first(where: { $0 !== self.page && $0 !== page && $0.changesUnderWay == 0 }) { drop { $0 === first } }
         return page
     }
 
-    /// A pull request was read by itself: its row in the list says the same.
-    func noticed(_ pull: PullRequest) {
-        guard let known = pullRequest(pull.number), known != pull else { return }
+    /// A pull request was read by itself: its row says the same, when the list is its repository's.
+    func noticed(_ pull: PullRequest, of source: GitHubRepositoryName) {
+        guard source == self.source, let known = pullRequest(pull.number), known != pull else { return }
         if known.state != pull.state {
             // It's in the other list now.
             refresh()
@@ -706,5 +710,6 @@ final class PullRequestsModel {
     func close() {
         timer?.cancel()
         startOver()
+        drop { _ in true }
     }
 }

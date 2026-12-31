@@ -2,8 +2,8 @@
 
 Comments, answers, resolving, reactions, changing and deleting what's yours, comments on lines and on files, right away or in a
 review, the review itself, viewed files, asking for reviews, checks that run again, a draft that's ready. What was sent shows at
-once and is what GitHub has. What wasn't sent stays: when the page is left, when Kaern quits, without a connection. Nothing goes
-out twice when an answer got lost, and nothing goes out by itself."""
+once and is what GitHub has. What wasn't sent stays: when the page is left, when Kaern quits, without a connection, and with its
+own repository when another one is chosen. Nothing goes out twice when an answer got lost, and nothing goes out by itself."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from pullsample import *
@@ -238,6 +238,51 @@ try:
     open_page(16)
     d = open_page(15)
     assert writing(d)['comment'] == 'Half a thought' and writing(d)['lines'] == ['draft RIGHT%d %s: And half of another' % (line, TRACKER)], writing(d)
+
+    # --- Another of the remotes' repositories has a #15, too. What's written stays with its own, also when the other one is chosen
+    # while it's on its way.
+    OTHER = 'someone/powerlens'
+    hub.others[OTHER] = [pull(15, 'try: a darker menu bar icon', 'someone', 'try/darker-icon', checks=None)]
+    g(PL, 'remote', 'add', 'mine', 'git@github.com:%s.git' % OTHER)
+    settle(lambda d: OTHER in pulls(d)['sources'], label='two repositories')
+    def draft(name):
+        path = file().replace(REPOSITORY, name)
+        return json.load(open(path))['comment'] if os.path.exists(path) else ''
+    def choose(name):
+        k('pulls', 'list'); k('pulls', 'choose', name)
+        return until(lambda d: pulls(d)['source'] == name and row_title(d) == titles[name], label=name)
+    def row_title(d): return next((r['title'] for r in pulls(d)['rows'] if r['n'] == 15), '')
+    titles = {REPOSITORY: 'fix: keep shortfall markers after recovery', OTHER: 'try: a darker menu bar icon'}
+    choose(OTHER)
+    open_page(15)
+    k('pulls', 'comment', 'For the fork')
+    until(lambda d: draft(OTHER) == 'For the fork', label='its draft on disk')
+    choose(REPOSITORY)
+    d = open_page(15)
+    assert writing(d)['comment'] == 'Half a thought' and len(writing(d)['lines']) == 1, writing(d)
+    k('pulls', 'comment', 'For the original')
+    until(lambda d: draft(REPOSITORY) == 'For the original', label='another draft')
+    hub.hold.clear()
+    k('pulls', 'post'); until(lambda d: writing(d)['sending'], label='on its way')
+    choose(OTHER)
+    hub.hold.set()
+    d = settle(lambda d: last('IssueComment')['body'] == 'For the original' and draft(REPOSITORY) == '', label='it was sent, and its draft is gone')
+    assert draft(OTHER) == 'For the fork' and row_title(d) == titles[OTHER], (draft(OTHER), row_title(d))
+    # Chosen again and opened before the answer: it's still on its way there, and gone from the box after.
+    choose(REPOSITORY)
+    open_page(15)
+    k('pulls', 'comment', 'One more')
+    hub.hold.clear()
+    k('pulls', 'post'); until(lambda d: writing(d)['sending'], label='on its way again')
+    choose(OTHER); choose(REPOSITORY)
+    k('pulls', 'open', 15)
+    until(lambda d: shown(d) and shown(d)['number'] == 15 and writing(d)['sending'], label='back on its page')
+    hub.hold.set()
+    d = sent('it arrived')
+    assert writing(d)['comment'] == '' and len(writing(d)['lines']) == 1 and last('IssueComment')['body'] == 'One more', writing(d)
+    g(PL, 'remote', 'remove', 'mine')
+    settle(lambda d: pulls(d)['sources'] == [REPOSITORY], label='one repository')
+    k('pulls', 'comment', 'Half a thought')
 
     # --- GitHub says no: with its words, and what was written stays.
     hub.troubles['AddComment'] = (200, {}, {'data': {'done': None}, 'errors': [{'type': 'FORBIDDEN', 'message': 'Resource not accessible by personal access token'}]})

@@ -43,8 +43,7 @@ struct PullRequestPageView: View {
     }
 
     private var notice: PullRequestNotice? {
-        guard let pulls = page.pulls, let source = pulls.source else { return nil }
-        return PullRequestNotice(pulls: pulls, source: source, page: page)
+        page.pulls.flatMap { PullRequestNotice(pulls: $0, source: page.source, page: page) }
     }
 
     // MARK: The bar

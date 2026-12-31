@@ -197,7 +197,7 @@ extension OpenPullRequest {
             changesStage = .loading("Loading the changes…")
         }
         let ignoresWhitespace = DiffPreferences.ignoresWhitespace, context = AppSettings.diffContext
-        let remote = pulls?.remote, commit = commit, number = number, baseBranch = details.pull.baseBranch
+        let remote = pulls?.remote(of: source), commit = commit, number = number, baseBranch = details.pull.baseBranch
         changesTask = Task { [weak self] in
             do {
                 let made = try await GitCommandTrigger.$current.withValue(GitCommandTrigger("Pull request › Changes")) { () async throws -> PullRequestChanges in
@@ -238,7 +238,7 @@ extension OpenPullRequest {
         if error is HostingProblem { return "None of this repository’s remotes is the one the pull request is on." }
         guard let error = error as? GitError,
               let failure = GitFailure.explain(arguments: error.arguments, errorOutput: error.message, status: error.status) else { return error.localizedDescription }
-        return FailureHelp.make(failure, repositoryPath: nil, repositoryName: pulls?.source?.name ?? "the repository", auto: false).message
+        return FailureHelp.make(failure, repositoryPath: nil, repositoryName: source.name, auto: false).message
     }
 
     // MARK: Where the conversations go

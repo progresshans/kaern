@@ -43,7 +43,6 @@ extension OpenPullRequest {
         isReviewing = false
         isAsking = false
         people = nil
-        guard let source = pulls?.source else { return }
         let draft = PullRequestDraftStore.draft(number, of: source)
         comment.text = draft.comment
         reviewWords.text = draft.review
@@ -55,7 +54,6 @@ extension OpenPullRequest {
     }
 
     func draftChanged() {
-        guard let source = pulls?.source else { return }
         PullRequestDraftStore.keep(number, of: source) { [self] in
             PullRequestDraft(comment: comment.text, replies: replies.mapValues(\.text), edits: edits.mapValues(\.text), lines: lineDrafts.map { line in
                 var line = line
@@ -116,7 +114,7 @@ extension OpenPullRequest {
         // It goes on when the page is left: what was sent is sent.
         Task {
             let result: Result<Answer, any Error>
-            do { result = .success(try await pulls.ask(as: login, request)) } catch { result = .failure(error) }
+            do { result = .success(try await pulls.ask(about: source, as: login, request)) } catch { result = .failure(error) }
             changesUnderWay -= 1
             changeCount += 1
             switch result {
@@ -150,7 +148,7 @@ extension OpenPullRequest {
 
     private func report(_ error: any Error, _ what: String) {
         guard let problem = error as? HostingProblem else { return }
-        let usesBrowser = pulls?.source.map(GitHubAccess.accounts(for:))?.first { $0.login == login }?.usesBrowser == true
+        let usesBrowser = GitHubAccess.accounts(for: source).first { $0.login == login }?.usesBrowser == true
         let why: String
         switch problem {
         case .unreachable, .signInTurnedDown, .limit:
@@ -181,9 +179,9 @@ extension OpenPullRequest {
         pulls?.repository?.alert = RepositoryAlert(title: "Couldn’t \(what)", message: why)
     }
 
-    /// The page as it is now, for the next time it opens.
+    /// The page as it is now, for the next time it opens. (What an account saw goes from the disk when it signs out.)
     private func keepOnDisk() {
-        guard let details, let readAt, let login, let source = pulls?.source else { return }
+        guard let details, let readAt, let login, GitHubAccess.accounts(for: source).contains(where: { $0.login == login }) else { return }
         PullRequestStore.store(details, readAt: readAt, for: source, login: login)
     }
 
@@ -556,9 +554,9 @@ extension OpenPullRequest {
     func findPeople(matching text: String = "") {
         guard let pulls, let repository = details?.repository, canSend else { return }
         peopleTask?.cancel()
-        peopleTask = Task { [weak self, login] in
+        peopleTask = Task { [weak self, login, source] in
             if !text.isEmpty { try? await Task.sleep(for: .seconds(0.3)) }
-            guard !Task.isCancelled, let found = try? await pulls.ask(as: login, { try await $0.reviewers(in: repository, matching: text) }), !Task.isCancelled else { return }
+            guard !Task.isCancelled, let found = try? await pulls.ask(about: source, as: login, { try await $0.reviewers(in: repository, matching: text) }), !Task.isCancelled else { return }
             guard let self else { return }
             // What a name found joins what's known.
             let known = people ?? []
