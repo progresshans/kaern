@@ -28,6 +28,13 @@ extension GitRepository {
         }
     }
 
+    /// Where the lines of files went from one commit to another. A file that isn't in the answer is the same in both.
+    public func lineMoves(in paths: [String], from old: String, to new: String) async throws -> [String: LineMoves] {
+        guard !paths.isEmpty, old != new else { return [:] }
+        // (Without looking for renamed files: a line in one of those counts as gone.)
+        let output = try await git(["diff", "--no-ext-diff", "--no-renames", "-U0", old, new, "--"] + paths.map { ":(literal)" + $0 })
+        return Dictionary(DiffParser.parse(output.stdout).map { ($0.path, LineMoves($0)) }, uniquingKeysWith: { first, _ in first })
+    }
 }
 
 // MARK: - Branches of pull requests

@@ -157,6 +157,8 @@ class GitHub:
             return 200, {}, {'data': {'viewer': viewer, 'repository': {'nameWithOwner': asked, 'viewerPermission': 'WRITE', 'pullRequest': None}}, 'errors': [
                 {'type': 'NOT_FOUND', 'path': ['repository', 'pullRequest'], 'message': 'Could not resolve to a PullRequest with the number of %d.' % variables['number']}]}
         page, after = self.page(p['number']), int(variables.get('after') or 0)
+        if name == 'PullRequestCommits':
+            return 200, {}, {'data': {'repository': {'pullRequest': {'baseRefOid': page['base'] or '%040x' % 1, 'headRefOid': self._row(p)['headRefOid']}}}}
         def part(items, size, make):
             return {'totalCount': len(items), 'pageInfo': {'hasNextPage': after + size < len(items), 'endCursor': str(after + size)},
                     'nodes': [make(i) for i in items[after:after + size]]}

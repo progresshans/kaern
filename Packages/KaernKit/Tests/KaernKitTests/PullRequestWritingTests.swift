@@ -105,6 +105,25 @@ struct PullRequestWritingTests {
         withExtendedLifetime(github) {}
     }
 
+    @Test func saysWhenACommentWentNowhere() async throws {
+        let (github, client, _) = Self.answering { _ in #"{"thread": null}"# }
+        await #expect(throws: HostingProblem.failed("GitHub didn’t take it. Its lines may not be in the changes anymore.")) {
+            try await client.addThread(NewReviewThread(path: "A.swift", line: 900, text: "x"), to: "PRR_9")
+        }
+        withExtendedLifetime(github) {}
+    }
+
+    @Test func asksForTheCommitsThereAreNow() async throws {
+        let github = GitHubStandIn { name, variables in
+            #expect(name == "PullRequestCommits" && variables["number"] as? Int == 15)
+            return .init(body: #"{"data": {"repository": {"pullRequest": {"baseRefOid": "b0", "headRefOid": "c2"}}}}"#)
+        }
+        let now = try await github.client().pullRequestCommits(of: "progresshans/powerlens", number: 15)
+        #expect(now == (base: "b0", head: "c2"))
+        let none = GitHubStandIn { _, _ in .init(body: #"{"data": {"repository": {"pullRequest": null}}, "errors": [{"type": "NOT_FOUND", "message": "No"}]}"#) }
+        await #expect(throws: HostingProblem.notFound) { try await none.client().pullRequestCommits(of: "progresshans/powerlens", number: 15) }
+    }
+
     @Test func leavesNoReviewBehindWhenItFails() async throws {
         let sent = Sent()
         let github = GitHubStandIn { name, variables in

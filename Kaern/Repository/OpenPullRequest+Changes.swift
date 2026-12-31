@@ -219,9 +219,17 @@ extension OpenPullRequest {
                     let diffs = try await git.diffs(from: from, to: to, ignoringWhitespace: ignoresWhitespace, contextLines: context)
                     return PullRequestChanges(key: key, base: from ?? "", head: to, files: diffs.map { ReviewFile(committed: $0, from: from, to: to) })
                 }
+                // Comments on lines that aren't sent go along with their lines. (Again when one was begun or changed meanwhile.)
+                var drafts: [PullRequestDraft.OnLines], moved: [UUID: PullRequestDraft.OnLines] = [:]
+                repeat {
+                    drafts = commit == nil ? self?.lineDrafts ?? [] : []
+                    moved = await Self.moved(drafts, to: made, base: base, in: git)
+                } while commit == nil && !Task.isCancelled && self.map { $0.lineDrafts != drafts } == true
                 guard let self, !Task.isCancelled else { return }
                 changes = made
                 changesStage = .ready
+                if !moved.isEmpty { lineDrafts = lineDrafts.map { moved[$0.id] ?? $0 } }
+                updateLinePlaces()
                 // Its commits are here now.
                 findConflicts()
             } catch {
@@ -232,6 +240,37 @@ extension OpenPullRequest {
             self?.loadingChanges = nil
             self?.updateFiles()
         }
+    }
+
+    /// Where comments on lines of an earlier commit are in the changes now, by their drafts. One whose lines changed since, or
+    /// aren't in the changes anymore, isn't in the answer: it stays with its commit.
+    private static func moved(_ drafts: [PullRequestDraft.OnLines], to made: PullRequestChanges, base: String, in git: GitRepository) async -> [UUID: PullRequestDraft.OnLines] {
+        var moved: [UUID: PullRequestDraft.OnLines] = [:]
+        for (commit, drafts) in Dictionary(grouping: drafts.filter { $0.line != nil && $0.commit != made.head }, by: \.commit) {
+            let files = Dictionary(made.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+            // The old side's lines are counted where the branch left its base, in a file that may have had another name.
+            func name(_ draft: PullRequestDraft.OnLines) -> String { draft.side == .old ? files[draft.path]?.sides.oldPath ?? draft.path : draft.path }
+            let paths = Array(Set(drafts.map(name)))
+            let moves = await GitCommandTrigger.$current.withValue(.background("Pull requests")) { () async -> (old: [String: LineMoves], new: [String: LineMoves])? in
+                let from = await git.mergeBase(base, commit) ?? base
+                guard let new = try? await git.lineMoves(in: paths, from: commit, to: made.head),
+                      let old = try? await git.lineMoves(in: paths, from: from, to: made.base) else { return nil }
+                return (old, new)
+            }
+            guard let moves else { continue }
+            for draft in drafts {
+                guard let last = draft.line, let file = files[draft.path],
+                      let lines = ((draft.side == .old ? moves.old : moves.new)[name(draft)] ?? LineMoves()).lines(min(draft.firstLine ?? last, last) ... last),
+                      file.takes(lines, draft.side) else { continue }
+                var there = draft
+                there.line = lines.upperBound
+                there.firstLine = draft.firstLine.map { _ in lines.lowerBound }
+                there.begunAt = draft.begunAt.map { $0 == last ? lines.upperBound : lines.lowerBound }
+                there.commit = made.head
+                moved[draft.id] = there
+            }
+        }
+        return moved
     }
 
     private func reason(_ error: any Error) -> String {

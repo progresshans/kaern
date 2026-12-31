@@ -241,6 +241,9 @@ extension PullRequestDraft.OnLines {
     }
 
     var isRange: Bool { line.map { last in firstLine.map { $0 < last } ?? false } ?? false }
+
+    /// The same, with the commit when its lines aren't the ones that show: "line 31 of 1a2b3c4".
+    func title(on page: OpenPullRequest) -> String { page.isBehind(self) ? "\(title) of \(commit.prefix(7))" : title }
 }
 
 /// `.thr.lcmp`: the box under the lines it's about.
@@ -251,13 +254,15 @@ private struct LineComposer: View {
 
     var body: some View {
         let id = line.id, box = OpenPullRequest.Box.lines(id)
-        let hasReview = page.details?.pendingReview != nil, canReview = page.isOpen
+        let hasReview = page.details?.pendingReview != nil, canReview = page.isOpen, title = line.title(on: page)
         let isStuck = written.isBlank || !page.canSend || page.isSending(box)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: z(8)) {
-                Text("Comment on " + line.title).fontWeight(.semibold).foregroundStyle(K.label)
+                Text("Comment on " + title).fontWeight(.semibold).foregroundStyle(K.label)
                 Spacer(minLength: 0)
-                if line.line != nil {
+                if page.isBehind(line) {
+                    Text(hasReview ? "Changed since, so this goes on the file" : canReview ? "Changed since: in a review this goes on the file" : "Changed since").font(.system(size: z(11.5)))
+                } else if line.line != nil {
                     Text(line.isRange ? "⇧-click a + to change the range" : "⇧-click another + to add lines").font(.system(size: z(11.5)))
                 }
             }
@@ -293,7 +298,7 @@ private struct LineComposer: View {
         .clipShape(RoundedRectangle(cornerRadius: z(8), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: z(8), style: .continuous).strokeBorder(K.sepStrong, lineWidth: 1))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Comment on " + line.title)
+        .accessibilityLabel("Comment on " + title)
     }
 }
 
@@ -332,7 +337,7 @@ struct LineDraftRow: View {
 
     private var place: String {
         guard line.line != nil else { return "On this file" }
-        let title = line.title.prefix(1).uppercased() + line.title.dropFirst()
-        return line.commit == page.details?.pull.headCommit ? title : "\(title) on \(line.commit.prefix(7))"
+        let title = line.title(on: page)
+        return title.prefix(1).uppercased() + title.dropFirst()
     }
 }

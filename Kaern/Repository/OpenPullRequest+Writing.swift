@@ -86,10 +86,16 @@ extension OpenPullRequest {
 
     private func written(_ text: String) -> WrittenText { WrittenText(text) { [weak self] in self?.draftChanged() } }
 
+    /// The commit the lines that show are counted in. (The changes of a newer one may still be on their way.)
+    private var shownCommit: String? { commit == nil ? changes?.head ?? details?.pull.headCommit : details?.pull.headCommit }
+
+    /// It's about lines of an earlier commit that changed since, or aren't in the changes anymore. (The others go along with new
+    /// commits.) GitHub takes a comment on those as a single one only: in a review it goes on the file.
+    func isBehind(_ draft: PullRequestDraft.OnLines) -> Bool { draft.line != nil && draft.commit != shownCommit }
+
     func updateLinePlaces() {
-        let head = details?.pull.headCommit
         let places = Dictionary(grouping: lineDrafts, by: \.path).mapValues { drafts in
-            drafts.map { LinePlace(id: $0.id, side: $0.side, line: $0.commit == head ? $0.line : nil, firstLine: $0.firstLine, isOpen: $0.id == composing) }
+            drafts.map { LinePlace(id: $0.id, side: $0.side, line: isBehind($0) ? nil : $0.line, firstLine: $0.firstLine, isOpen: $0.id == composing) }
         }
         if places != linePlaces { linePlaces = places }
     }
@@ -423,7 +429,7 @@ extension OpenPullRequest {
     /// Opens the box under a line, or at the top of a file (`line` nil). `extending` (⇧): the open one takes the lines up to
     /// this one, when they're in the same piece of the changes.
     func write(on path: String, side: ReviewThread.Side = .new, line: Int?, extending: Bool = false) {
-        guard canCommentOnLines, let head = details?.pull.headCommit else { return }
+        guard canCommentOnLines, let head = shownCommit else { return }
         if extending, let line, let at = lineDrafts.firstIndex(where: { $0.id == composing }), lineDrafts[at].path == path, lineDrafts[at].side == side,
            lineDrafts[at].commit == head, let from = lineDrafts[at].begunAt, isOnePiece(path, side, min(from, line) ... max(from, line)) {
             var changed = lineDrafts[at]
@@ -435,7 +441,7 @@ extension OpenPullRequest {
         }
         leaveLines()
         // One that was begun there goes on.
-        if let there = lineDrafts.first(where: { $0.path == path && $0.side == side && $0.line == line && $0.commit == head }) {
+        if let there = lineDrafts.first(where: { $0.path == path && $0.side == side && $0.line == line && !isBehind($0) }) {
             composing = there.id
         } else {
             composing = begin(PullRequestDraft.OnLines(path: path, side: side, line: line, begunAt: line, commit: head), text: "")
@@ -487,12 +493,26 @@ extension OpenPullRequest {
 
     /// Sends a comment on lines: right away, or with the review it begins or belongs to.
     func post(_ id: UUID, inReview: Bool) {
-        guard let written = lineDrafts.first(where: { $0.id == id }), let text = lineTexts[id]?.text.asSent, !text.isBlank, let pull = details?.description.id else { return }
+        guard let draft = lineDrafts.first(where: { $0.id == id }), let text = lineTexts[id]?.text.asSent, !text.isBlank, let pull = details?.description.id else { return }
         let review = details?.pendingReview?.id
-        let thread = NewReviewThread(path: written.path, line: written.line, firstLine: written.firstLine, side: written.side, text: text)
-        send(Self.key(.lines(id)), "post the comment", text: text, rereads: false) { client -> ReviewThread? in
+        send(Self.key(.lines(id)), "post the comment", text: text, rereads: false) { [self] client -> ReviewThread? in
+            // In a review GitHub counts lines in the last commit. One that isn't here yet comes in first: its changes say where the
+            // lines are now, and whether they're still the same.
+            if review != nil, draft.line != nil {
+                let now = try await client.pullRequestCommits(of: source.fullName, number: number)
+                if now.head != details?.pull.headCommit {
+                    change {
+                        $0.baseCommit = now.base
+                        $0.pull.headCommit = now.head
+                    }
+                }
+            }
+            if loadingChanges != nil { await changesTask?.value }
+            let written = lineDrafts.first { $0.id == id } ?? draft, head = details?.pull.headCommit ?? draft.commit
+            let isOnFile = written.line == nil || (written.commit != head && (inReview || review != nil))
+            let thread = NewReviewThread(path: written.path, line: isOnFile ? nil : written.line, firstLine: isOnFile ? nil : written.firstLine, side: written.side, text: text)
             if let review { return try await client.addThread(thread, to: review) }
-            try await client.beginThread(thread, on: pull, commit: written.commit, isPending: inReview)
+            try await client.beginThread(thread, on: pull, commit: isOnFile ? head : written.commit, isPending: inReview)
             return nil
         } done: { [self] begun in
             if let begun {
@@ -502,8 +522,10 @@ extension OpenPullRequest {
                 // GitHub doesn't say what it made of it: the box stays until the page has it.
                 await reread()
             }
+            let written = lineDrafts.first { $0.id == id } ?? draft, isBehind = written.line != nil && written.commit != details?.pull.headCommit
             dropLines(id)
-            toast(inReview || review != nil ? "Added to your review · send it with Review" : "Commented on " + written.place)
+            toast(!inReview && review == nil ? "Commented on " + written.place : isBehind ? "Added to your review, on the file: its lines changed since"
+                : "Added to your review · send it with Review")
         }
     }
 

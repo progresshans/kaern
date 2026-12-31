@@ -70,6 +70,23 @@ extension GitHubClient {
      BASE_REF_CHANGED_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT]
     """
 
+    /// The commits a pull request goes from and to right now: a small question, for when a newer one would matter.
+    public func pullRequestCommits(of repository: String, number: Int) async throws -> (base: String, head: String) {
+        struct Reply: Decodable {
+            struct Repository: Decodable { var pullRequest: PullRequest? }
+            struct PullRequest: Decodable { var baseRefOid, headRefOid: String }
+            var repository: Repository?
+        }
+        guard let (owner, name) = Self.split(repository) else { throw HostingProblem.notFound }
+        let answer = try await graphQL("""
+        query PullRequestCommits($owner: String!, $name: String!, $number: Int!) {
+          repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefOid headRefOid } }
+        }
+        """, variables: ["owner": owner, "name": name, "number": number], as: Reply.self)
+        guard let pull = answer.data.repository?.pullRequest else { throw answer.problem }
+        return (pull.baseRefOid, pull.headRefOid)
+    }
+
     /// A pull request of `repository` ("owner/name") with its conversation, files and checks. Long ones have more to read
     /// after this (``PullRequestDetails/isPartial``).
     public func pullRequestDetails(of repository: String, number: Int) async throws -> PullRequestDetails {

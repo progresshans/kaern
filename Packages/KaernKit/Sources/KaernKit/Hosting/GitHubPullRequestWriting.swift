@@ -146,13 +146,17 @@ extension GitHubClient {
         try await change("addPullRequestReview", ["pullRequestId": pullRequest, "commitOID": commit], "pullRequestReview { id }", as: ReviewPayload.self).pullRequestReview.id
     }
 
-    /// Adds a comment to the review you haven't submitted.
+    /// Adds a comment to the review you haven't submitted. GitHub counts its lines in the pull request's last commit, whatever the
+    /// review was begun on (``pullRequestCommits(of:number:)`` says which that is).
     public func addThread(_ thread: NewReviewThread, to review: String) async throws -> ReviewThread {
-        struct Payload: Decodable { var thread: GraphQLThread }
+        struct Payload: Decodable { var thread: GraphQLThread? }
         var input = thread.input
         input["pullRequestReviewId"] = review
         if thread.line == nil { input["subjectType"] = "FILE" }
-        return try await change("addPullRequestReviewThread", input, "thread { ...Thread }", fragments: Self.threadFields, as: Payload.self).thread.thread
+        let begun = try await change("addPullRequestReviewThread", input, "thread { ...Thread }", fragments: Self.threadFields, as: Payload.self).thread
+        // (For lines that aren't in its diff it may answer with nothing, and no error.)
+        guard let begun else { throw HostingProblem.failed("GitHub didn’t take it. Its lines may not be in the changes anymore.") }
+        return begun.thread
     }
 
     /// Submits a review: the one that was begun, with its comments, or one of only these words. The event it is in the

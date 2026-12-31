@@ -49,7 +49,7 @@ final class WrittenText {
 /// when Kaern quits or GitHub can't be reached. Nothing of it is ever sent by itself.
 struct PullRequestDraft: Codable {
     /// A comment on lines of the changes, or on a file.
-    struct OnLines: Codable, Identifiable {
+    struct OnLines: Codable, Equatable, Identifiable {
         var id = UUID()
         var path: String
         var side: ReviewThread.Side
