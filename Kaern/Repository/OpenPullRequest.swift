@@ -244,6 +244,11 @@ final class OpenPullRequest {
         return row.updated > details.pull.updated || row.headCommit != details.pull.headCommit
     }
 
+    /// Someone signed in or out. What GitHub turned down may go through now, also on a page that isn't open just then.
+    func accountsChanged() {
+        if problem == .signInTurnedDown { problem = nil }
+    }
+
     /// The repository closes, or its account signed out.
     func close() {
         isClosed = true

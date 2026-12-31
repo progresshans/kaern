@@ -186,6 +186,19 @@ try:
     k('pulls', 'choose', REPOSITORY)
     d = settle(lambda d: pulls(d)['source'] == REPOSITORY and pulls(d)['sidebar'] == [15, 14, 13, 11])
 
+    # --- A sign-in that ends while something is sent: the page says so, and goes on once you've signed in again.
+    open_page(15)
+    hub.troubles['AddComment'] = 401, {}, {'message': 'Bad credentials'}
+    k('pulls', 'comment', 'Hello'); k('pulls', 'post')
+    d = settle(lambda d: shown(d)['problem'] == 'signInTurnedDown', label='turned down')
+    assert problem(d) == '' and shown(d)['writing']['note'] == 'Stays as a draft until you sign in again', (problem(d), shown(d)['writing']['note'])
+    hub.troubles = {}
+    k('pulls', 'signIn'); until(lambda d: pulls(d)['sheet'], label='the sign-in sheet again')
+    k('pulls', 'token', 'ghp_check')
+    d = settle(lambda d: not pulls(d)['sheet'] and shown(d)['problem'] == '', label='signed in again')
+    k('pulls', 'post'); settle(lambda d: shown(d)['writing']['comment'] == '' and hub.count('AddComment') == 2, label='the comment sent')
+    k('pulls', 'list')
+
     # --- What the account may not open (anymore) goes, from the screen and the disk.
     for name, answer, kind in (('permission', github.NO_PERMISSION, 'noPermission'), ('signon', github.SIGN_ON, 'singleSignOn')):
         hub.trouble = answer
@@ -201,7 +214,7 @@ try:
     d = settle(lambda d: pulls(d)['stage'] == 'ready', label='permission given')
 
     # --- Signing out takes everything that account could see.
-    until(lambda d: len(kept()) == 2, label='both lists on disk')
+    until(lambda d: len(kept()) >= 2, label='what was read, on disk')
     k('pulls', 'signOut', 'progresshans')
     d = settle(lambda d: pulls(d)['stage'] == 'signedOut', label='signed out')
     until(lambda d: kept() == [], label='nothing left on disk')

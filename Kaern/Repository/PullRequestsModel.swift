@@ -159,7 +159,9 @@ final class PullRequestsModel {
     /// An account signed in or out, or signed in again with another token.
     func accountsChanged() {
         updateSource()
-        if problem != nil, repository?.isVisible == true { refresh() }
+        let isStuck = problem != nil || shownPage?.problem != nil
+        for page in opened { page.accountsChanged() }
+        if isStuck, repository?.isVisible == true { refresh() }
     }
 
     /// Shows another of the remotes' repositories, and keeps the choice for this folder.
