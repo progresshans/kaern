@@ -211,19 +211,20 @@ try:
     k('pulls', 'post'); settle(lambda d: shown(d)['writing']['comment'] == '' and hub.count('AddComment') == 2, label='the comment sent')
     k('pulls', 'list')
 
-    # --- What the account may not open (anymore) goes, from the screen and the disk.
+    # --- What the account may not open (anymore) goes, from the screen, the branches and the disk.
+    d = settle(lambda d: pulls(d)['byBranch'].get('feature/restore-automatic-alpha', '').startswith('13 '), label='a branch with its pull request')
     for name, answer, kind in (('permission', github.NO_PERMISSION, 'noPermission'), ('signon', github.SIGN_ON, 'singleSignOn')):
         hub.trouble = answer
         k('pulls', 'refresh')
         d = settle(lambda d: problem(d) == kind, label=kind)
         print(kind + ':', notice(d)['title'], notice(d)['actions'])
-        assert pulls(d)['stage'].startswith('refused') and pulls(d)['rows'] == [] and pulls(d)['counts']['all'] == -1
+        assert pulls(d)['stage'].startswith('refused') and pulls(d)['rows'] == [] and pulls(d)['counts']['all'] == -1 and pulls(d)['byBranch'] == {}, pulls(d)['byBranch']
         snap('pullstate-' + name, mode)
     until(lambda d: 'github.com/progresshans/progresshans/powerlens.json' not in kept(), label='the list gone from the disk')
     # Set right on GitHub meanwhile: coming back to Kaern looks again.
     hub.trouble = None
     k('pulls', 'front')
-    d = settle(lambda d: pulls(d)['stage'] == 'ready', label='permission given')
+    d = settle(lambda d: pulls(d)['stage'] == 'ready' and 'feature/restore-automatic-alpha' in pulls(d)['byBranch'], label='permission given')
 
     # --- Signing out takes everything that account could see.
     until(lambda d: len(kept()) >= 3 and all(any(f.startswith(host + '/') for f in kept()) for host in ('github.com', 'github.example.com')), label='what was read, on disk')

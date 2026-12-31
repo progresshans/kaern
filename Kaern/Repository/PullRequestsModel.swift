@@ -362,6 +362,10 @@ final class PullRequestsModel {
                 list = nil
                 readAt = nil
                 closed = nil
+                found = []
+                askedAbout = []
+                byBranch = [:]
+                byRemoteBranch = [:]
                 if let login { PullRequestStore.remove(source, login: login) }
             }
             if case .limit(let until) = problem { goOn(at: until) }
