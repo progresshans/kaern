@@ -114,7 +114,7 @@ struct PullRequestPageView: View {
             ], selection: $page.side, label: "What of the pull request shows")
             if look.title, let pull = page.pull {
                 HStack(alignment: .firstTextBaseline, spacing: z(6)) {
-                    Text("#\(pull.number)").font(.system(size: z(12), design: .monospaced)).foregroundStyle(K.label2).fixedSize()
+                    Text(verbatim: "#\(pull.number)").font(.system(size: z(12), design: .monospaced)).foregroundStyle(K.label2).fixedSize()
                     Text(pull.title).font(.system(size: z(12.5), weight: .semibold)).lineLimit(1).truncationMode(.tail)
                 }
                 // It's cut before it goes.

@@ -11,7 +11,7 @@ struct ReviewPopover: View {
     var body: some View {
         let pending = page.pendingComments, decision = page.reviewDecision
         VStack(alignment: .leading, spacing: z(10)) {
-            Text("Review #\(page.number)").font(KFont.weighted(13, 0.35))
+            Text(verbatim: "Review #\(page.number)").font(KFont.weighted(13, 0.35))
             ComposerField(page: page, box: .review, written: page.reviewWords, placeholder: decision == .requestChanges ? "What should change?" : "Leave a comment",
                           minHeight: 76, maxHeight: 220, send: page.submitReview, leave: { page.isReviewing = false })
             VStack(alignment: .leading, spacing: z(2)) {

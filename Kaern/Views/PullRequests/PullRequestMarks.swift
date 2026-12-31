@@ -35,8 +35,8 @@ struct BranchPullRequestIcon: View {
                 }
             }
             .popover(isPresented: Binding(get: { isShown }, set: { isResting = $0 }), arrowEdge: .bottom) { PullRequestCard(pull: pull) }
-            .help(showsCard ? "" : "Pull request #\(pull.number) · \(pull.line)")
-            .accessibilityLabel("Pull request #\(pull.number), \(pull.line)")
+            .help(showsCard ? "" : pull.spoken)
+            .accessibilityLabel(pull.spoken)
             .accessibilityAddTraits(.isButton)
             .debugFrame((showsCard ? "labelPull " : "rowPull ") + "\(pull.number)")
     }
@@ -152,8 +152,8 @@ struct PullRequestToolbarButton: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .toolbarTooltip(name: "Pull request #\(pull.number) · \(pull.line)", shortcut: nil, hovering: $hovering)
-        .accessibilityLabel("Pull request #\(pull.number), \(pull.line)")
+        .toolbarTooltip(name: pull.spoken, shortcut: nil, hovering: $hovering)
+        .accessibilityLabel(pull.spoken)
         .popover(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } }), arrowEdge: .bottom) {
             if let page { PullRequestToolbarPopover(repository: repository, page: page, row: pull) { self.page = nil } }
         }

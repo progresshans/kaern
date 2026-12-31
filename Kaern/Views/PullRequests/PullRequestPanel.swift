@@ -60,7 +60,7 @@ struct PullRequestPanel: View {
             HStack(spacing: z(6)) {
                 WordChip(text: pull.state == .merged ? "Merged" : pull.state == .closed ? "Closed" : pull.isDraft ? "Draft" : "Open",
                          look: pull.state == .merged ? .merged : pull.state == .closed ? .closed : pull.isDraft ? .draft : .open)
-                Text("#\(pull.number)").font(KFont.hash)
+                Text(verbatim: "#\(pull.number)").font(KFont.hash)
                 Text("· " + pull.authorTitle).lineLimit(1).truncationMode(.tail)
             }
             .font(.system(size: z(11.5)))

@@ -377,7 +377,7 @@ private struct PullRequestRow: View {
                     }
                 }
                 HStack(spacing: z(5)) {
-                    Text("#\(pull.number) \(pull.timeline(now: now))").layoutPriority(1)
+                    Text(verbatim: "#\(pull.number) \(pull.timeline(now: now))").layoutPriority(1)
                     Text("·")
                     Text("\(pull.headLabel) → \(pull.baseBranch)").font(.system(size: z(11), design: .monospaced))
                 }

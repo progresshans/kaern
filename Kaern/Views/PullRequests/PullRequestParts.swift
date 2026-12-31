@@ -96,6 +96,10 @@ extension PullRequest {
         return review == .approved ? "Approved" : standing == .ready ? "Ready to merge" : "Waiting for reviews"
     }
 
+    /// "Pull request #15 · Checks running", for a tooltip and VoiceOver. (A text by itself: a number that SwiftUI puts into one of
+    /// its own gets a comma from 1,000 on. That's why the others say `verbatim`.)
+    var spoken: String { "Pull request #\(number) · \(line)" }
+
     var checksTitle: String {
         guard let checks else { return "unknown" }
         if checks.total == 0 { return "none" }

@@ -141,7 +141,7 @@ private struct ConversationLines: View {
             if shown.hidden > 0 { MoreLines(count: shown.hidden) { asked += Self.part } }
             ForEach(shown.last) { entry in line(entry, now: now, isFirst: false, isLast: entry.id == entries.last?.id && !details.hasMoreConversation) }
             if entries.isEmpty, page.filter != .all {
-                Text(page.filter == .unresolved ? "No unresolved conversations on #\(page.number)." : "You haven’t commented on #\(page.number) yet.")
+                Text(verbatim: page.filter == .unresolved ? "No unresolved conversations on #\(page.number)." : "You haven’t commented on #\(page.number) yet.")
                     .font(.system(size: z(12.5)))
                     .foregroundStyle(K.label2)
                     .frame(maxWidth: .infinity)
