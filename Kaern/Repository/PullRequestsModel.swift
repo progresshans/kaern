@@ -564,7 +564,8 @@ final class PullRequestsModel {
     func refsChanged() {
         updateUnmerged()
         guard let repository, let git = repository.repository, source != nil else { return }
-        let branches = repository.refs.localBranches.map { "\($0.name) \($0.upstream ?? "")" }.joined(separator: "\n")
+        // (Of a branch that follows a pull request the refs say nothing: its remote may have another name since, for one.)
+        let branches = "\(git.configurationDate?.timeIntervalSince1970 ?? 0)\n" + repository.refs.localBranches.map { "\($0.name) \($0.upstream ?? "")" }.joined(separator: "\n")
         guard branches != followed else { return updateBranches() }
         followed = branches
         followingsTask?.cancel()

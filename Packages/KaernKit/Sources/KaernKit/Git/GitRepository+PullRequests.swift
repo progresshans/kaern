@@ -78,6 +78,12 @@ extension GitRepository {
         }
     }
 
+    /// When the repository's configuration was written last: what its branches follow may be something else since.
+    public var configurationDate: Date? {
+        let file = commonGitDirectory.appending(path: "config").path(percentEncoded: false)
+        return (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date
+    }
+
     /// `branch` follows a pull request of `remote` from now on: `git pull` on it brings the pull request's new commits. (As for a
     /// fork's: there's no branch of the remote to follow.)
     public func follow(pullRequest number: Int, of remote: String, on branch: String) async throws {

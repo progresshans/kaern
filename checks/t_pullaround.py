@@ -122,6 +122,11 @@ try:
     d = done('and again', lambda d: shown(d)['isCheckedOut'])
     assert git('config', 'branch.pr/15-shortfall-markers.merge') == 'refs/pull/15/head' and git('status', '--porcelain') == ''
 
+    # What it follows is in the configuration only: the refs are the same when that changes (a remote that gets another name).
+    for number, stands in ((14, '14 '), (15, '15 ')):
+        git('config', 'branch.pr/15-shortfall-markers.merge', 'refs/pull/%d/head' % number)
+        settle(lambda d: pulls(d)['byBranch'].get('pr/15-shortfall-markers', '').startswith(stands), label='it follows #%d' % number)
+
     # --- The pull request got a commit: Pull brings it, though there's no branch of a remote.
     b = Branch(made['head'])
     more = b.commit('test: one more case', {RECOVERY: RECOVERY_NEW + '// more\n'}, minutes=5)
