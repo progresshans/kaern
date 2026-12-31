@@ -520,7 +520,10 @@ public struct PullRequestDetails: Sendable, Hashable, Codable {
 
     /// Every comment of the review you haven't submitted is here. (While a long conversation is read, some may still come: one of
     /// its threads, or an answer far down in one.)
-    public var isReviewComplete: Bool { pendingReview == nil || (rest.threads == nil && !threads.contains { $0.next != nil }) }
+    public var isReviewComplete: Bool {
+        guard pendingReview != nil else { return !threads.contains { $0.comments.contains(where: \.isPending) } }
+        return rest.threads == nil && threads.allSatisfy { $0.next == nil && $0.commentCount == $0.comments.count }
+    }
 
     /// Its commits, the first one first.
     public var commits: [HostingCommit] {

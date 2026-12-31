@@ -23,11 +23,16 @@ private final class Sent: @unchecked Sendable {
 
 @Suite("Writing on a pull request", .hangGuard)
 struct PullRequestWritingTests {
+    private static func pending(body: String = "", comments: [String] = [], head: String = "abc", id: String = "PRR_9") -> String {
+        #"{"id": "\#(id)", "body": "\#(body)", "state": "PENDING", "pullRequest": {"id": "PR_15", "headRefOid": "\#(head)"}, "comments": \#(Piece.page(comments))}"#
+    }
+
     /// A client whose every change gets `answer` for its payload.
     private static func answering(_ answer: @escaping @Sendable (String) -> String) -> (GitHubStandIn, GitHubClient, Sent) {
         let sent = Sent()
         let github = GitHubStandIn { name, variables in
             sent.add(name, variables)
+            if name == "VerifyPendingReview" { return .init(body: #"{"data":{"node":\#(answer(name))}}"#) }
             return .init(body: #"{"data": {"done": \#(answer(name))}}"#)
         }
         return (github, github.client(), sent)
@@ -94,14 +99,15 @@ struct PullRequestWritingTests {
 
     @Test func beginsAConversationOnAFile() async throws {
         let (github, client, sent) = Self.answering { name in
-            name == "AddPullRequestReviewThread" ? #"{"thread": \#(Piece.thread("PRRT_9", review: "PRR_9", subject: "FILE"))}"#
+            if name == "VerifyPendingReview" { return Self.pending(comments: [#"{"id":"PRRT_9-0","body":"All of it"}"#]) }
+            return name == "AddPullRequestReviewThread" ? #"{"thread": \#(Piece.thread("PRRT_9", review: "PRR_9", subject: "FILE"))}"#
                 : #"{"pullRequestReview": {"id": "PRR_9", "state": "COMMENTED", \#(Piece.text("PRR_9", ""))}}"#
         }
         try await client.beginThread(NewReviewThread(path: "A.swift", line: nil, text: "All of it"), on: "PR_15", commit: "abc", isPending: false)
-        #expect(sent.names == ["AddPullRequestReview", "AddPullRequestReviewThread", "SubmitPullRequestReview"])
+        #expect(sent.names == ["AddPullRequestReview", "AddPullRequestReviewThread", "VerifyPendingReview", "SubmitPullRequestReview"])
         #expect(sent.input(1) == "body=All of it path=A.swift pullRequestReviewId=PRR_9 subjectType=FILE")
         try await client.beginThread(NewReviewThread(path: "A.swift", line: nil, text: "All of it"), on: "PR_15", commit: "abc", isPending: true)
-        #expect(sent.names.count == 5, "a review that only begins isn't submitted")
+        #expect(sent.names.count == 6, "a review that only begins isn't submitted")
         withExtendedLifetime(github) {}
     }
 
@@ -128,6 +134,7 @@ struct PullRequestWritingTests {
         let sent = Sent()
         let github = GitHubStandIn { name, variables in
             sent.add(name, variables)
+            if name == "VerifyPendingReview" { return .init(body: #"{"data":{"node":\#(Self.pending())}}"#) }
             return name == "AddPullRequestReviewThread"
                 ? .init(body: #"{"data": {"done": null}, "errors": [{"type": "UNPROCESSABLE", "message": "Path is not part of the diff"}]}"#)
                 : .init(body: #"{"data": {"done": {"pullRequestReview": {"id": "PRR_9"}}}}"#)
@@ -135,23 +142,82 @@ struct PullRequestWritingTests {
         await #expect(throws: HostingProblem.failed("Path is not part of the diff")) {
             try await github.client().beginThread(NewReviewThread(path: "A.swift", line: nil, text: "x"), on: "PR_15", commit: "abc", isPending: false)
         }
-        #expect(sent.names == ["AddPullRequestReview", "AddPullRequestReviewThread", "DeletePullRequestReview"])
+        #expect(sent.names == ["AddPullRequestReview", "AddPullRequestReviewThread", "VerifyPendingReview", "DeletePullRequestReview"])
     }
 
     @Test func submitsAReview() async throws {
-        let (github, client, sent) = Self.answering { _ in #"{"pullRequestReview": {"state": "APPROVED", "submittedAt": "2026-09-29T09:00:00Z", \#(Piece.text("PRR_9", by: "progresshans", "Good"))}}"# }
-        let begun = try #require(try await client.submitReview(.init(id: "PRR_9"), on: "PR_15", commit: "abc", .approve, text: "Good"))
+        let (github, client, sent) = Self.answering { name in
+            name == "VerifyPendingReview" ? Self.pending()
+                : #"{"pullRequestReview": {"state": "APPROVED", "submittedAt": "2026-09-29T09:00:00Z", \#(Piece.text("PRR_9", by: "progresshans", "Good"))}}"#
+        }
+        func snapshot(_ review: PullRequestDetails.PendingReview?) -> PullRequestDetails.ReviewSnapshot {
+            .init(pullRequest: "PR_15", head: "abc", pending: review, comments: [:])
+        }
+        let begun = try await client.submitReview(snapshot(.init(id: "PRR_9")), .approve, text: "Good")
         #expect(begun.date == ISO8601DateFormatter().date(from: "2026-09-29T09:00:00Z"))
         guard case .review(_, .approved) = begun.kind else { Issue.record("not an approval"); return }
-        _ = try await client.submitReview(nil, on: "PR_15", commit: "abc", .requestChanges, text: "")
-        #expect(sent.names == ["SubmitPullRequestReview", "AddPullRequestReview"])
-        #expect(sent.input(0) == "body=Good event=APPROVE pullRequestReviewId=PRR_9")
-        #expect(sent.input(1) == "commitOID=abc event=REQUEST_CHANGES pullRequestId=PR_15")
+        _ = try await client.submitReview(snapshot(nil), .requestChanges, text: "")
+        #expect(sent.names == ["VerifyPendingReview", "SubmitPullRequestReview", "AddPullRequestReview"])
+        #expect(sent.input(1) == "body=Good event=APPROVE pullRequestReviewId=PRR_9")
+        #expect(sent.input(2) == "commitOID=abc event=REQUEST_CHANGES pullRequestId=PR_15")
         // Without words: GitHub is told so only when the review has some there that were taken out.
-        _ = try await client.submitReview(.init(id: "PRR_9"), on: "PR_15", commit: "abc", .approve, text: "")
-        #expect(sent.input(2) == "event=APPROVE pullRequestReviewId=PRR_9")
-        _ = try await client.submitReview(.init(id: "PRR_9", text: "So far"), on: "PR_15", commit: "abc", .approve, text: "")
-        #expect(sent.input(3) == "body= event=APPROVE pullRequestReviewId=PRR_9")
+        _ = try await client.submitReview(snapshot(.init(id: "PRR_9")), .approve, text: "")
+        #expect(sent.input(4) == "event=APPROVE pullRequestReviewId=PRR_9")
+        let (other, editing, cleared) = Self.answering { name in
+            name == "VerifyPendingReview" ? Self.pending(body: "So far")
+                : #"{"pullRequestReview": {"state": "APPROVED", \#(Piece.text("PRR_9", ""))}}"#
+        }
+        _ = try await editing.submitReview(snapshot(.init(id: "PRR_9", text: "So far")), .approve, text: "")
+        #expect(cleared.input(1) == "body= event=APPROVE pullRequestReviewId=PRR_9")
+        withExtendedLifetime((github, other)) {}
+    }
+
+    @Test func verifiesEveryCommentAndTheReviewItselfBeforeEitherMutation() async throws {
+        let first = #"{"id":"C1","body":"One"}"#, second = #"{"id":"C2","body":"Two"}"#
+        let expected = PullRequestDetails.ReviewSnapshot(pullRequest: "PR_15", head: "abc", pending: .init(id: "PRR_9"),
+                                                        comments: ["C1": "One", "C2": "Two"])
+        let same = Self.pending(comments: [second, first])
+        for different in [Self.pending(comments: [first, first]), Self.pending(comments: [second]), same.replacing("Two", with: "Edited"),
+                          same.replacing("abc", with: "def"), same.replacing("PR_15", with: "PR_16"), same.replacing("PRR_9", with: "PRR_new"),
+                          same.replacing("PENDING", with: "COMMENTED"), Self.pending(body: "Changed", comments: [first, second]), "null"] {
+            let (github, client, sent) = Self.answering { _ in different }
+            let changed = ReviewCheckFailure(problem: .failed("The review changed on GitHub. Check its comments again"))
+            await #expect(throws: changed) { try await client.discardReview(expected) }
+            await #expect(throws: changed) { try await client.submitReview(expected, .approve, text: "Good") }
+            #expect(sent.names == ["VerifyPendingReview", "VerifyPendingReview"])
+            withExtendedLifetime(github) {}
+        }
+        // Reordering is harmless.
+        let (github, client, sent) = Self.answering { name in name == "VerifyPendingReview" ? same : #"{"clientMutationId":null}"# }
+        try await client.discardReview(expected)
+        #expect(sent.names == ["VerifyPendingReview", "DeletePullRequestReview"])
+        #expect(sent.input(0) == "review=PRR_9" && sent.input(1) == "pullRequestReviewId=PRR_9")
+        withExtendedLifetime(github) {}
+    }
+
+    @Test func aPartialVerificationIsNeverADiscard() async throws {
+        let expected = PullRequestDetails.ReviewSnapshot(pullRequest: "PR_15", head: "abc", pending: .init(id: "PRR_9"), comments: [:])
+        let sent = Sent()
+        let github = GitHubStandIn { name, variables in
+            sent.add(name, variables)
+            return .init(body: #"{"data":{"node":\#(Self.pending())},"errors":[{"message":"Incomplete","path":["node","comments"]}]}"#)
+        }
+        await #expect(throws: ReviewCheckFailure(problem: .failed("Incomplete"))) { try await github.client().discardReview(expected) }
+        #expect(sent.names == ["VerifyPendingReview"])
+    }
+
+    @Test func aTemporaryFileReviewNeverSubmitsOrDiscardsUnexpectedComments() async throws {
+        let (github, client, sent) = Self.answering { name in
+            switch name {
+            case "VerifyPendingReview": Self.pending(comments: [#"{"id":"web","body":"Someone else"}"#])
+            case "AddPullRequestReviewThread": #"{"thread": \#(Piece.thread("PRRT_9", review: "PRR_9", subject: "FILE"))}"#
+            default: #"{"pullRequestReview": {"id": "PRR_9"}}"#
+            }
+        }
+        await #expect(throws: ReviewCheckFailure.self) {
+            try await client.beginThread(.init(path: "A.swift", line: nil, text: "My note"), on: "PR_15", commit: "abc", isPending: false)
+        }
+        #expect(sent.names == ["AddPullRequestReview", "AddPullRequestReviewThread", "VerifyPendingReview"])
         withExtendedLifetime(github) {}
     }
 
@@ -291,6 +357,18 @@ struct PullRequestWritingTests {
         for comment in current { details.remove(comment.id) }
         details.setResolution(resolved, thread: "T1")
         #expect(!details.threads.contains { $0.id == "T1" })
+    }
+
+    @Test func anAmbiguousOrIncompleteReviewHasNoSnapshot() throws {
+        var details = Self.details()
+        let complete = try #require(details.reviewSnapshot)
+        #expect(complete.comments == ["C3": "C3"])
+        details.threads[1].commentCount += 1
+        #expect(!details.isReviewComplete && details.reviewSnapshot == nil)
+        details.threads[1].comments.append(details.threads[1].comments[0])
+        #expect(details.reviewSnapshot == nil)
+        details.pendingReview = nil
+        #expect(!details.isReviewComplete && details.reviewSnapshot == nil)
     }
 
     @Test func aReviewThatWentOut() {

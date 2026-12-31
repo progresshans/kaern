@@ -52,8 +52,8 @@ public enum HostingCommentPlace: Sendable, Hashable {
 
 // MARK: - Sending it
 
-/// What Kaern changes on a pull request. `pullRequest` is its identifier, ``PullRequestDetails/description``'s. Each of these
-/// throws a ``HostingProblem``, and GitHub's own words when it turns a change down ("Can not approve your own pull request").
+/// What Kaern changes on a pull request. `pullRequest` is the identifier of ``PullRequestDetails/description``.
+/// Mutations throw ``HostingProblem``. A ``ReviewCheckFailure`` means the corresponding write was never attempted.
 extension GitHubClient {
     private static let person = "fragment Person on Actor { login ... on User { name } }"
     private static var text: String { textFields() }
@@ -130,12 +130,22 @@ extension GitHubClient {
         guard thread.line != nil else {
             // A comment on a file only goes into a review that is there.
             let review = try await beginReview(on: pullRequest, commit: commit)
+            var comments: [String: String] = [:]
+            func expected() -> PullRequestDetails.ReviewSnapshot {
+                .init(pullRequest: pullRequest, head: commit, pending: .init(id: review), comments: comments)
+            }
             do {
-                _ = try await addThread(thread, to: review)
-                if !isPending { _ = try await submitReview(.init(id: review), on: pullRequest, commit: commit, .comment, text: "") }
+                let added = try await addThread(thread, to: review)
+                guard !isPending else { return }
+                guard let comment = added.comments.first else { throw HostingProblem.unreadable }
+                comments[comment.id] = thread.text
+                _ = try await submitReview(expected(), .comment, text: "")
+            } catch let failure as ReviewCheckFailure {
+                // In particular, don't discard a review someone just added to.
+                throw failure
             } catch {
-                // Nothing stays behind that would be in the way of the next review.
-                try? await discardReview(review)
+                // Clean up only if the temporary review still holds exactly what we put there.
+                try? await discardReview(expected())
                 throw error
             }
             return
@@ -167,9 +177,10 @@ extension GitHubClient {
         return begun.thread
     }
 
-    /// Submits a review: the one that was begun, with its comments, or one of only these words. The event it is in the
-    /// conversation.
-    public func submitReview(_ review: PullRequestDetails.PendingReview?, on pullRequest: String, commit: String, _ decision: ReviewDecision, text: String) async throws -> TimelineEvent? {
+    /// Submits what was shown, with a new summary. A failed check never issues the mutation.
+    public func submitReview(_ displayed: PullRequestDetails.ReviewSnapshot, _ decision: ReviewDecision, text: String) async throws -> TimelineEvent {
+        try await verifyPendingReview(displayed)
+        let review = displayed.pending
         struct Payload: Decodable { var pullRequestReview: GraphQLText }
         var input: [String: Any] = ["event": decision.rawValue]
         // (Words the review has on GitHub go out with it unless it's told that there are none.)
@@ -179,8 +190,8 @@ extension GitHubClient {
             input["pullRequestReviewId"] = review.id
             sent = try await change("submitPullRequestReview", input, "pullRequestReview { state submittedAt \(Self.text) }", as: Payload.self)
         } else {
-            input["pullRequestId"] = pullRequest
-            input["commitOID"] = commit
+            input["pullRequestId"] = displayed.pullRequest
+            input["commitOID"] = displayed.head
             sent = try await change("addPullRequestReview", input, "pullRequestReview { state submittedAt \(Self.text) }", as: Payload.self)
         }
         let words = sent.pullRequestReview.comment
@@ -193,8 +204,10 @@ extension GitHubClient {
     }
 
     /// Throws away the review you haven't submitted, with its comments.
-    public func discardReview(_ review: String) async throws {
-        _ = try await change("deletePullRequestReview", ["pullRequestReviewId": review], "clientMutationId", as: Nothing.self)
+    public func discardReview(_ displayed: PullRequestDetails.ReviewSnapshot) async throws {
+        guard let review = displayed.pending else { throw ReviewCheckFailure(problem: .notFound) }
+        try await verifyPendingReview(displayed)
+        _ = try await change("deletePullRequestReview", ["pullRequestReviewId": review.id], "clientMutationId", as: Nothing.self)
     }
 
     // MARK: The rest of the page

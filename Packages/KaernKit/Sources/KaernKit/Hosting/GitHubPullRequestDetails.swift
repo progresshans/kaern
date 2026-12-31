@@ -121,6 +121,9 @@ extension GitHubClient {
         \(Self.pullRequestFields)
         """, variables: place, as: DetailsData.self)
         guard let found = answer.data.repository, let pull = found.pullRequest else { throw answer.problem }
+        // Checks can be unavailable independently. An unknown pending review, however, must not look like no review.
+        if answer.errors.contains(where: { $0.path.contains("pending") }) { throw answer.problem }
+        guard let reviews = pull.fields.pending?.nodes, !reviews.contains(where: { $0 == nil }) else { throw HostingProblem.unreadable }
         var details = pull.details(repository: found, viewer: answer.data.viewer.person, errors: answer.errors)
         let (events, moreEvents) = try await timeline
         details.timeline = TimelineEvent.joined(events)
@@ -147,7 +150,11 @@ extension GitHubClient {
         details.rest.timeline = moreEvents
         for (id, page) in try await comments {
             guard let at = details.threads.firstIndex(where: { $0.id == id }) else { continue }
-            details.threads[at].comments += page.comments.filter { comment in !details.threads[at].comments.contains { $0.id == comment.id } }
+            var ids = Set(details.threads[at].comments.map(\.id))
+            details.threads[at].comments += page.comments.filter { ids.insert($0.id).inserted }
+            guard page.next != nil || details.threads[at].comments.count == details.threads[at].commentCount else {
+                throw HostingProblem.unreadable
+            }
             details.threads[at].next = page.next
         }
         let (threadPage, moreThreads) = try await threads
@@ -175,12 +182,18 @@ extension GitHubClient {
     private func threads(_ place: [String: any Sendable], after cursor: String?) async throws -> ([ReviewThread], next: String?) {
         let answer = try await part("Threads", "reviewThreads(first: \(Self.threadPage), after: $after) { pageInfo { hasNextPage endCursor } nodes { ...Thread } }",
                                     fragments: "fragment Person on Actor { login ... on User { name } }\n" + Self.threadFields, place, after: cursor,
-                                    as: ThreadsPart.self)
-        return (answer.reviewThreads.values.map(\.thread), answer.reviewThreads.pageInfo?.next)
+                                    requireComplete: true, as: ThreadsPart.self)
+        let page = answer.reviewThreads
+        let next = try page.pageInfo.cursor(after: cursor)
+        guard next == nil || !page.nodes.isEmpty else { throw HostingProblem.unreadable }
+        for thread in page.nodes {
+            let more = try thread.comments.pageInfo.cursor(after: nil)
+            guard more != nil || thread.comments.nodes.count == thread.comments.totalCount else { throw HostingProblem.unreadable }
+        }
+        return (page.nodes.map(\.thread), next)
     }
 
-    /// The next comments of the conversations that have more than came with them, by their identifiers. (Ten conversations at a
-    /// time. One that's gone meanwhile has no more.)
+    /// Read up to ten conversations at a time. A missing alias or a failed field leaves the previous cursors intact.
     private func comments(ofLongOnesIn threads: [ReviewThread]) async throws -> [String: (comments: [HostingComment], next: String?)] {
         let long = threads.filter { $0.next != nil }.prefix(10)
         guard !long.isEmpty else { return [:] }
@@ -199,10 +212,13 @@ extension GitHubClient {
         }
         fragment Person on Actor { login ... on User { name } }
         """, variables: variables, as: [String: LongThread?].self)
+        guard answer.errors.isEmpty else { throw answer.problem }
         var found: [String: (comments: [HostingComment], next: String?)] = [:]
         for (index, thread) in long.enumerated() {
-            let page = answer.data["t\(index)"]??.comments
-            found[thread.id] = (page?.values.map(\.comment) ?? [], page?.pageInfo?.next)
+            guard let page = answer.data["t\(index)"]??.comments else { throw HostingProblem.unreadable }
+            let next = try page.pageInfo.cursor(after: thread.next)
+            guard next == nil || !page.nodes.isEmpty else { throw HostingProblem.unreadable }
+            found[thread.id] = (page.nodes.map(\.comment), next)
         }
         return found
     }
@@ -220,7 +236,7 @@ extension GitHubClient {
 
     /// One part of a pull request, from `cursor` on.
     private func part<T: Decodable>(_ name: String, _ fields: String, fragments: String = "", _ place: [String: any Sendable], after cursor: String?,
-                                    as type: T.Type) async throws -> T {
+                                    requireComplete: Bool = false, as type: T.Type) async throws -> T {
         var variables = place
         if let cursor { variables["after"] = cursor }
         let answer = try await graphQL("""
@@ -230,6 +246,7 @@ extension GitHubClient {
         \(fragments)
         """, variables: variables, as: PartData<T>.self)
         guard let found = answer.data.repository?.pullRequest else { throw answer.problem }
+        if requireComplete, !answer.errors.isEmpty { throw answer.problem }
         return found
     }
 }
@@ -240,6 +257,12 @@ struct GraphQLPageInfo: Decodable {
     var hasNextPage: Bool
     var endCursor: String?
     var next: String? { hasNextPage ? endCursor : nil }
+
+    func cursor(after previous: String?) throws -> String? {
+        guard hasNextPage else { return nil }
+        guard let endCursor, !endCursor.isEmpty, endCursor != previous else { throw HostingProblem.unreadable }
+        return endCursor
+    }
 }
 
 private struct PartData<T: Decodable>: Decodable {
@@ -263,8 +286,13 @@ private struct TimelinePart: Decodable {
     var timelineItems: Items
 }
 
-private struct ThreadsPart: Decodable { var reviewThreads: Page<GraphQLThread> }
-private struct LongThread: Decodable { var comments: Page<GraphQLText>? }
+/// The absence of one review comment matters. Do not compact missing nodes or accept a missing pageInfo.
+private struct ReviewPage<Node: Decodable>: Decodable {
+    var pageInfo: GraphQLPageInfo
+    var nodes: [Node]
+}
+private struct ThreadsPart: Decodable { var reviewThreads: ReviewPage<GraphQLThread> }
+private struct LongThread: Decodable { var comments: ReviewPage<GraphQLText> }
 private struct FilesPart: Decodable { var files: Page<FileData>? }
 private struct ChecksPart: Decodable { var checks: CheckRollup? }
 private struct CheckRollup: Decodable { var contexts: Page<CheckData> }
@@ -331,8 +359,8 @@ struct GraphQLThread: Decodable {
     }
     struct Comments: Decodable {
         var totalCount: Int
-        var pageInfo: GraphQLPageInfo?
-        var nodes: [GraphQLText?]?
+        var pageInfo: GraphQLPageInfo
+        var nodes: [GraphQLText]
     }
 
     var id: String
@@ -358,9 +386,9 @@ struct GraphQLThread: Decodable {
             id: id, path: path, isOnFile: subjectType == "FILE", side: ReviewThread.Side(rawValue: diffSide) ?? .new, line: line, firstLine: startLine,
             originalLine: originalLine, originalFirstLine: originalStartLine, originalCommit: first?.originalCommit?.oid, isOutdated: isOutdated,
             isResolved: isResolved, resolvedBy: resolvedBy?.person, canReply: viewerCanReply, canResolve: viewerCanResolve, canReopen: viewerCanUnresolve,
-            review: first?.pullRequestReview?.id, hunk: first?.diffHunk ?? "", comments: (comments.nodes ?? []).compactMap { $0?.comment },
+            review: first?.pullRequestReview?.id, hunk: first?.diffHunk ?? "", comments: comments.nodes.map(\.comment),
             commentCount: comments.totalCount)
-        thread.next = comments.pageInfo?.next
+        thread.next = comments.pageInfo.next
         return thread
     }
 }

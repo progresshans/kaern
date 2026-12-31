@@ -68,6 +68,7 @@ private struct Board: Sendable {
     var threads: [String: String] = ["": Piece.page([])]
     /// The next comments of a long conversation.
     var comments: [String: String] = [:]
+    var commentResponse: String?
     var moreFiles: String?
     var moreChecks: String?
     var extra = ""
@@ -104,7 +105,7 @@ private struct Board: Sendable {
                     + (errors.map { ", \"errors\": \($0)" } ?? "") + "}")
             case "PullRequestTimeline": part("timelineItems", timeline[after])
             case "PullRequestThreads": part("reviewThreads", threads[after])
-            case "PullRequestComments": .init(body: #"{"data": {"t0": {"comments": \#(comments[variables["a0"] as? String ?? ""] ?? "null")}}}"#)
+            case "PullRequestComments": .init(body: commentResponse ?? #"{"data": {"t0": {"comments": \#(comments[variables["a0"] as? String ?? ""] ?? "null")}}}"#)
             case "PullRequestFiles": part("files", moreFiles)
             case "PullRequestChecks": part("checks", moreChecks.map { "{\"contexts\": \($0)}" })
             default: .init(status: 500, body: "{}")
@@ -301,6 +302,34 @@ struct PullRequestDetailsTests {
         details.setResolution(again.resolution, thread: again.id)
         #expect(details.threads[0].isResolved && details.threads[0].comments.count == 5 && !details.isPartial)
         withExtendedLifetime(github) {}
+    }
+
+    @Test func missingOrIncompleteCommentPagesNeverFinishAReview() async throws {
+        let responses = [
+            #"{"data":{"t0":null},"errors":[{"type":"RESOURCE_LIMITS_EXCEEDED","path":["t0"],"message":"Incomplete"}]}"#,
+            #"{"data":{}}"#,
+            #"{"data":{"t0":{"comments":null}}}"#,
+            #"{"data":{"t0":{"comments":{"nodes":[null],"pageInfo":{"hasNextPage":false}}}}}"#,
+            #"{"data":{"t0":{"comments":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"m2"}}}}}"#,
+            #"{"data":{"t0":{"comments":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":null}}}}}"#,
+            #"{"data":{"t0":{"comments":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}"#,
+        ]
+        for response in responses {
+            let board = Board(pending: #"[{"id":"PRR_mine","body":""}]"#,
+                              threads: ["": Piece.page([Piece.thread("T1", review: "PRR_1", comments: 2, next: "m2")])],
+                              commentResponse: response)
+            let (github, client) = board.client
+            let details = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15)
+            await #expect(throws: HostingProblem.self) { try await client.rest(of: details) }
+            #expect(details.reviewSnapshot == nil && details.threads.first?.next == "m2")
+            withExtendedLifetime(github) {}
+        }
+    }
+
+    @Test func aFailureOnThePendingReviewIsNotAnEmptyReview() async {
+        let error = #"[{"path":["repository","pullRequest","pending"],"message":"Could not read review"}]"#
+        await #expect(throws: HostingProblem.failed("Could not read review")) { try await Board(errors: error).read() }
+        await #expect(throws: HostingProblem.self) { try await Board(pending: "[null]").read() }
     }
 
     @Test func readsTheRestOfALongOne() async throws {

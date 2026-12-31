@@ -122,6 +122,19 @@ class GitHub:
                 some = sorted(some, key=lambda p: p['updated'], reverse=True)
                 return {'issueCount': len(some), 'nodes': [self._row(p) for p in some[:variables['count']]]}
             return 200, {}, {'data': {'viewer': viewer, 'yours': found([p for p in opened if p['author'] == self.viewer]), 'waiting': found(waiting)}}
+        if name == 'VerifyPendingReview':
+            for number, page in self.pages.items():
+                review = page.get('pending')
+                if not review or variables['review'] != review['id']: continue
+                pull = next(p for p in self.pulls if p['number'] == number)
+                pending = [dict(id=c['id'], body=c['body']) for t in page['threads'] for c in t['comments'] if c['state'] == 'PENDING']
+                start = int(variables.get('after') or 0)
+                end = start + 100
+                comments = {'totalCount': len(pending), 'nodes': pending[start:end],
+                            'pageInfo': {'hasNextPage': end < len(pending), 'endCursor': str(end)}}
+                node = dict(review, comments=comments, state='PENDING', pullRequest={'id': 'PR_%d' % number, 'headRefOid': self._row(pull)['headRefOid']})
+                return 200, {}, {'data': {'node': node}}
+            return 200, {}, {'data': {'node': None}}
         if name == 'PullRequestComments':
             threads = {t['id']: t for page in self.pages.values() for t in page['threads']}
             answer = {}

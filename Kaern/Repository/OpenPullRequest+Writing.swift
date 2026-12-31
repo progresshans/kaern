@@ -152,7 +152,7 @@ extension OpenPullRequest {
                 sending.remove(key)
                 failed(answer)
                 if let text, failure as? HostingProblem == .unreachable { unsure[key] = Unsure(text: text, known: known) }
-                report(failure, what)
+                report((failure as? ReviewCheckFailure)?.problem ?? failure, what)
                 if readsAfterChange { refresh() }
             } else if let answer {
                 unsure[key] = nil
@@ -534,7 +534,9 @@ extension OpenPullRequest {
             // In a review GitHub counts lines in the last commit. One that isn't here yet comes in first: its changes say where the
             // lines are now, and whether they're still the same.
             if review != nil, draft.line != nil {
-                let now = try await client.pullRequestCommits(of: source.fullName, number: number)
+                let now: (base: String, head: String)
+                do { now = try await client.pullRequestCommits(of: source.fullName, number: number) }
+                catch let problem as HostingProblem { throw ReviewCheckFailure(problem: problem) }
                 if now.head != details?.pull.headCommit {
                     change {
                         $0.baseCommit = now.base
@@ -590,22 +592,20 @@ extension OpenPullRequest {
     }
 
     func submitReview() {
-        guard canSubmitReview, let details else { return }
+        guard canSubmitReview, let details, let displayed = details.reviewSnapshot else { return }
         let decision = reviewDecision, text = reviewWords.text.asSent, count = pendingComments.count
-        let review = details.pendingReview, id = details.description.id, head = details.pull.headCommit, author = details.pull.author.displayName
+        let author = details.pull.author.displayName
         let wasAsked = pull?.waitsOnYou == true
         send(Self.key(.review), "submit the review", text: text.isEmpty ? nil : text) {
-            try await $0.submitReview(review, on: id, commit: head, decision, text: text)
+            try await $0.submitReview(displayed, decision, text: text)
         } done: { [self] event in
             reviewWords.text = ""
             self.decision = .comment
             isReviewing = false
-            if let event {
-                change {
-                    $0.submitted(event, decision)
-                    // (GitHub takes a request to a team back once one of them has reviewed.)
-                    if wasAsked { $0.pull.asksTeam = false }
-                }
+            change {
+                $0.submitted(event, decision)
+                // (GitHub takes a request to a team back once one of them has reviewed.)
+                if wasAsked { $0.pull.asksTeam = false }
             }
             if filter == .unresolved { filter = .all }
             side = .conversation
@@ -639,19 +639,19 @@ extension OpenPullRequest {
     }
 
     func askToDiscardReview() {
-        guard let review = details?.pendingReview, canEndReview else { return }
+        guard canEndReview, let displayed = details?.reviewSnapshot, details?.pendingReview != nil else { return }
         let count = pendingComments.count
         pulls?.repository?.confirmation = Confirmation(
             title: "Discard your review of #\(number)?",
             message: count == 0 ? "Nobody else has seen it yet." : (count == 1 ? "Its comment hasn’t" : "Its \(count) comments haven’t") + " been sent, and can’t be brought back.",
             confirmTitle: "Discard Review") { [weak self] in
-                guard let self, canEndReview else { return }
+                guard let self, canEndReview, details?.reviewSnapshot == displayed else { return }
                 // Its box is empty at once: what's written there from now on is for the next one.
                 let words = reviewWords.text, kind = decision
                 reviewWords.text = ""
                 decision = .comment
                 send("discard", "discard the review") {
-                    try await $0.discardReview(review.id)
+                    try await $0.discardReview(displayed)
                 } done: { [self] in
                     change {
                         $0.pendingReview = nil
