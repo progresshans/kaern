@@ -288,32 +288,37 @@ final class OpenPullRequest {
         // The first time what's there shows as it comes: a long conversation has many pages. Later it stands until all of it is new.
         let showsParts = details == nil
         let changesBefore = changeCount
+        /// Nothing was changed here since GitHub was asked: it may not have that yet.
+        func isCurrent() -> Bool { changesUnderWay == 0 && changeCount == changesBefore }
         do {
             let answer = try await pulls.ask(about: source, preferring: login) { client in
                 var details = try await client.pullRequestDetails(of: source.fullName, number: number)
                 while details.isPartial {
-                    if showsParts { await update(details, server: source.server) }
+                    if showsParts {
+                        let texts = await Self.render(details.comments, known: texts, server: source.server)
+                        if !Task.isCancelled, !isClosed, isCurrent() { show(details, texts: texts, readAt: readAt) }
+                    }
                     try Task.checkCancellation()
                     details = try await client.rest(of: details)
                 }
                 return details
             }
+            // (What takes time comes first: from here on nothing comes in between.)
+            let now = Date.now, rendered = await Self.render(answer.value.comments, known: texts, server: source.server)
+            #if DEBUG
+            await pulls.repository?.debugHold(.pullPage)
+            #endif
             guard !Task.isCancelled, !isClosed else { return }
             login = answer.login
             problem = nil
             HostingImages.shared.tryAgain()
-            // Something was sent meanwhile that this answer may not have. The next one does.
-            guard changesUnderWay == 0 else {
-                readsAfterChange = true
+            guard isCurrent() else {
+                // The next answer has it: once it's sent, or now when it was.
+                if changesUnderWay > 0 { readsAfterChange = true } else { readsAgain = true }
                 return
             }
-            guard changeCount == changesBefore else {
-                readsAgain = true
-                return
-            }
-            let before = showsParts ? nil : details, now = Date.now
-            await update(answer.value, server: source.server, readAt: now)
-            guard !Task.isCancelled, !isClosed else { return }
+            let before = showsParts ? nil : details
+            show(answer.value, texts: rendered, readAt: now)
             // Comments that came in while the page was open are new as well.
             if seen == nil { look(after: Self.comments(in: before)) }
             PullRequestStore.store(answer.value, readAt: now, for: source, login: answer.login)
@@ -354,12 +359,6 @@ final class OpenPullRequest {
         show(changed, texts: texts, readAt: readAt)
         // (After its account signed out the list is another one's.)
         if !isClosed { pulls?.noticed(changed.pull, of: source) }
-    }
-
-    private func update(_ details: PullRequestDetails, server: URL, readAt: Date? = nil) async {
-        let rendered = await Self.render(details.comments, known: texts, server: server)
-        guard !Task.isCancelled, !isClosed else { return }
-        show(details, texts: rendered, readAt: readAt ?? self.readAt)
     }
 
     private func show(_ details: PullRequestDetails, texts: [String: RenderedText], readAt: Date?) {

@@ -76,6 +76,15 @@ try:
     k('pulls', 'viewed', TRACKER); k('pulls', 'viewed', RECOVERY); k('pulls', 'viewed', MARKER)
     d = sent('as it was')
     assert is_viewed(d) == on_github() == [False, True, False], (is_viewed(d), on_github())
+    # A click while an answer from before it is about to be shown: it stays, and the page is read again.
+    hold_at('pullPage')
+    k('pulls', 'reload'); until(lambda d: 'pullPage' in d['driver']['holding'], label='an answer that is about to be shown')
+    k('pulls', 'viewed', TRACKER)
+    until(lambda d: on_github()[0] and not writing(d)['sending'], label='GitHub has the click')
+    k('release', 'pullPage')
+    d = settle(lambda d: not shown(d)['reading'], label='read again')
+    assert is_viewed(d) == on_github() == [True, True, False], (is_viewed(d), on_github())
+    k('pulls', 'viewed', TRACKER); d = sent('as it was again')
     # A conversation, and the reactions to one comment.
     unresolved = shown(d)['unresolved']
     d, asked = writes_while(('resolve', a, 'on'), ('resolve', a, 'off'))
