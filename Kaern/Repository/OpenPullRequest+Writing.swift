@@ -297,8 +297,17 @@ extension OpenPullRequest {
         guard !text.isBlank else { return }
         pulls?.repository?.showToast("Draft discarded") { [weak self] in
             guard let self else { return }
-            resume(drafts.begin(line, text: text))
+            resume(bringBack(line, text: text))
         }
+    }
+
+    /// Undo: a comment on lines is a draft again. There may be other changes since, and then it goes along with its lines, as the
+    /// drafts that stayed did.
+    @discardableResult
+    func bringBack(_ line: PullRequestDraft.OnLines, text: String) -> UUID {
+        let id = drafts.begin(line, text: text)
+        if isBehind(line) { loadChanges(again: true) }
+        return id
     }
 
     /// Sends a comment on lines: right away, or with the review it begins or belongs to.

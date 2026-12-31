@@ -170,6 +170,22 @@ try:
         said = told('AddPullRequestReviewThread')
         assert said['body'] == 'Before the ' + commit_ and said.get('line') == there and writing(d)['lines'] == [], said
 
+    # --- Thrown away or taken out of the review, and brought back when there are other commits already: they go along, too.
+    def head_is(commit_, line_):
+        g(made['notes_root'], 'push', '-q', '-f', 'origin', made[commit_] + ':refs/pull/14/head')
+        hub.pages[14].update(head=made[commit_], files=changed(made['notes_root'], made['notes_base'], made[commit_]))
+        k('pulls', 'reload'); settle(lambda d: shown(d)['changed'] == [line_] and shown(d)['changes'] == 'ready' and not shown(d)['reading'], label='the commit ' + commit_)
+    k('pulls', 'reload'); settle(lambda d: shown(d)['changes'] == 'ready' and not shown(d)['reading'], label='the newest')
+    hold_at('toast')
+    k('pulls', 'write', 'new', 40, NOTES); k('pulls', 'written', 'Thrown away'); k('pulls', 'discardLines'); head_is('later', 'M %s +4 -2' % NOTES)
+    k('pulls', 'bringBack'); d = settle(lambda d: writing(d)['lines'], label='brought back')
+    assert writing(d)['lines'] == ['open RIGHT37 %s: Thrown away' % NOTES], writing(d)['lines']
+    k('pulls', 'send', 'review'); sent('in the review, on its line'); assert told('AddPullRequestReviewThread')['line'] == 37, told('AddPullRequestReviewThread')
+    k('pulls', 'takeOut', hub.pages[14]['threads'][-1]['comments'][0]['id']); sent('taken out of it'); head_is('newest', 'M %s +7 -2' % NOTES)
+    k('pulls', 'bringBack'); d = settle(lambda d: writing(d)['lines'], label='brought back again')
+    assert writing(d)['lines'] == ['draft RIGHT40 %s: Thrown away' % NOTES], writing(d)['lines']
+    k('pulls', 'discardLines'); k('release', 'toast')
+
     # --- The base branch has some of its commits by now, and its own last one is the same: the old side's lines are counted in another
     # version. A comment goes along with its line, and on the file when that's gone.
     def base_is(commit_): hub.pages[14].update(base=made[commit_], files=changed(made['notes_root'], made[commit_], made['newest']))

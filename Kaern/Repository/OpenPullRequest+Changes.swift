@@ -182,14 +182,15 @@ extension OpenPullRequest {
     }
 
     /// The changes came to the center, the pull request has new commits, another commit was picked, or a diff setting changed.
-    func loadChanges() {
+    /// `again`: also when they're the ones that show, for a comment that isn't where they have its lines.
+    func loadChanges(again: Bool = false) {
         guard side == .changes || changesStage != .none, let details, let git = pulls?.git else { return }
         let base = details.baseCommit, head = details.pull.headCommit
         let settings = "\(DiffPreferences.ignoresWhitespace):\(AppSettings.diffContext)"
         let key = commit.map { "commit:\($0):\(settings)" } ?? "\(base):\(head):\(settings)"
         guard loadingChanges != key else { return }
         changesTask?.cancel()
-        guard changes?.key != key else {
+        guard again || changes?.key != key else {
             // A setting was turned back before the other changes were here: what shows is right again.
             loadingChanges = nil
             return

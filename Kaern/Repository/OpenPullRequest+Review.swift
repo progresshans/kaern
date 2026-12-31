@@ -53,17 +53,19 @@ extension OpenPullRequest {
 
     /// Takes a comment out of the review. It can be brought back for a moment, as a draft where it was.
     func takeOut(_ comment: HostingComment, of thread: ReviewThread) {
-        guard !isReviewEnding else { return }
+        guard !isReviewEnding, let commit = details?.pull.headCommit else { return }
+        // The changes its lines are counted in: there may be others by the time it comes back.
+        let base = changesBase
         send(.delete(comment.id), "remove the comment from your review") {
             try await $0.delete(.thread, comment.id)
         } done: { [self] in
             change { $0.remove(comment.id) }
             pulls?.repository?.showToast("Removed the comment from your review") { [weak self] in
-                guard let self, let head = details?.pull.headCommit else { return }
+                guard let self else { return }
                 if thread.isPending, thread.comments.first?.id == comment.id {
                     let line = thread.isOnFile ? nil : thread.line
-                    drafts.begin(.init(path: thread.path, side: thread.side, line: line, firstLine: thread.firstLine, begunAt: line, commit: head, base: changesBase),
-                                 text: comment.markdown)
+                    bringBack(.init(path: thread.path, side: thread.side, line: line, firstLine: thread.firstLine, begunAt: line, commit: commit, base: base),
+                              text: comment.markdown)
                 } else {
                     add(comment.markdown, to: thread)
                 }
