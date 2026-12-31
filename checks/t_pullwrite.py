@@ -2,8 +2,7 @@
 
 Comments, answers, resolving, reactions, changing and deleting what's yours, comments on lines and on files, right away or in a
 review, the review itself, viewed files, asking for reviews, checks that run again, a draft that's ready. What was sent shows at
-once and is what GitHub has. What wasn't sent stays: when the page is left, when Kaern quits, without a connection, and with its
-own repository when another one is chosen. Nothing goes out twice when an answer got lost, and nothing goes out by itself."""
+once and is what GitHub has. (What isn't sent, and what's on its way: t_pulldrafts.)"""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from pullsample import *
@@ -18,7 +17,6 @@ def writing(d): return shown(d)['writing']
 def sent(label): return settle(lambda d: not writing(d)['sending'], label=label)
 def comments(d): return {line.split(' ')[0]: line for line in writing(d)['comments']}
 def last(kind): return next(e for k_, e in reversed(PAGE()['timeline']) if k_ == kind)
-def file(): return session()[:-len('.json')] + '.drafts/github.com/progresshans/powerlens/15.json'
 
 
 def many():
@@ -205,51 +203,6 @@ try:
     d = sent('not viewed')
     assert PAGE()['files'][0]['viewed'] == 'UNVIEWED' and hub.count('UnmarkFilesAsViewed') == 1
 
-    # --- Switched again before GitHub answered: it ends up with what shows, however fast the clicks come.
-    def told(first, *more, says=None):
-        """`first` waits for GitHub's answer while `more` is clicked. Returns the dump after, and what GitHub was told. `says`: the
-        toast about what went wrong."""
-        before = len(hub.asked)
-        def writes(): return [name for name, _ in hub.asked[before:] if name.endswith(('AsViewed', 'ReviewThread', 'Reaction'))]
-        hub.hold.clear()
-        k('pulls', *first); until(lambda d: writes(), label='on its way: ' + first[0])
-        for step in more: k('pulls', *step)
-        sync(); hub.hold.set()
-        if says: until(lambda d: toast(d) == says, label=says)
-        return sent('all of it: ' + first[0]), writes()
-    is_viewed = lambda d: [' viewed ' in f for f in shown(d)['files']]
-    on_github = lambda: [f['viewed'] == 'VIEWED' for f in PAGE()['files']]
-    d, asked = told(('viewed', TRACKER), ('viewed', TRACKER))
-    assert asked == ['MarkFilesAsViewed', 'UnmarkFilesAsViewed'] and is_viewed(d) == on_github() == [False, True, False], (asked, is_viewed(d), on_github())
-    d, asked = told(('viewed', TRACKER), ('viewed', TRACKER), ('viewed', TRACKER))
-    assert asked == ['MarkFilesAsViewed'] and is_viewed(d) == on_github() == [True, True, False], (asked, is_viewed(d), on_github())
-    # Others meanwhile go out together after it.
-    d, asked = told(('viewed', TRACKER), ('viewed', MARKER), ('viewed', RECOVERY), ('viewed', TRACKER))
-    assert is_viewed(d) == on_github() == [True, False, True] and len(asked) == 3, (asked, is_viewed(d), on_github())
-    k('pulls', 'viewed', TRACKER); k('pulls', 'viewed', RECOVERY); k('pulls', 'viewed', MARKER)
-    d = sent('as it was')
-    assert is_viewed(d) == on_github() == [False, True, False], (is_viewed(d), on_github())
-    # A conversation, and the reactions to one comment.
-    unresolved = shown(d)['unresolved']
-    d, asked = told(('resolve', a, 'on'), ('resolve', a, 'off'))
-    assert asked == ['ResolveReviewThread', 'UnresolveReviewThread'] and PAGE()['threads'][0]['resolved'] is None, asked
-    assert shown(d)['unresolved'] == unresolved, (shown(d)['unresolved'], unresolved)
-    d, asked = told(('react', theirs, 'ROCKET'), ('react', theirs, 'HEART'), ('react', theirs, 'ROCKET'))
-    assert sorted(asked) == ['AddReaction', 'AddReaction', 'RemoveReaction'] and '[HEART1*]' in comments(d)[theirs], (asked, comments(d)[theirs])
-    k('pulls', 'react', theirs, 'HEART'); sent('no reaction')
-    # GitHub takes the first, and can't be reached for the second: what shows is what it has.
-    hub.troubles['UnresolveReviewThread'] = 'silence'
-    d, _ = told(('resolve', a, 'on'), ('resolve', a, 'off'), says='Couldn’t open the conversation again')
-    assert PAGE()['threads'][0]['resolved'] == 'progresshans' and shown(d)['unresolved'] == unresolved - 1, (shown(d)['unresolved'], unresolved)
-    hub.troubles = {}
-    k('pulls', 'reload'); settle(lambda d: writing(d)['note'] == '', label='GitHub answers again')
-    k('pulls', 'resolve', a, 'off'); sent('open again')
-    hub.troubles['MarkFilesAsViewed'] = 'silence'
-    d, _ = told(('viewed', TRACKER), ('viewed', RECOVERY), says='Couldn’t mark the files as viewed')
-    assert is_viewed(d) == on_github() == [False, True, False], (is_viewed(d), on_github())
-    hub.troubles = {}
-    k('pulls', 'reload'); settle(lambda d: writing(d)['note'] == '', label='GitHub answers once more')
-
     # --- Asking for reviews, again, and taking a request back.
     k('pulls', 'asking', 'on')
     settle(lambda d: 'yuna-seo' in writing(d)['people'], label='who can be asked')
@@ -264,87 +217,6 @@ try:
     assert hub.pulls[1]['asked'] == ['minji-park'] and 'minji-park requested' in writing(d)['reviewers'], writing(d)['reviewers']
     k('pulls', 'asking', 'off')
 
-    # --- What isn't sent stays: here, on another page, after a restart. Without an answer it's not sent twice.
-    hub.troubles['AddComment'] = 'silence'
-    k('pulls', 'comment', 'This stays\\nuntil it can go.')
-    k('pulls', 'post')
-    d = settle(lambda d: writing(d)['note'], label='no answer')
-    assert writing(d)['comment'] == 'This stays\nuntil it can go.' and writing(d)['note'] == 'Stays as a draft until GitHub answers' and shown(d)['notice'].startswith('Couldn’t reach'), writing(d)['note']
-    snap('pullwrite-away', mode)
-    k('pulls', 'post')
-    settle()
-    assert hub.count('AddComment') == 2, 'nothing goes out while GitHub can’t be asked'
-    hub.troubles['AddComment'] = 'lost'
-    k('pulls', 'reload')
-    settle(lambda d: writing(d)['note'] == '', label='GitHub answers again')
-    assert hub.count('AddComment') == 2, 'nothing goes out by itself'
-    k('pulls', 'post')
-    d = settle(lambda d: writing(d)['note'], label='it was sent, and the answer got lost')
-    hub.troubles = {}
-    k('pulls', 'reload')
-    d = settle(lambda d: writing(d)['note'] == '' and writing(d)['comment'] == '', label='GitHub has it: the draft goes')
-    assert sum(1 for kind, e in PAGE()['timeline'] if kind == 'IssueComment' and e['body'].startswith('This stays')) == 1
-    k('pulls', 'comment', 'Half a thought')
-    k('pulls', 'side', 'changes')
-    k('pulls', 'write', 'new', line, TRACKER)
-    k('pulls', 'written', 'And half of another')
-    open_page(16)
-    d = open_page(15)
-    assert writing(d)['comment'] == 'Half a thought' and writing(d)['lines'] == ['draft RIGHT%d %s: And half of another' % (line, TRACKER)], writing(d)
-
-    # --- Another of the remotes' repositories has a #15, too. What's written stays with its own, also when the other one is chosen
-    # while it's on its way.
-    OTHER = 'someone/powerlens'
-    hub.others[OTHER] = [pull(15, 'try: a darker menu bar icon', 'someone', 'try/darker-icon', checks=None)]
-    g(PL, 'remote', 'add', 'mine', 'git@github.com:%s.git' % OTHER)
-    settle(lambda d: OTHER in pulls(d)['sources'], label='two repositories')
-    def draft(name):
-        path = file().replace(REPOSITORY, name)
-        return json.load(open(path))['comment'] if os.path.exists(path) else ''
-    def choose(name):
-        k('pulls', 'list'); k('pulls', 'choose', name)
-        return until(lambda d: pulls(d)['source'] == name and row_title(d) == titles[name], label=name)
-    def row_title(d): return next((r['title'] for r in pulls(d)['rows'] if r['n'] == 15), '')
-    titles = {REPOSITORY: 'fix: keep shortfall markers after recovery', OTHER: 'try: a darker menu bar icon'}
-    choose(OTHER)
-    open_page(15)
-    k('pulls', 'comment', 'For the fork')
-    until(lambda d: draft(OTHER) == 'For the fork', label='its draft on disk')
-    choose(REPOSITORY)
-    d = open_page(15)
-    assert writing(d)['comment'] == 'Half a thought' and len(writing(d)['lines']) == 1, writing(d)
-    k('pulls', 'comment', 'For the original')
-    until(lambda d: draft(REPOSITORY) == 'For the original', label='another draft')
-    hub.hold.clear()
-    k('pulls', 'post'); until(lambda d: writing(d)['sending'], label='on its way')
-    choose(OTHER)
-    hub.hold.set()
-    d = settle(lambda d: last('IssueComment')['body'] == 'For the original' and draft(REPOSITORY) == '', label='it was sent, and its draft is gone')
-    assert draft(OTHER) == 'For the fork' and row_title(d) == titles[OTHER], (draft(OTHER), row_title(d))
-    # Chosen again and opened before the answer: it's still on its way there, and gone from the box after.
-    choose(REPOSITORY)
-    open_page(15)
-    k('pulls', 'comment', 'One more')
-    hub.hold.clear()
-    k('pulls', 'post'); until(lambda d: writing(d)['sending'], label='on its way again')
-    choose(OTHER); choose(REPOSITORY)
-    k('pulls', 'open', 15)
-    until(lambda d: shown(d) and shown(d)['number'] == 15 and writing(d)['sending'], label='back on its page')
-    hub.hold.set()
-    d = sent('it arrived')
-    assert writing(d)['comment'] == '' and len(writing(d)['lines']) == 1 and last('IssueComment')['body'] == 'One more', writing(d)
-    g(PL, 'remote', 'remove', 'mine')
-    settle(lambda d: pulls(d)['sources'] == [REPOSITORY], label='one repository')
-    k('pulls', 'comment', 'Half a thought')
-
-    # --- GitHub says no: with its words, and what was written stays.
-    hub.troubles['AddComment'] = (200, {}, {'data': {'done': None}, 'errors': [{'type': 'FORBIDDEN', 'message': 'Resource not accessible by personal access token'}]})
-    k('pulls', 'post')
-    d = settle(lambda d: d['active']['alert'], label='the reason')
-    assert 'post the comment' in d['active']['alert'] and writing(d)['comment'] == 'Half a thought', d['active']['alert']
-    k('dismiss')
-    hub.troubles = {}
-
     # --- Your own: no approving it. A draft becomes ready, failed checks run again.
     d = open_page(13)
     assert not writing(d)['canReview'] and not writing(d)['canMark'] and writing(d)['failedRuns'] == [77], writing(d)
@@ -356,9 +228,6 @@ try:
     d = sent('ready')
     assert not hub.pulls[3]['draft'] and shown(d)['stand'][0] != 'Draft', shown(d)['stand']
 
-    quit_app()
-    kept = json.load(open(file()))
-    assert kept['comment'] == 'Half a thought' and kept['lines'][0]['text'] == 'And half of another', kept
     print('OK t_pullwrite', mode)
 finally:
     quit_app()

@@ -106,6 +106,7 @@ CHECKS = [
     Check('t_pullpage', 'pulls launch', dark=True, seconds=30),
     Check('t_pullchanges', 'pulls review', dark=True, seconds=35),
     Check('t_pullwrite', 'pulls menus launch', dark=True, seconds=40),
+    Check('t_pulldrafts', 'pulls launch', dark=True, seconds=45),
     Check('t_pullsignin', 'pulls fetch settings launch', dark=True, seconds=30),
     Check('t_pullaround', 'pulls menus history pull conflicts undo', dark=True, seconds=40),
 ]
