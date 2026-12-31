@@ -101,6 +101,8 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     var send: () -> Void = {}
     var leave: () -> Void = {}
     private var wantsFocus = false
+    /// What changes now isn't typed.
+    private var isShowing = false
     private let undo = UndoManager()
     private static let endless: CGFloat = 10_000_000
 
@@ -140,8 +142,11 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
 
     /// Shows a text that didn't come from the keyboard: a draft, a quote, nothing once it was sent. The caret goes to its end.
     func show(_ text: String) {
-        // (What's being typed in Korean or Japanese is in the box before it's finished.)
-        guard string != text, !hasMarkedText() else { return }
+        guard string != text else { return }
+        // A syllable that's still being put together ends first. (`text` has it already, as it is: the draft has every key.)
+        isShowing = true
+        endMarkedText()
+        isShowing = false
         string = text
         undo.removeAllActions()
         setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -161,7 +166,7 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
 
     override func didChangeText() {
         super.didChangeText()
-        typed(string)
+        if !isShowing { typed(string) }
         let before = lastHeight
         if frame.width >= 1, height(for: frame.width) != before { grew() }
     }
@@ -245,9 +250,14 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     /// Takes a syllable that's still being put together as it is, so the input method doesn't put it into the empty box after.
     private func finishTyping() {
         guard hasMarkedText() else { return }
+        endMarkedText()
+        typed(string)
+    }
+
+    private func endMarkedText() {
+        guard hasMarkedText() else { return }
         unmarkText()
         inputContext?.discardMarkedText()
-        typed(string)
     }
 
     /// Its own steps for ⌘Z, which go when the box does.

@@ -49,6 +49,16 @@ try:
     assert shown(d)['entries'][-1].startswith('comment progresshans: > @progresshans') and shown(d)['comments'] == 9, shown(d)['entries'][-1]
     assert hub.count('AddComment') == 1
 
+    # A quote that's added while a syllable isn't finished goes under it, and what's typed after goes on from there.
+    k('pulls', 'focusComment'); settle(lambda d: writing(d)['typing'] == '', label='the box again')
+    k('pulls', 'type', '네,'); k('pulls', 'mark', '맞'); until(lambda d: writing(d)['marking'], label='another one that is not finished')
+    k('pulls', 'quote', next(e for kind, e in PAGE()['timeline'] if kind == 'IssueComment')['id'])
+    until(lambda d: writing(d)['typing'].startswith('네,맞\n\n> @progresshans only') and not writing(d)['marking'], label='the quote in the box')
+    k('pulls', 'type', '그래요?')
+    d = until(lambda d: writing(d)['typing'].endswith('\n\n그래요?'), label='typing on')
+    assert writing(d)['comment'] == writing(d)['typing'] and writing(d)['comment'].startswith('네,맞\n\n> '), writing(d)['comment']
+    k('pulls', 'comment', '')
+
     # --- An answer, and Resolve. Esc keeps what's written, Cancel throws it away and can be taken back.
     k('pulls', 'reply', a)
     settle(lambda d: writing(d)['typing'] == '', label='the box for an answer')
