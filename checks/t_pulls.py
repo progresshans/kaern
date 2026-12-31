@@ -143,6 +143,18 @@ try:
     subprocess.run([GIT, '-c', 'user.name=Kaern Test', '-c', 'user.email=test@kaern.invalid', 'commit', '-q', '--allow-empty', '-m', 'one more'],
                    cwd=PL, env=ENV, check=True)
     d = settle(lambda d: pulls(d)['unmerged'] == 'feature/restore-automatic-alpha %d develop' % (int(ahead) + 1), label='a commit counted')
+    # Another branch is checked out while they're counted: what comes out is about none that's there. The default one has nothing to
+    # offer, and back on the first it's counted again.
+    hold_at('unmerged')
+    subprocess.run([GIT, '-c', 'user.name=Kaern Test', '-c', 'user.email=test@kaern.invalid', 'commit', '-q', '--allow-empty', '-m', 'and another'],
+                   cwd=PL, env=ENV, check=True)
+    until(lambda d: 'unmerged' in d['driver']['holding'], label='being counted')
+    git('symbolic-ref', 'HEAD', 'refs/heads/develop')
+    until(lambda d: d['active']['branch'] == 'develop' and pulls(d)['unmerged'] == '', label='on develop')
+    k('release', 'unmerged'); time.sleep(0.4)
+    d = settle(); assert pulls(d)['unmerged'] == '', 'develop offers the commits of another branch: ' + pulls(d)['unmerged']
+    git('symbolic-ref', 'HEAD', 'refs/heads/feature/restore-automatic-alpha')
+    d = settle(lambda d: pulls(d)['unmerged'] == 'feature/restore-automatic-alpha %d develop' % (int(ahead) + 2), label='back on the first')
     hub.pulls = []
     k('pulls', 'refresh')
     d = settle(lambda d: pulls(d)['closedCounts']['all'] == 0, label='none at all')

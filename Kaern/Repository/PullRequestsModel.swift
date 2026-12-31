@@ -654,6 +654,8 @@ final class PullRequestsModel {
 
     /// Counts what the checked-out branch has and GitHub's default branch doesn't, for the page without open pull requests.
     private func updateUnmerged() {
+        // What's being counted may be another branch's by now.
+        unmergedTask?.cancel()
         guard let repository, let git = repository.repository, source != nil, repository.screen == .pullRequests, list?.open.total == 0,
               let base = list?.defaultBranch, let branch = repository.currentBranch, branch != base, let head = repository.status.headID,
               let remote = sourceRemote, let baseTip = repository.refs.remoteBranch(named: "\(remote.name)/\(base)")?.target else {
@@ -661,11 +663,15 @@ final class PullRequestsModel {
             return
         }
         if let unmerged, unmerged.branch == branch, unmerged.head == head, unmerged.base == base, unmerged.baseTip == baseTip { return }
-        unmergedTask?.cancel()
+        // (After a new commit the number from before stays until there's the next. Another branch's says nothing of this one.)
+        if let unmerged, unmerged.branch != branch { self.unmerged = nil }
         unmergedTask = Task { [weak self] in
             let count = await GitCommandTrigger.$current.withValue(.background("Pull requests")) {
                 await git.countCommits(from: baseTip, to: head)
             }
+            #if DEBUG
+            await repository.debugHold(.unmerged)
+            #endif
             guard let self, !Task.isCancelled else { return }
             unmerged = Unmerged(branch: branch, head: head, base: base, baseTip: baseTip, count: count)
         }

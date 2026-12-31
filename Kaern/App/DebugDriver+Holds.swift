@@ -58,7 +58,7 @@ extension DebugDriver {
 extension RepositoryModel {
     /// Where the debug driver can make a refresh wait (`hold <point>`).
     enum DebugHold: String, CaseIterable {
-        case status, decide, statusNow, decideNow, lineStats, history, pullPage
+        case status, decide, statusNow, decideNow, lineStats, history, pullPage, unmerged
     }
 
     /// Waits while the debug driver holds `point`; returns at once when it doesn't.
