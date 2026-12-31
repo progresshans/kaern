@@ -62,7 +62,8 @@ extension OpenPullRequest {
                 guard let self, let head = details?.pull.headCommit else { return }
                 if thread.isPending, thread.comments.first?.id == comment.id {
                     let line = thread.isOnFile ? nil : thread.line
-                    drafts.begin(.init(path: thread.path, side: thread.side, line: line, firstLine: thread.firstLine, begunAt: line, commit: head), text: comment.markdown)
+                    drafts.begin(.init(path: thread.path, side: thread.side, line: line, firstLine: thread.firstLine, begunAt: line, commit: head, base: changesBase),
+                                 text: comment.markdown)
                 } else {
                     add(comment.markdown, to: thread)
                 }

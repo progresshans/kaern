@@ -182,13 +182,18 @@ try:
     assert (told('AddPullRequestReviewThread')['line'], told('AddPullRequestReviewThread')['side']) == (35, 'LEFT'), told('AddPullRequestReviewThread')
     k('pulls', 'resume'); k('pulls', 'send', 'review'); d = sent('on the file')
     assert told('AddPullRequestReviewThread')['subjectType'] == 'FILE' and writing(d)['lines'] == [], told('AddPullRequestReviewThread')
+    # One that's taken out of the review and brought back is a draft like the others.
+    k('pulls', 'write', 'old', 34, NOTES); k('pulls', 'written', 'Out and back'); k('pulls', 'send', 'review'); sent('in the review')
+    k('pulls', 'takeOut', hub.pages[14]['threads'][-1]['comments'][0]['id']); sent('taken out'); k('pulls', 'bringBack')
+    settle(lambda d: writing(d)['lines'] == ['draft LEFT34 %s: Out and back' % NOTES], label='a draft again')
     # Kaern asks before it sends one: the base may be another one since. A new line that's in the base by now isn't in the changes
     # anymore, and GitHub takes none there.
     k('pulls', 'write', 'new', 2, NOTES); k('pulls', 'written', 'In the base'); k('pulls', 'leaveLines')
     k('pulls', 'write', 'old', 35, NOTES); k('pulls', 'written', 'Before the base'); base_is('latest')
     k('pulls', 'send', 'review'); d = sent('on the file as well')
     assert told('AddPullRequestReviewThread')['body'] == 'Before the base' and told('AddPullRequestReviewThread').get('subjectType') == 'FILE', told('AddPullRequestReviewThread')
-    assert writing(d)['lines'] == ['draft RIGHT2 of %s %s: In the base' % (made['newest'][:7], NOTES)], writing(d)['lines']
+    assert writing(d)['lines'] == ['draft LEFT37 %s: Out and back' % NOTES, 'draft RIGHT2 of %s %s: In the base' % (made['newest'][:7], NOTES)], writing(d)['lines']
+    k('pulls', 'resume'); k('pulls', 'discardLines')
     k('pulls', 'resume'); k('pulls', 'send', 'review'); d = sent('the new one, too')
     assert told('AddPullRequestReviewThread')['body'] == 'In the base' and told('AddPullRequestReviewThread').get('subjectType') == 'FILE' and writing(d)['lines'] == [], told('AddPullRequestReviewThread')
 

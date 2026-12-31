@@ -44,6 +44,9 @@ extension OpenPullRequest {
         return base != now
     }
 
+    /// Where the changes to the last commit begin, once they're the ones that show.
+    var changesBase: String? { commit == nil && loadingChanges == nil && changes?.head == details?.pull.headCommit ? changes?.base : nil }
+
     func updateLinePlaces() {
         let places = Dictionary(grouping: lineDrafts, by: \.path).mapValues { drafts in
             drafts.map { LinePlace(id: $0.id, side: $0.side, line: isBehind($0) ? nil : $0.line, firstLine: $0.firstLine, isOpen: $0.id == composing) }
