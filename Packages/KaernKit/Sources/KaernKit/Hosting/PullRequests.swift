@@ -152,6 +152,8 @@ public struct PullRequest: Sendable, Hashable, Identifiable, Codable {
     public var isOpen: Bool { state == .open }
     /// Your review is asked for.
     public var waitsOnYou: Bool { review == .waitingOnYou }
+    /// Someone's is.
+    var asksSomeone: Bool { asksTeam || reviewers.contains { $0.verdict == .requested } }
 
     /// "sungho-lee:fix/shortfall-markers" for a fork, the branch's own name otherwise.
     public var headLabel: String {

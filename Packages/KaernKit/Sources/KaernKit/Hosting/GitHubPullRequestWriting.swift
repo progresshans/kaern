@@ -403,4 +403,23 @@ extension PullRequestDetails {
         pull.reviewers.removeAll { $0.person.login == person.login && $0.verdict == .requested }
         if pull.reviewers.isEmpty, !pull.asksTeam, pull.review == .waitingForReview { pull.review = .noReviews }
     }
+
+    /// Asking someone, or taking that back, didn't get through: this person is where they were `before`. Others may have been asked
+    /// since, and stay.
+    public mutating func putBack(_ person: HostingPerson, from before: PullRequestDetails) {
+        func isThem(_ other: HostingPerson) -> Bool { other.login == person.login }
+        pull.reviewers.removeAll { isThem($0.person) }
+        if let at = before.pull.reviewers.firstIndex(where: { isThem($0.person) }) {
+            pull.reviewers.insert(before.pull.reviewers[at], at: min(at, pull.reviewers.count))
+        }
+        if let at = before.suggestions.firstIndex(where: { isThem($0.person) }), !suggestions.contains(where: { isThem($0.person) }) {
+            suggestions.insert(before.suggestions[at], at: min(at, suggestions.count))
+        }
+        if pull.asksSomeone {
+            if pull.review == .noReviews || pull.review == .commented { pull.review = .waitingForReview }
+        } else if pull.review == .waitingForReview, before.pull.review != .waitingForReview || before.pull.asksSomeone {
+            // (Nobody was asked and it waited all the same: the branch's rules want a review.)
+            pull.review = pull.reviewers.contains { $0.verdict == .commented } ? .commented : .noReviews
+        }
+    }
 }

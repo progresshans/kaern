@@ -287,4 +287,34 @@ struct PullRequestWritingTests {
         details.tookBackRequest(to: Self.minji)
         #expect(details.pull.reviewers.isEmpty)
     }
+
+    /// Two at once, and neither gets through: nobody is left who wasn't asked before.
+    @Test func askingSomeoneInVain() {
+        let sungho = HostingPerson(login: "sungho-lee"), before = Self.details(reviewers: [.init(person: Self.minji, verdict: .commented)], review: .commented)
+        var details = before
+        details.asked(Self.minji)
+        let between = details
+        details.asked(sungho)
+        #expect(details.pull.review == .waitingForReview && details.pull.reviewers.map(\.person) == [sungho, Self.minji])
+        details.putBack(Self.minji, from: before)
+        #expect(details.pull.reviewers == [.init(person: Self.minji, verdict: .commented), .init(person: sungho, verdict: .requested)])
+        #expect(details.pull.review == .waitingForReview, "the other one is still asked")
+        details.putBack(sungho, from: between)
+        #expect(details.pull == before.pull)
+
+        // A request that couldn't be taken back stands again, and so does the wait for it.
+        let asked = Self.details(reviewers: [.init(person: Self.minji, verdict: .requested)], review: .waitingForReview)
+        details = asked
+        details.tookBackRequest(to: Self.minji)
+        #expect(details.pull.review == .noReviews)
+        details.putBack(Self.minji, from: asked)
+        #expect(details.pull == asked.pull)
+
+        // The branch's rules want a review, whoever is asked.
+        let ruled = Self.details(review: .waitingForReview)
+        details = ruled
+        details.asked(sungho)
+        details.putBack(sungho, from: ruled)
+        #expect(details.pull == ruled.pull)
+    }
 }

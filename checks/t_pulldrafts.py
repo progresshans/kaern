@@ -261,6 +261,19 @@ try:
     k('dismiss')
     hub.troubles = {}
 
+    # --- Two requests for a review at once, and the connection is gone: nobody shows as asked.
+    k('pulls', 'asking', 'on'); d = settle(lambda d: 'yuna-seo' in writing(d)['people'], label='who can be asked'); k('pulls', 'asking', 'off')
+    before = writing(settle(lambda d: not writing(d)['asking']))['reviewers']
+    hub.hold.clear()
+    for who in ('yuna-seo', 'minji-park'): k('pulls', 'ask', who)
+    d = until(lambda d: len(writing(d)['sending']) == 2, label='two on their way')
+    assert {'yuna-seo requested', 'minji-park requested'} <= set(writing(d)['reviewers']), writing(d)['reviewers']
+    hub.trouble = 'silence'; hub.hold.set()
+    d = sent('neither got through')
+    assert sorted(writing(d)['reviewers']) == sorted(before), (before, writing(d)['reviewers'])
+    hub.trouble = None
+    k('pulls', 'reload'); settle(lambda d: shown(d)['problem'] == '', label='connected again')
+
     # --- A review that was begun, in a conversation with many pages: it can go out once all that goes out with it is here.
     hub.pulls.append(pull(18, 'feat: a long talk', 'minji-park', 'feature/long-talk', opened=90, updated=1))
     talk = [thread('Sources/Talk.swift', i + 1, [text('minji-park', 'About line %d' % (i + 1), 80, 'PRRC')]) for i in range(43)]

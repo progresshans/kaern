@@ -691,7 +691,7 @@ extension OpenPullRequest {
         } done: { [self] in
             toast(isDraft ? "\(person.displayName) hears about #\(number) once it’s ready for review" : "Asked \(person.displayName) to review #\(number)" + (again ? " again" : ""))
         } failed: { [self] _ in
-            change { $0.pull.reviewers = before.pull.reviewers; $0.pull.review = before.pull.review; $0.suggestions = before.suggestions }
+            change { $0.putBack(person, from: before) }
         }
     }
 
@@ -703,7 +703,7 @@ extension OpenPullRequest {
         } done: { [self] in
             toast("Took back the request to \(person.displayName)")
         } failed: { [self] _ in
-            change { $0.pull.reviewers = before.pull.reviewers; $0.pull.review = before.pull.review }
+            change { $0.putBack(person, from: before) }
         }
     }
 
