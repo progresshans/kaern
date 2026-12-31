@@ -9,7 +9,12 @@ final class HostingImages {
 
     private var images: [String: NSImage] = [:]
     @ObservationIgnored private var order: [String] = []
+    /// The ones that were asked for, whether they came or not.
     @ObservationIgnored private var asked: Set<URL> = []
+    /// Those of them that didn't come because of the connection, or trouble at the server.
+    @ObservationIgnored private var missed: Set<URL> = []
+    /// Counts the times those got another try, for the views that still wait for one.
+    private var tries = 0
 
     private static let most = 200
     /// GitHub's own servers, and what's under them.
@@ -19,8 +24,18 @@ final class HostingImages {
     func image(at url: URL) -> NSImage? {
         let key = Self.key(url)
         if let image = images[key] { return image }
+        _ = tries
         load(url, key: key)
         return nil
+    }
+
+    /// Gives the ones that didn't come one more try, when there's a reason to: the Mac is online again, or a page was opened or
+    /// read. (A picture that isn't there at all gets none.)
+    func tryAgain() {
+        guard !missed.isEmpty else { return }
+        asked.subtract(missed)
+        missed = []
+        tries += 1
     }
 
     /// GitHub gives a private picture another address every few minutes: what stays is the part before the "?".
@@ -43,7 +58,12 @@ final class HostingImages {
     private func load(_ url: URL, key: String) {
         guard isTrusted(url), asked.insert(url).inserted else { return }
         Task {
-            guard let image = await Self.read(url) else { return }
+            let image: NSImage?
+            do { image = try await Self.read(url) } catch {
+                missed.insert(url)
+                return
+            }
+            guard let image else { return }
             if images[key] == nil { order.append(key) }
             images[key] = image
             if order.count > Self.most {
@@ -67,10 +87,19 @@ final class HostingImages {
     /// More than this isn't a picture to look at in a comment.
     nonisolated private static let largest = 30_000_000
 
-    nonisolated private static func read(_ url: URL) async -> NSImage? {
-        guard let (data, response) = try? await session.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200, data.count < largest else { return nil }
+    /// `nil`: there's none, or it isn't a picture. It throws when it may be there another time.
+    nonisolated private static func read(_ url: URL) async throws -> NSImage? {
+        let (data, response) = try await session.data(from: url)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 429 || status >= 500 { throw URLError(.badServerResponse) }
+        guard status == 200, data.count < largest else { return nil }
         return await decoded(data)
     }
+
+    #if DEBUG
+    /// The names of the ones that are here, and with a "!" of the ones that didn't come.
+    var debugNames: [String] { (images.keys.map { ($0 as NSString).lastPathComponent } + missed.map { "! " + $0.lastPathComponent }).sorted() }
+    #endif
 
     /// Decoded here, off the main thread, and never with more pixels than fit on a screen.
     @concurrent

@@ -199,6 +199,7 @@ final class OpenPullRequest {
             updateFiles()
         }
         startWriting()
+        HostingImages.shared.tryAgain()
         hasSeenNew = false
         if hasLookedOnDisk { look(after: lastSeen ?? Self.comments(in: details)) }
         load(with: row)
@@ -298,6 +299,7 @@ final class OpenPullRequest {
             guard !Task.isCancelled, !isClosed else { return }
             login = answer.login
             problem = nil
+            HostingImages.shared.tryAgain()
             // Something was sent meanwhile that this answer may not have. The next one does.
             guard changesUnderWay == 0 else {
                 readsAfterChange = true

@@ -4,8 +4,8 @@ A click opens it with its conversation in the center and what it is, its files a
 conversation has the description on its own and then what happened, with the threads under the reviews they came with, and
 All · Unresolved · Mine over it. It's read in one go of three questions, and not again while it's fresh. What was opened stays
 on disk: it shows without a connection, and says from when it is; one that was never opened says that. Comments that came
-since are counted, with the way to them. A long conversation comes page by page. Links to other pull requests of the
-repository open here."""
+since are counted, with the way to them. A long conversation comes page by page. Pictures that didn't come are asked for again
+when they may. Links to other pull requests of the repository open here."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from pullsample import *
@@ -95,6 +95,24 @@ try:
     until(lambda d: shown(d)['stand'][1] == 'Checking for conflicts with develop…', label='not known yet')
     hub.pages[16].update(mergeable='MERGEABLE', status='CLEAN')
     until(lambda d: shown(d)['stand'][1] == 'No conflicts with develop', seconds=12, label='asked again by itself')
+
+    # --- Pictures that didn't come: a plate with their words, and another try with the next read, when the Mac is online again and
+    # when the page opens. One that isn't there at all isn't asked for again.
+    def pictures(d): return shown(d)['pictures'], hub.count('away.svg'), hub.count('gone.svg')
+    hub.troubles.update({'away.svg': (503, {}, 'Busy'), 'gone.svg': (404, {}, 'Not Found')})
+    hub.pages[9] = page(timeline=[comment('minji-park', '<p>Before: <img src="{0}/away.svg" alt="the markers before"> and after: <img src="{0}/gone.svg" alt="the markers after"></p>'.format(hub.address), 5)])
+    open_page(9)
+    until(lambda d: pictures(d) == (['! away.svg'], 1, 1), label='no pictures')
+    snap('pullpage-nopictures', mode)
+    k('pulls', 'reload')
+    until(lambda d: pictures(d) == (['! away.svg'], 2, 1), label='another try with the next read')
+    k('pulls', 'online', 'off'); k('pulls', 'online', 'on')
+    until(lambda d: pictures(d) == (['! away.svg'], 3, 1), label='another try once the Mac is online again')
+    hub.troubles['away.svg'] = 200, {}, '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80"><rect width="160" height="80" rx="8" fill="#2f6fdb"/></svg>'
+    k('pulls', 'list'); open_page(9)
+    until(lambda d: pictures(d) == (['away.svg'], 4, 1), label='there, when the page opens again')
+    snap('pullpage-pictures', mode)
+    hub.troubles = {}
 
     # --- A long one: the first pages show while the rest comes, and nothing is there twice.
     many = [comment('minji-park', 'Comment %d' % i, 5000 - i) for i in range(230)]

@@ -124,6 +124,7 @@ final class AutoFetcher {
         offlineSince = online ? nil : .now
         if online {
             for model in AppModel.shared.openRepositories { model.pullRequests.cameOnline() }
+            HostingImages.shared.tryAgain()
         }
         // Back online: catch up a little later.
         if online, AppSettings.autoFetch {
