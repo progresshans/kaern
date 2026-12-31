@@ -39,7 +39,12 @@ try:
     # Two pages of closed ones, and one of the second page is opened again on GitHub: it isn't there anymore after a refresh.
     hub.pulls = board() + [pull(500 + n, 'old %d' % n, 'yuna-seo', 'old/%d' % n, state='CLOSED', updated=100000 + n) for n in range(40)]
     k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts']['all'] == 5, label='five open')
-    k('pulls', 'closed', 'on'); settle(lambda d: len(numbers(d)) == 30 and pulls(d)['closedMore'], label='a page of closed ones')
+    # (Chosen while the list is read again: they come once, and stay when that's done.)
+    hub.first.clear(); before = hub.count('PullRequestPage')
+    k('pulls', 'refresh'); k('pulls', 'closed', 'on')
+    until(lambda d: len(numbers(d)) == 30 and pulls(d)['closedMore'] and pulls(d)['reading'], label='a page of closed ones during a refresh')
+    hub.first.set(); d = settle(lambda d: not pulls(d)['reading'], label='the refresh done')
+    assert len(numbers(d)) == 30 and hub.count('PullRequestPage') == before + 1, (len(numbers(d)), hub.count('PullRequestPage') - before)
     k('pulls', 'more'); settle(lambda d: len(numbers(d)) == 43 and not pulls(d)['closedMore'], label='all of them')
     hub.pulls[-1]['state'] = 'OPEN'
     k('pulls', 'refresh'); d = settle(lambda d: pulls(d)['counts']['all'] == 6, label='opened again')

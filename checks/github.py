@@ -44,7 +44,7 @@ class GitHub:
         self.more = threading.Event()
         self.more.set()              # the same for what comes after a first page only
         self.first = threading.Event()
-        self.first.set()             # and for all but that
+        self.first.set()             # and for the list's own question
         self.asked = []              # (query name, variables) in the order asked
         self.team = []               # numbers GitHub's search finds for your teams
         self.now = threading.local() # the question that is being answered
@@ -75,7 +75,8 @@ class GitHub:
         self.asked.append((name, body.get('variables') or body))
         self.hold.wait(60)
         isMore = (body.get('variables') or {}).get('after') or name == 'PullRequestComments'
-        (self.more if isMore else self.first).wait(60)
+        if isMore: self.more.wait(60)
+        if name == 'PullRequests': self.first.wait(60)
         trouble = self.trouble or self.troubles.get(name)
         if trouble == 'lost': self._write(request, named, name, body)
         if trouble in ('silence', 'lost'):

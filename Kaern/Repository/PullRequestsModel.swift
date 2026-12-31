@@ -351,7 +351,8 @@ final class PullRequestsModel {
             readAt = now
             problem = nil
             login = answer.login
-            self.closed = closed
+            // (Closed was chosen meanwhile: they were just read by themselves.)
+            if closed != nil || !showsClosedOnes { self.closed = closed }
             page?.updatePull()
             // Open ones that were asked for by their branches have to be asked for again: the list doesn't say how they stand now.
             if found.contains(where: \.isOpen) {
