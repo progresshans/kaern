@@ -153,9 +153,14 @@ try:
     # Asked through a team: only the list knows that it's one of yours. It stays under Review when the page is read, and goes
     # once you've reviewed.
     hub.pulls = board()
-    hub.pulls[2]['asked'], hub.team = ['?'], [14]
-    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts']['review'] == 2 and row(d, 14)['review'] == 'waitingOnYou', label='your team is asked')
+    hub.pulls[2]['asked'], hub.pulls[2]['reviews'], hub.team = ['?'], [], []
+    k('pulls', 'refresh'); settle(lambda d: row(d, 14)['review'] == 'waitingForReview', label='some team is asked')
+    open_page(14); open_page(15); k('pulls', 'list')
+    hub.team = [14]
+    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts']['review'] == 2 and row(d, 14)['review'] == 'waitingOnYou', label='it is yours')
+    before = len(hub.asked)
     d = open_page(14)
+    assert len(hub.asked) == before and pulls(d)['page']['review'] == 'waitingOnYou', 'a page from a moment ago knows it as well: %s' % pulls(d)['page']['review']
     assert pulls(d)['counts']['review'] == 2 and shown(d)['stand'][0] == 'Waiting for the checks', (pulls(d)['counts'], shown(d)['stand'])
     hub.pulls[2]['checks'] = {'SUCCESS': 4}
     k('pulls', 'reload'); settle(lambda d: shown(d)['stand'][0] == 'Waiting on your review' and pulls(d)['counts']['review'] == 2, label='the page says so, too')

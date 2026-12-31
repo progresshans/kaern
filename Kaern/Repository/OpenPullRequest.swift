@@ -209,7 +209,7 @@ final class OpenPullRequest {
 
     /// Reads it: what was kept on disk at first, then what GitHub has, unless that's from a moment ago.
     func load(with row: PullRequest?) {
-        if details == nil { pull = row ?? pull }
+        if details == nil { pull = row ?? pull } else { updatePull() }
         guard !hasLookedOnDisk else {
             refresh(olderThan: isOlder(than: row) ? 0 : PullRequestsModel.freshFor)
             return

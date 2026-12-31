@@ -212,7 +212,7 @@ extension DebugDriver {
         let stand = page.pull.map { PullRequestStand(page, $0) }
         let (rows, hidden) = page.fileRows
         return [
-            "number": page.number, "title": page.pull?.title ?? "", "state": page.pull?.state.rawValue ?? "", "has": page.details != nil,
+            "number": page.number, "title": page.pull?.title ?? "", "state": page.pull?.state.rawValue ?? "", "review": page.pull?.review.rawValue ?? "", "has": page.details != nil,
             "reading": page.isReading, "problem": page.problem.map { "\($0)" } ?? "", "readAt": page.readAt?.timeIntervalSince1970 ?? 0,
             "partial": page.details?.isPartial ?? false, "side": page.side.rawValue, "filter": page.filter.rawValue, "comments": page.commentCount,
             "unresolved": page.unresolvedCount, "entries": page.entries.map(line), "new": page.newCount, "seenNew": page.hasSeenNew,
