@@ -192,6 +192,15 @@ try:
     # GitHub wants a reason with Request Changes only when there are no comments: these have some.
     k('pulls', 'decide', 'approve')
     k('pulls', 'summary', 'Reads well.')
+    # A comment that is just being taken out goes first, or it would go out with the review.
+    hub.hold.clear()
+    k('pulls', 'takeOut', next(t for t in PAGE()['threads'] if t['on_file'])['comments'][0]['id'])
+    d = until(lambda d: writing(d)['sending'], label='being taken out')
+    assert not writing(d)['canSubmit']
+    k('pulls', 'submit'); sync()
+    hub.hold.set()
+    d = sent('taken out')
+    assert hub.count('SubmitPullRequestReview') == 0 and writing(d)['canSubmit'] and len(writing(d)['pending']) == 1, writing(d)['pending']
     k('pulls', 'submit')
     d = sent('the review')
     assert last('PullRequestReview')['state'] == 'APPROVED' and last('PullRequestReview')['body'] == 'Reads well.' and PAGE()['pending'] is None

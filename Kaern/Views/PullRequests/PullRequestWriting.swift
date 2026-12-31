@@ -140,7 +140,7 @@ private struct ReplyBox: View {
             ComposerActions(page: page, box: box) {
                 GhostButton(title: "Cancel") { page.discardReply(in: thread) }.disabled(page.isSending(box))
                 PrimaryButton(title: page.details?.pendingReview == nil ? "Reply" : "Add to Review") { page.sendReply(in: thread) }
-                    .disabled(written.isBlank || !page.canSend || page.isSending(box))
+                    .disabled(written.isBlank || !page.canSend || page.isSending(box) || page.isSending(.review))
             }
         }
     }
@@ -255,7 +255,7 @@ private struct LineComposer: View {
     var body: some View {
         let id = line.id, box = OpenPullRequest.Box.lines(id)
         let hasReview = page.details?.pendingReview != nil, canReview = page.isOpen, title = line.title(on: page)
-        let isStuck = written.isBlank || !page.canSend || page.isSending(box)
+        let isStuck = written.isBlank || !page.canSend || page.isSending(box) || page.isSending(.review)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: z(8)) {
                 Text("Comment on " + title).fontWeight(.semibold).foregroundStyle(K.label)
