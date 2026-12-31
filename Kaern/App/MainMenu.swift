@@ -418,9 +418,8 @@ enum MainMenu {
 
     /// The current branch's pull request page on its host.
     private static var pullRequestPage: URL? {
-        guard let repository, let upstream = repository.status.upstream,
-              let tracked = repository.refs.remoteBranch(named: upstream) else { return nil }
-        return repository.remoteURL?.pullRequestPage(branch: tracked.branchName)
+        guard let repository, let branch = repository.currentBranch else { return nil }
+        return repository.newPullRequestPage(from: branch)
     }
 
     /// The commits the Commit menu acts on: the picked ones, or the selected one.

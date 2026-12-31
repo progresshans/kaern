@@ -328,7 +328,7 @@ enum ContextMenus {
             menu.addItem(item("Show Pull Request #\(pull.number)", hint: pull.line) { r.pullRequests.open(pull) })
             menu.addItem(item("Open Pull Request on GitHub") { r.pullRequests.openPage(pull.page) })
         } else {
-            let page = tracked.flatMap { tracked in r.remoteURL?.pullRequestPage(branch: tracked.branchName) }
+            let page = r.newPullRequestPage(from: name)
             menu.addItem(item("Create Pull Request…", hint: tracked == nil ? "Publish it first" : page == nil ? "No web remote" : nil,
                               enabled: page != nil) {
                 if let page { NSWorkspace.shared.open(page) }

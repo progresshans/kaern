@@ -925,6 +925,14 @@ extension RepositoryModel {
         return RemoteURL(info.fetchURL)
     }
 
+    /// Where a pull request from a local branch starts on the web: in the repository that has the branch, which needn't be the
+    /// default remote's. `nil`: no remote has it, or the one that has it has no page there.
+    func newPullRequestPage(from branch: String) -> URL? {
+        guard let upstream = refs.localBranch(named: branch)?.upstream, let tracked = refs.remoteBranch(named: upstream),
+              let remote = remotes.first(where: { $0.name == tracked.remoteName }) else { return nil }
+        return RemoteURL(remote.fetchURL)?.pullRequestPage(branch: tracked.branchName)
+    }
+
     /// "GitHub" for the menu ("Open on GitHub").
     var hostName: String? {
         guard let url = remoteURL, url.webPage != nil else { return nil }

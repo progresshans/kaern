@@ -65,9 +65,13 @@ try:
     # A branch that follows another repository's of the same owner isn't #14's, whatever its name. One that follows #14's is.
     git('remote', 'add', 'other', 'https://github.com/progresshans/other-lens.git')
     for name in ('elsewhere', 'notify-here'): git('branch', '--no-track', name, 'develop'); follow(name, 'refs/heads/feature/charge-limit-notify')
-    git('config', 'branch.elsewhere.remote', 'other')
-    d = settle(lambda d: 'notify-here' in pulls(d)['byBranch'], label='the branch that is #14’s')
+    git('config', 'branch.elsewhere.remote', 'other'); git('update-ref', 'refs/remotes/other/feature/charge-limit-notify', 'develop')
+    d = settle(lambda d: 'notify-here' in pulls(d)['byBranch'] and 'elsewhere' in pulls(d)['newPages'], label='the branch that is #14’s')
     assert pulls(d)['byBranch']['notify-here'].startswith('14 ') and 'elsewhere' not in pulls(d)['byBranch'], pulls(d)['byBranch']
+    # A new pull request starts in the repository that has the branch, also when that isn't the default remote's.
+    starts = lambda repository, branch: 'https://github.com/progresshans/%s/compare/%s?expand=1' % (repository, branch)
+    assert pulls(d)['newPages']['elsewhere'] == starts('other-lens', 'feature/charge-limit-notify'), pulls(d)['newPages']
+    assert pulls(d)['newPages']['feature/restore-automatic-alpha'] == starts('powerlens', 'feature/restore-automatic-alpha'), pulls(d)['newPages']
     git('branch', '-D', 'elsewhere', 'notify-here'); git('remote', 'remove', 'other')
     d = settle(lambda d: len(pulls(d)['byBranch']) == 2 and len(pulls(d)['sources']) == 1, label='as it was')
     snap('pullaround-graph', mode)

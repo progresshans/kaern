@@ -428,7 +428,7 @@ private struct PullRequestsEmpty: View {
                 .frame(maxWidth: z(460))
             if let unmerged {
                 Group {
-                    if let page = createPage(unmerged.branch) {
+                    if let page = repository.newPullRequestPage(from: unmerged.branch) {
                         SheetActionButton(title: "Create Pull Request…", primary: true) { pulls.openPage(page) }
                     } else {
                         // GitHub has to have the branch first.
@@ -442,12 +442,6 @@ private struct PullRequestsEmpty: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .padding(EdgeInsets(top: z(46), leading: z(24), bottom: z(40), trailing: z(24)))
-    }
-
-    private func createPage(_ branch: String) -> URL? {
-        guard let upstream = repository.refs.localBranch(named: branch)?.upstream,
-              let tracked = repository.refs.remoteBranch(named: upstream) else { return nil }
-        return repository.remoteURL?.pullRequestPage(branch: tracked.branchName)
     }
 }
 

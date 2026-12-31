@@ -44,6 +44,7 @@ What changed in each version of Kaern. A version's section is what its update wi
 
 ### Fixed
 
+- Create Pull Request… starts in the repository that has the branch, also when that isn't the default remote's.
 - Line numbers from 1000 on have no comma anymore in blame and in the conflict editor.
 - The toolbar and status bar stay visible when a conflict or search bar appears, even with long lists of
   branches or changed files. In short windows, scroll the sidebar or file panel to reach the remaining controls.
