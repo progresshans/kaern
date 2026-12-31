@@ -305,12 +305,12 @@ public struct HostingCheck: Sendable, Hashable, Codable, Identifiable {
     public var page: URL?
     /// The run of the workflow, to run its failed jobs again.
     public var run: Int?
-    /// What tells two with the same name apart: the event that started the workflow, or that it's a commit status, which counts
-    /// beside a check of that name.
-    var event: String?
+    /// Who reports it, to tell two with the same name apart: a workflow and the event that started it, an app, or a commit status.
+    /// Each counts beside the others.
+    var source: String?
 
     public init(name: String, workflow: String? = nil, outcome: Outcome, note: String? = nil, started: Date? = nil, finished: Date? = nil,
-                page: URL? = nil, run: Int? = nil, event: String? = nil) {
+                page: URL? = nil, run: Int? = nil, source: String? = nil) {
         self.name = name
         self.workflow = workflow
         self.outcome = outcome
@@ -319,10 +319,10 @@ public struct HostingCheck: Sendable, Hashable, Codable, Identifiable {
         self.finished = finished
         self.page = page
         self.run = run
-        self.event = event
+        self.source = source
     }
 
-    public var id: String { [workflow ?? "", event ?? "", name].joined(separator: "\n") }
+    public var id: String { [workflow ?? "", source ?? "", name].joined(separator: "\n") }
 
     /// A workflow that ran again for the same commit has its earlier checks in GitHub's answer as well: only the last one
     /// of each counts.

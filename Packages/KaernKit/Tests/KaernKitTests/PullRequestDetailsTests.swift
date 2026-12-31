@@ -38,10 +38,11 @@ enum Piece {
         """#
     }
 
-    static func check(_ name: String, _ status: String, _ conclusion: String?, workflow: String? = "CI", event: String = "pull_request", at time: String = "2026-09-29T07:00:00Z") -> String {
-        let run = workflow.map { #"{"databaseId": 77, "event": "\#(event)", "workflow": {"name": "\#($0)"}}"# } ?? "null"
+    static func check(_ name: String, _ status: String, _ conclusion: String?, workflow: String? = "CI", id: Int = 9, event: String = "pull_request", app: Int? = nil,
+                      at time: String = "2026-09-29T07:00:00Z") -> String {
+        let run = workflow.map { #"{"databaseId": 77, "event": "\#(event)", "workflow": {"databaseId": \#(id), "name": "\#($0)"}}"# } ?? "null"
         return #"{"__typename": "CheckRun", "name": "\#(name)", "status": "\#(status)", "conclusion": \#(conclusion.map { "\"\($0)\"" } ?? "null"), "startedAt": "\#(time)", "#
-            + #""completedAt": null, "permalink": "https://github.com/progresshans/powerlens/actions/runs/77/job/1", "checkSuite": {"workflowRun": \#(run)}}"#
+            + #""completedAt": null, "permalink": "https://github.com/progresshans/powerlens/actions/runs/77/job/1", "checkSuite": {"app": \#(app.map { "{\"databaseId\": \($0)}" } ?? "null"), "workflowRun": \#(run)}}"#
     }
 
     static func file(_ path: String, _ kind: String = "MODIFIED", viewed: String = "UNVIEWED") -> String {
@@ -163,15 +164,20 @@ struct PullRequestDetailsTests {
         let both = try await checks(Piece.check("preview", "COMPLETED", "FAILURE", workflow: nil),
                                     #"{"__typename": "StatusContext", "context": "preview", "state": "SUCCESS", "targetUrl": null, "description": null, "createdAt": "2026-09-29T09:00:00Z"}"#)
         #expect(both.map(\.outcome) == [.failed, .passed])
+        // So is one of another app, and one of another workflow that's called the same.
+        let apps = try await checks(Piece.check("build", "COMPLETED", "FAILURE", workflow: nil, app: 1861), Piece.check("build", "COMPLETED", "SUCCESS", workflow: nil, app: 8329, at: "2026-09-29T08:00:00Z"))
+        #expect(apps.map(\.outcome) == [.failed, .passed])
+        let workflows = try await checks(Piece.check("build", "COMPLETED", "FAILURE", id: 1), Piece.check("build", "COMPLETED", "SUCCESS", id: 2, at: "2026-09-29T08:00:00Z"))
+        #expect(workflows.map(\.outcome) == [.failed, .passed])
         // One that waits may not say when it began: it's still the later one, wherever it stands in the answer.
-        let failed = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .failed, started: .now, run: 77, event: "pull_request")
-        let waiting = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .waiting, run: 78, event: "pull_request")
+        let failed = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .failed, started: .now, run: 77, source: "9 pull_request")
+        let waiting = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .waiting, run: 78, source: "9 pull_request")
         #expect(HostingCheck.latest([failed, waiting]) == [waiting])
         #expect(HostingCheck.latest([waiting, failed]) == [waiting])
         // The earlier run was started again: that's the later one.
         var again = failed
         (again.outcome, again.started) = (.running, .now + 60)
-        let passed = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .passed, started: .now + 30, run: 78, event: "pull_request")
+        let passed = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .passed, started: .now + 30, run: 78, source: "9 pull_request")
         #expect(HostingCheck.latest([again, passed]) == [again])
     }
 

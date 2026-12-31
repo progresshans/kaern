@@ -34,7 +34,7 @@ extension GitHubClient {
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on CheckRun { name status conclusion startedAt completedAt permalink checkSuite { workflowRun { databaseId event workflow { name } } } }
+      ... on CheckRun { name status conclusion startedAt completedAt permalink checkSuite { app { databaseId } workflowRun { databaseId event workflow { databaseId name } } } }
       ... on StatusContext { context state targetUrl description createdAt }
     }
     """
@@ -341,12 +341,17 @@ struct FileData: Decodable {
 
 private struct CheckData: Decodable {
     struct Suite: Decodable {
+        struct App: Decodable { var databaseId: Int? }
         struct Run: Decodable {
-            struct Workflow: Decodable { var name: String }
+            struct Workflow: Decodable {
+                var databaseId: Int?
+                var name: String
+            }
             var databaseId: Int?
             var event: String?
             var workflow: Workflow?
         }
+        var app: App?
         var workflowRun: Run?
     }
 
@@ -397,7 +402,7 @@ private struct CheckData: Decodable {
             case "EXPECTED": .waiting
             default: .running
             }
-            return HostingCheck(name: context, outcome: outcome, note: description.flatMap { $0.isEmpty ? nil : $0 }, started: createdAt, page: targetUrl, event: "status")
+            return HostingCheck(name: context, outcome: outcome, note: description.flatMap { $0.isEmpty ? nil : $0 }, started: createdAt, page: targetUrl, source: "status")
         }
         guard let name else { return nil }
         let (outcome, note): (HostingCheck.Outcome, String?) = switch (status, conclusion) {
@@ -413,8 +418,10 @@ private struct CheckData: Decodable {
         default: (.waiting, nil)
         }
         let run = checkSuite?.workflowRun
+        // (Two workflows can have the same name, and two apps a check with the same.)
+        let source = run.map { "\($0.workflow?.databaseId ?? 0) \($0.event ?? "")" } ?? checkSuite?.app?.databaseId.map { "app \($0)" }
         return HostingCheck(name: name, workflow: run?.workflow?.name, outcome: outcome, note: note, started: startedAt, finished: completedAt, page: permalink,
-                            run: run?.databaseId, event: run?.event)
+                            run: run?.databaseId, source: source)
     }
 }
 

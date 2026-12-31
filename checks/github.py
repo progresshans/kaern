@@ -225,7 +225,7 @@ class GitHub:
         done = c['status'] == 'COMPLETED'
         return {'__typename': 'CheckRun', 'name': c['name'], 'status': c['status'], 'conclusion': c['conclusion'], 'startedAt': ago(c['started']) if c['status'] != 'QUEUED' else None,
                 'completedAt': ago(c['started'] - c['took'] / 60) if done else None, 'permalink': 'https://github.com/%s/actions/runs/%d/job/1' % (self.repository, c['run']),
-                'checkSuite': {'workflowRun': {'databaseId': c['run'], 'event': 'pull_request', 'workflow': {'name': c['workflow']}}}}
+                'checkSuite': {'app': {'databaseId': 15368}, 'workflowRun': {'databaseId': c['run'], 'event': 'pull_request', 'workflow': {'databaseId': 9, 'name': c['workflow']}}}}
 
     def _event(self, item):
         kind, e = item
