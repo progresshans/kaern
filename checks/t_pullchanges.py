@@ -86,6 +86,11 @@ try:
     k('pulls', 'commit', 'all')
     d = settle(lambda d: ready(d) and shown(d)['commit'] == '' and len(shown(d)['changed']) == 3, label='all of it again')
     assert len(fetches()) == 1, 'everything was here: %s' % fetches()
+    # From one commit to a conversation: that's in all of the changes, which come back for it.
+    k('pulls', 'commit', made['head'][:7]); settle(lambda d: ready(d) and shown(d)['commit'] == made['head'], label='one commit again')
+    k('pulls', 'thread', a)
+    d = settle(lambda d: ready(d) and shown(d)['commit'] == '', label='a conversation from there')
+    assert len(shown(d)['changed']) == 3 and shown(d)['file'] == TRACKER and shown(d)['places'][TRACKER]['lines'], (shown(d)['changed'], shown(d)['file'])
 
     # --- A new commit is pushed: the next read brings it, and the changes with it.
     branch = Branch()

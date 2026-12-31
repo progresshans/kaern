@@ -324,7 +324,8 @@ extension OpenPullRequest {
 
     /// Goes to a conversation in the changes.
     func show(thread: ReviewThread) {
-        if commit != nil { commit = nil }
+        // It's in all of the changes, not in one commit's.
+        show(commit: nil)
         currentFile = thread.path
         folds[thread.path] = false
         if thread.isResolved { unfoldedThreads.insert(thread.id) }
