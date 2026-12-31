@@ -104,21 +104,32 @@ try:
     # --- More lines around the changes than GitHub shows: it takes comments on its three only, and each file has its own. (One line
     # is changed near the top of one file, one near the end of the other: with ten lines around them their diffs are as long.)
     branch = Branch()
-    lines = lambda n=None: ''.join('line %d%s\n' % (i, ' is new' if i == n else '') for i in range(1, 61))
-    start = branch.commit('docs: two files', {'docs/END.md': lines(), 'docs/TOP.md': lines()}, 'minji-park', 100)
-    head = branch.commit('docs: a line in each', {'docs/END.md': lines(57), 'docs/TOP.md': lines(4)}, 'minji-park', 90)
+    lines = lambda *new: ''.join('line %d%s\n' % (i, ' is new' if i in new else '') for i in range(1, 61))
+    start = branch.commit('docs: three files', {'docs/%s.md' % name: lines() for name in ('END', 'GAP', 'TOP')}, 'minji-park', 100)
+    head = branch.commit('docs: a line in each', {'docs/END.md': lines(57), 'docs/GAP.md': lines(20, 32), 'docs/TOP.md': lines(4)}, 'minji-park', 90)
     branch.push('refs/pull/16/head')
     hub.pages[16] = page(head=head, base=start, files=changed(branch.root, start, head))
     set_setting('KaernDiffContext', 10)
     open_page(16)
     k('pulls', 'side', 'changes')
-    settle(lambda d: ready(d) and shown(d)['changed'] == ['M docs/END.md +1 -1', 'M docs/TOP.md +1 -1'], label='a line in each')
+    settle(lambda d: ready(d) and shown(d)['changed'] == ['M docs/END.md +1 -1', 'M docs/GAP.md +2 -2', 'M docs/TOP.md +1 -1'], label='a line in each')
     def takes(name, line):
         """Whether the "+" for a comment shows on a line."""
         k('pulls', 'plus', 'new', line, 'docs/%s.md' % name)
         return 'plus' in settle()['driver']['frames']
-    found = {name: [line for line in some if takes(name, line)] for name, some in (('END', (50, 53, 54, 57, 60)), ('TOP', (1, 4, 7, 8, 12)))}
+    found = {}
+    for name, some in (('END', (50, 53, 54, 57, 60)), ('TOP', (1, 4, 7, 8, 12))):
+        k('pulls', 'file', 'docs/%s.md' % name)
+        found[name] = [line for line in some if takes(name, line)]
     assert found == {'END': [54, 57, 60], 'TOP': [1, 4, 7]}, found
+    k('pulls', 'plus', 'new', '0', 'docs/TOP.md')
+    # Several lines: in one of GitHub's pieces, not across two that are one here.
+    begun = lambda: settle()['pulls']['page']['writing']['lines']
+    k('pulls', 'write', 'new', 20, 'docs/GAP.md'); k('pulls', 'extend', 'new', 23, 'docs/GAP.md')
+    assert begun() == ['open RIGHT20-23 docs/GAP.md: '], begun()
+    k('pulls', 'extend', 'new', 32, 'docs/GAP.md')
+    assert begun() == ['open RIGHT32 docs/GAP.md: '], begun()
+    k('pulls', 'leaveLines')
     set_setting('KaernDiffContext', 3)
 
     # --- Many files: in folders, a filter, and a list that follows the scrolling.

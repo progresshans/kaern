@@ -319,4 +319,31 @@ extension ReviewFile {
         special = SpecialFile.detect(path: diff.path, diff: diff)
         isLFS = diff.lfsChange != nil
     }
+
+    /// GitHub takes a comment on these lines: its diff has them, in one piece.
+    func takes(_ lines: ClosedRange<Int>, _ side: ReviewThread.Side) -> Bool {
+        hunks.contains { hunk in
+            func place(of number: Int) -> Int? {
+                hunk.hunk.lines.firstIndex { side == .old ? $0.kind != .addition && $0.oldNumber == number : $0.kind != .deletion && $0.newNumber == number }
+            }
+            guard let first = place(of: lines.lowerBound), let last = place(of: lines.upperBound), first <= last else { return false }
+            return hunk.onGitHub[first ... last].allSatisfy(\.self)
+        }
+    }
+}
+
+extension ReviewHunk {
+    /// How many lines GitHub's diff has around a change.
+    static let contextOnGitHub = 3
+
+    /// Which of its lines GitHub's diff has, by their places in it: here there may be more of them around the changes. It takes
+    /// comments on no others.
+    var onGitHub: [Bool] {
+        let lines = hunk.lines
+        var has = Array(repeating: false, count: lines.count)
+        for (at, line) in lines.enumerated() where line.isChange {
+            for near in max(at - Self.contextOnGitHub, 0) ... min(at + Self.contextOnGitHub, lines.count - 1) { has[near] = true }
+        }
+        return has
+    }
 }

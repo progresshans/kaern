@@ -448,10 +448,7 @@ extension OpenPullRequest {
 
     /// GitHub takes a range only from one piece of the changes.
     private func isOnePiece(_ path: String, _ side: ReviewThread.Side, _ lines: ClosedRange<Int>) -> Bool {
-        changes?.files.first { $0.path == path }?.hunks.contains { hunk in
-            let there = hunk.hunk.lines.compactMap { side == .old ? ($0.kind == .addition ? nil : $0.oldNumber) : ($0.kind == .deletion ? nil : $0.newNumber) }
-            return there.contains(lines.lowerBound) && there.contains(lines.upperBound)
-        } ?? false
+        changes?.files.first { $0.path == path }?.takes(lines, side) ?? false
     }
 
     private func begin(_ new: PullRequestDraft.OnLines, text: String) -> UUID {

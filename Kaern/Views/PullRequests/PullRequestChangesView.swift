@@ -291,7 +291,7 @@ private struct ChangesList: View {
         var above: Int?
         func isLit(_ side: ReviewThread.Side, _ line: Int?) -> Bool { lit.map { lit in lit.side == side && (line.map(lit.lines.contains) ?? false) } ?? false }
         /// With more lines around the changes than GitHub shows, not all of them are its lines.
-        let showsMore = AppSettings.diffContext > GitHubLines.context
+        let showsMore = AppSettings.diffContext > ReviewHunk.contextOnGitHub
         var gitHubLines = GitHubLines()
         for item in diff {
             var row = ChangesRow(id: key(item.id), content: .diff(item))
@@ -369,25 +369,19 @@ private final class HeaderTops {
     var quietUntil = Date.distantPast
 }
 
-/// The lines of a file that GitHub's diff has when the one shown has more: three around each change. It takes comments on no
-/// others. (Made anew for each file: hunks are only told apart within one.)
+/// The lines of a file that GitHub's diff has (`ReviewHunk.onGitHub`), for its rows. They come hunk by hunk, so what was found
+/// out about one is good until the next. (Made anew for each file: hunks are only told apart within one.)
 private struct GitHubLines {
-    static let context = 3
     private var hunk: String?
-    /// By a line's place in the hunk, which is its `id`.
-    private var isNear: [Bool] = []
+    private var there: [Bool] = []
 
-    /// The rows come hunk by hunk, so what was found out about one is good until the next.
     mutating func has(_ line: DiffLine, in hunk: ReviewHunk) -> Bool {
         if hunk.id != self.hunk {
             self.hunk = hunk.id
-            let lines = hunk.hunk.lines
-            isNear = Array(repeating: false, count: lines.count)
-            for (at, line) in lines.enumerated() where line.isChange {
-                for near in max(at - Self.context, 0) ... min(at + Self.context, lines.count - 1) { isNear[near] = true }
-            }
+            there = hunk.onGitHub
         }
-        return isNear.indices.contains(line.id) && isNear[line.id]
+        // (A line's `id` is its place in the hunk.)
+        return there.indices.contains(line.id) && there[line.id]
     }
 }
 
