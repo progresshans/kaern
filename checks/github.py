@@ -43,6 +43,7 @@ class GitHub:
         self.hold.set()              # clear() makes answers wait, set() lets them go
         self.asked = []              # (query name, variables) in the order asked
         self.team = []               # numbers GitHub's search finds for your teams
+        self.now = threading.local() # the question that is being answered
         hub = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -64,7 +65,7 @@ class GitHub:
         if self.signins.answers(request): return
         length = int(request.headers.get('Content-Length') or 0)
         body = json.loads(request.rfile.read(length) or b'{}')
-        query = body.get('query', '')
+        self.now.query = query = body.get('query', '')
         named = re.match(r'\s*(query|mutation) (\w+)', query)
         name = named.group(2) if named else request.path.rsplit('/', 1)[-1]
         self.asked.append((name, body.get('variables') or body))
@@ -243,6 +244,10 @@ class GitHub:
 
     def _row(self, p):
         person = self._person
+        def first(name, items):
+            """No more of them than were asked for."""
+            most = re.search(name + r'\(first: (\d+)\)', getattr(self.now, 'query', ''))
+            return items[:int(most.group(1))] if most else items
         reviews = [dict(state=state, author=person(login)) for login, state in (r.split() for r in p['reviews'])]
         ended = None if p['state'] == 'OPEN' else p['updated']
         return {
@@ -252,8 +257,9 @@ class GitHub:
             'isCrossRepository': p['fork'], 'headRefName': p['head'], 'baseRefName': p['base'],
             'headRefOid': self.pages.get(p['number'], {}).get('head') or '%040x' % p['number'],
             'headRepositoryOwner': {'login': p['author'] if p['fork'] else self.repository.split('/')[0]}, 'reviewDecision': p['decision'],
-            'reviewRequests': {'nodes': [{'requestedReviewer': None if a == '?' else person(a)} for a in p['asked']]},
-            'latestReviews': {'nodes': reviews}, 'latestOpinionatedReviews': {'nodes': [r for r in reviews if r['state'] != 'COMMENTED']},
+            'reviewRequests': {'nodes': [{'requestedReviewer': None if a == '?' else person(a)} for a in first('reviewRequests', p['asked'])]},
+            'latestReviews': {'nodes': first('latestReviews', reviews)},
+            'latestOpinionatedReviews': {'nodes': first('latestOpinionatedReviews', [r for r in reviews if r['state'] != 'COMMENTED'])},
             'statusCheckRollup': None if p['checks'] is None else {'contexts': {
                 'checkRunCountsByState': [{'state': s, 'count': n} for s, n in p['checks'].items()], 'statusContextCountsByState': []}}}
 

@@ -144,8 +144,12 @@ try:
     d = settle(lambda d: len(pulls(d)['rows']) == 62 and not pulls(d)['more'], label='Load More')
     k('pulls', 'refresh')
     d = settle(lambda d: len(pulls(d)['rows']) == 62 and not pulls(d)['reading'], label='a refresh keeping what was loaded')
+    # Asked as the last of many: it waits on you all the same.
     hub.pulls, hub.team = board(), []
-    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts']['all'] == 5)
+    hub.pulls[0]['asked'] = ['person-%d' % n for n in range(30)] + ['progresshans']
+    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts'] == {'all': 5, 'mine': 1, 'review': 2}, label='asked as the last of many')
+    hub.pulls = board()
+    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts'] == {'all': 5, 'mine': 1, 'review': 1}, label='the usual ones')
 
     # --- The next launch shows the kept list, from a while ago, before GitHub answers.
     quit_app()

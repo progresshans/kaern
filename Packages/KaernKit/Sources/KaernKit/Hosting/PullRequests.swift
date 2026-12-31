@@ -293,9 +293,9 @@ extension GitHubClient {
       viewerDidAuthor isCrossRepository headRefName headRefOid baseRefName
       headRepositoryOwner { login }
       reviewDecision
-      reviewRequests(first: 10) { nodes { requestedReviewer { __typename ...Person } } }
-      latestReviews(first: 10) { nodes { state author { ...Person } } }
-      latestOpinionatedReviews(first: 10) { nodes { state author { ...Person } } }
+      reviewRequests(first: 100) { nodes { requestedReviewer { __typename ...Person } } }
+      latestReviews(first: 100) { nodes { state author { ...Person } } }
+      latestOpinionatedReviews(first: 100) { nodes { state author { ...Person } } }
       statusCheckRollup { contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } }
     }
     fragment Person on Actor { login ... on User { name } }
