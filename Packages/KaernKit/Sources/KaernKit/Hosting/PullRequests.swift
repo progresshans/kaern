@@ -531,6 +531,8 @@ extension GitHubClient {
 extension [GraphQLError] {
     /// The token can't read checks (a fine-grained one never can in a private repository): empty then says nothing.
     var refuseChecks: Bool { contains { $0.path.contains("statusCheckRollup") } }
+    /// The list of them (`checks:` in a page's questions) isn't all of it, for that reason or another.
+    var missChecks: Bool { refuseChecks || contains { $0.path.contains("checks") } }
 }
 
 /// `nodes`: what can't be read is `null` in there.

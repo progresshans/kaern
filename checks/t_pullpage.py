@@ -89,6 +89,15 @@ try:
                       10: ['Merged into develop', 'as ab12cd3 · its branch is gone from GitHub', ''],
                       12: ['Closed without merging', 'feature/intel-builds is still there', '']}, stands
 
+    # --- One of its checks failed, and GitHub couldn't list them this time: what the row says of them counts, and it's not ready.
+    hub.pulls[0]['checks'] = {'SUCCESS': 3, 'FAILURE': 1}; hub.pages[16]['checks_fail'] = True
+    open_page(16); k('pulls', 'reload')
+    d = settle(lambda d: not shown(d)['reading'] and shown(d)['stand'][0] != 'Ready to merge', label='a failing check')
+    assert shown(d)['stand'][0] == 'A check is failing', shown(d)['stand']
+    snap('pullpage-nochecks', mode)
+    hub.pulls[0]['checks'] = {'SUCCESS': 4}; hub.pages[16]['checks_fail'] = False
+    k('pulls', 'reload'); settle(lambda d: shown(d)['stand'][0] == 'Ready to merge', label='all of them passed')
+
     # --- GitHub is still working out whether it can be merged: asked again a little later, by itself.
     hub.pages[16]['mergeable'] = hub.pages[16]['status'] = 'UNKNOWN'
     open_page(16)

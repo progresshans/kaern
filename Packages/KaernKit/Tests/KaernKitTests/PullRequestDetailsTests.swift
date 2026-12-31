@@ -73,6 +73,8 @@ private struct Board: Sendable {
     var moreChecks: String?
     var extra = ""
     var errors: String?
+    /// The errors of the answer with the next checks.
+    var checkErrors: String?
 
     var head: String {
         // The row's fields, and the page's own behind them.
@@ -107,7 +109,9 @@ private struct Board: Sendable {
             case "PullRequestThreads": part("reviewThreads", threads[after])
             case "PullRequestComments": .init(body: commentResponse ?? #"{"data": {"t0": {"comments": \#(comments[variables["a0"] as? String ?? ""] ?? "null")}}}"#)
             case "PullRequestFiles": part("files", moreFiles)
-            case "PullRequestChecks": part("checks", moreChecks.map { "{\"contexts\": \($0)}" })
+            case "PullRequestChecks":
+                .init(body: #"{"data": {"repository": {"pullRequest": {"checks": \#(checkErrors == nil ? moreChecks.map { "{\"contexts\": \($0)}" } ?? "null" : "null")}}}"#
+                    + (checkErrors.map { ", \"errors\": \($0)" } ?? "") + "}")
             default: .init(status: 500, body: "{}")
             }
         }
@@ -193,6 +197,22 @@ struct PullRequestDetailsTests {
         #expect(details.checks == nil)
         #expect(details.pull.checks == nil)
         #expect(try await Board(row: PullRequestJSON(number: 15, checks: nil)).read().checks == [])
+    }
+
+    /// The rest of the page can come without them. No list of them isn't an empty one: the row's own counts are what's known.
+    @Test func checksThatDidntComeAreUnknown() async throws {
+        let failed = #"[{"type": "RESOURCE_LIMITS_EXCEEDED", "path": ["repository", "pullRequest", "checks"], "message": "Resource limits for this query exceeded."}]"#
+        let row = PullRequestJSON(number: 15, checks: ["SUCCESS": 3, "FAILURE": 1])
+        let details = try await Board(row: row, errors: failed).read()
+        #expect(details.checks == nil && !details.isPartial)
+        #expect(details.pull.checks == ChecksSummary(passed: 3, failed: 1))
+        // The same for the ones after the first hundred.
+        let (github, client) = Board(row: row, checks: [Piece.check("a", "COMPLETED", "SUCCESS")], moreChecks: Piece.page([]), checkErrors: failed).client
+        let first = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15)
+        #expect(first.checks?.count == 1 && first.isPartial && first.pull.checks == ChecksSummary(passed: 3, failed: 1))
+        let all = try await client.rest(of: first)
+        #expect(all.checks == nil && !all.isPartial && all.pull.checks == ChecksSummary(passed: 3, failed: 1))
+        withExtendedLifetime(github) {}
     }
 
     @Test func saysWhetherItCanGoIn() async throws {

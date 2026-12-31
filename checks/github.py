@@ -232,16 +232,18 @@ class GitHub:
                 for state, count in (p['checks'] or {}).items() for i in range(count)]
             return {'contexts': part(some, 100, self._check)} if some else None
         def files(): return part(page['files'], 100, self._file)
+        # Its checks can fail to come while all the rest does.
+        failed = {'errors': [{'type': 'RESOURCE_LIMITS_EXCEEDED', 'path': ['repository', 'pullRequest', 'checks'], 'message': 'Resource limits for this query exceeded.'}]} if page.get('checks_fail') else {}
         if name == 'PullRequestTimeline': answer = {'timelineItems': part(page['timeline'], 100, self._event)}
         elif name == 'PullRequestThreads': answer = {'reviewThreads': part(page['threads'], 40, self._thread)}
         elif name == 'PullRequestFiles': answer = {'files': files()}
-        elif name == 'PullRequestChecks': answer = {'checks': checks()}
+        elif name == 'PullRequestChecks': return 200, {}, {'data': {'repository': {'pullRequest': {'checks': None if failed else checks()}}}, **failed}
         else:
             row = self._row(p)
             ended = p['state'] != 'OPEN'
             words = self._text(dict(page['text'], author=p['author'], id='PR_%d' % p['number']))
             words.update(url=row['url'], createdAt=p['opened'], viewerCanUpdate=self._writes(page) or p['author'] == self.viewer)
-            return 200, {}, {'data': {'viewer': viewer, 'repository': {'nameWithOwner': asked, 'viewerPermission': page['permission'], 'pullRequest': {
+            return 200, {}, {**failed, 'data': {'viewer': viewer, 'repository': {'nameWithOwner': asked, 'viewerPermission': page['permission'], 'pullRequest': {
                 **row, **words, 'viewerCanReact': not page['locked'], 'locked': page['locked'], 'baseRefOid': page['base'] or '%040x' % 1,
                 'mergeable': 'UNKNOWN' if ended else page['mergeable'], 'mergeStateStatus': 'UNKNOWN' if ended else page['status'], 'isInMergeQueue': False,
                 'additions': sum(f['additions'] for f in page['files']), 'deletions': sum(f['deletions'] for f in page['files']), 'changedFiles': len(page['files']),
@@ -250,7 +252,7 @@ class GitHub:
                 'labels': {'nodes': [dict(zip(('name', 'color', 'description'), label)) for label in page['labels']]},
                 'suggestedReviewers': [{'isAuthor': a, 'isCommenter': c, 'reviewer': self._person(login)} for login, a, c in page['suggested']],
                 'pending': {'nodes': [{'id': page['pending']['id'], 'body': page['pending']['body']}] if page['pending'] else []},
-                'checks': checks(), 'files': files()}}}}
+                'checks': None if failed else checks(), 'files': files()}}}}
         return 200, {}, {'data': {'repository': {'pullRequest': answer}}}
 
     def _writes(self, page): return page['permission'] in ('WRITE', 'MAINTAIN', 'ADMIN')

@@ -155,7 +155,7 @@ extension GitHubClient {
         async let threads = rest.threads == nil ? ([], nil) : threads(place, after: rest.threads)
         async let comments = comments(ofLongOnesIn: details.threads)
         async let files = rest.files == nil ? ([], nil) : files(place, after: rest.files)
-        async let checks = rest.checks == nil ? ([], nil) : checks(place, after: rest.checks)
+        async let checks = rest.checks == nil ? nil : checks(place, after: rest.checks)
         var details = details
         let (events, moreEvents) = try await timeline
         let known = Set(details.timeline.map(\.id))
@@ -176,11 +176,17 @@ extension GitHubClient {
         let (filePage, moreFiles) = try await files
         details.files += filePage.filter { file in !details.files.contains { $0.path == file.path } }
         details.rest.files = moreFiles
-        let (checkPage, moreChecks) = try await checks
-        if !checkPage.isEmpty { details.checks = HostingCheck.latest((details.checks ?? []) + checkPage) }
-        details.rest.checks = moreChecks
-        // Now that all of them are here, they say how it stands. (The row's own counts have the ones from before a workflow ran again.)
-        if rest.checks != nil, moreChecks == nil, let checks = details.checks { details.pull.checks = ChecksSummary(checks) }
+        let nextChecks = try await checks
+        details.rest.checks = nextChecks?.next
+        if let page = nextChecks?.checks {
+            let all = HostingCheck.latest((details.checks ?? []) + page)
+            details.checks = all
+            // Now that all of them are here, they say how it stands. (The row's own counts have the ones from before a workflow ran again.)
+            if details.rest.checks == nil { details.pull.checks = ChecksSummary(all) }
+        } else if rest.checks != nil {
+            // Without the others the first ones say nothing: the one that failed may be among those.
+            details.checks = nil
+        }
         try Task.checkCancellation()
         return details
     }
@@ -241,15 +247,25 @@ extension GitHubClient {
         return (answer.files?.values.compactMap(\.file) ?? [], answer.files?.pageInfo?.next)
     }
 
-    private func checks(_ place: [String: any Sendable], after cursor: String?) async throws -> ([HostingCheck], next: String?) {
-        let answer = try await part("Checks", "checks: statusCheckRollup { contexts(first: 100, after: $after) { \(Self.checkFields) } }", place, after: cursor,
-                                    as: ChecksPart.self)
-        return (answer.checks?.contexts.values.compactMap(\.check) ?? [], answer.checks?.contexts.pageInfo?.next)
+    /// `nil`: they didn't come, or not all of this page did.
+    private func checks(_ place: [String: any Sendable], after cursor: String?) async throws -> (checks: [HostingCheck], next: String?)? {
+        let answer = try await wholePart("Checks", "checks: statusCheckRollup { contexts(first: 100, after: $after) { \(Self.checkFields) } }", place, after: cursor,
+                                         as: ChecksPart.self)
+        guard !answer.errors.missChecks, let contexts = answer.data.checks?.contexts else { return nil }
+        return (contexts.values.compactMap(\.check), contexts.pageInfo?.next)
     }
 
     /// One part of a pull request, from `cursor` on.
     private func part<T: Decodable>(_ name: String, _ fields: String, fragments: String = "", _ place: [String: any Sendable], after cursor: String?,
                                     requireComplete: Bool = false, as type: T.Type) async throws -> T {
+        let answer = try await wholePart(name, fields, fragments: fragments, place, after: cursor, as: type)
+        if requireComplete, !answer.errors.isEmpty { throw answer.problem }
+        return answer.data
+    }
+
+    /// The same with what GitHub says is missing in it.
+    private func wholePart<T: Decodable>(_ name: String, _ fields: String, fragments: String = "", _ place: [String: any Sendable], after cursor: String?,
+                                         as type: T.Type) async throws -> GraphQLAnswer<T> {
         var variables = place
         if let cursor { variables["after"] = cursor }
         let answer = try await graphQL("""
@@ -259,8 +275,7 @@ extension GitHubClient {
         \(fragments)
         """, variables: variables, as: PartData<T>.self)
         guard let found = answer.data.repository?.pullRequest else { throw answer.problem }
-        if requireComplete, !answer.errors.isEmpty { throw answer.problem }
-        return found
+        return GraphQLAnswer(data: found, errors: answer.errors, problem: answer.problem)
     }
 }
 
@@ -684,8 +699,8 @@ private struct DetailsData: Decodable {
             case (_, "BEHIND"): .behind
             default: .clean
             }
-            // `nil`: this token can't read checks. Without the row's own counts there are none on the commit.
-            let checks = pull.checks == nil ? nil : HostingCheck.latest(fields.checks?.contexts.values.compactMap(\.check) ?? [])
+            // `nil`: this token can't read checks, or they didn't come this time. (Then the row's own counts are what's known.)
+            let checks = pull.checks == nil || errors.missChecks ? nil : HostingCheck.latest(fields.checks?.contexts.values.compactMap(\.check) ?? [])
             let moreChecks = checks == nil ? nil : fields.checks?.contexts.pageInfo?.next
             if let checks, moreChecks == nil { pull.checks = ChecksSummary(checks) }
             let files = fields.files?.values.map(\.file) ?? []

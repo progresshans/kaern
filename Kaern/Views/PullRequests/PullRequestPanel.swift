@@ -478,9 +478,9 @@ struct PullRequestCheckList: View {
                 .disabled(!page.canSend || page.sending.contains("rerun"))
                 .padding(EdgeInsets(top: z(1), leading: z(31), bottom: z(3), trailing: 0))
             }
-        } else if page.details != nil {
-            Text(page.checks == nil ? "This token can’t read checks" : "No checks").foregroundStyle(K.label2).lineLimit(1).frame(height: z(25))
-        } else if pull.checks?.total == 0 {
+        } else if page.details != nil, pull.checks == nil {
+            Text("This token can’t read checks").foregroundStyle(K.label2).lineLimit(1).frame(height: z(25))
+        } else if page.checks != nil || pull.checks?.total == 0 {
             Text("No checks").foregroundStyle(K.label2).frame(height: z(25))
         } else {
             PullRequestChecksLabel(checks: pull.checks).frame(height: z(25))
