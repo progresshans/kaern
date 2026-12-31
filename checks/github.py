@@ -119,6 +119,14 @@ class GitHub:
                 some = sorted(some, key=lambda p: p['updated'], reverse=True)
                 return {'issueCount': len(some), 'nodes': [self._row(p) for p in some[:variables['count']]]}
             return 200, {}, {'data': {'viewer': viewer, 'yours': found([p for p in opened if p['author'] == self.viewer]), 'waiting': found(waiting)}}
+        if name == 'PullRequestComments':
+            threads = {t['id']: t for page in self.pages.values() for t in page['threads']}
+            answer = {}
+            for key, id in variables.items():
+                if key[0] != 't': continue
+                start, some = int(variables['a' + key[1:]]), self._comments(threads[id])
+                answer[key] = {'comments': {'pageInfo': {'hasNextPage': start + 100 < len(some), 'endCursor': str(start + 100)}, 'nodes': some[start:start + 100]}}
+            return 200, {}, {'data': answer}
         asked = variables['owner'] + '/' + variables['name']
         if name == 'ReviewersToAsk':
             words = (variables.get('text') or '').lower()
@@ -212,15 +220,17 @@ class GitHub:
                     {'content': kind, 'viewerHasReacted': self.viewer in who, 'reactors': {'totalCount': len(who), 'nodes': [self._person(w) for w in who[:10]]}}
                     for kind, who in t['reactions'].items()]}
 
+    def _comments(self, t): return [dict(self._text(c), state=c['state']) for c in t['comments']]
+
     def _thread(self, t):
         done = t['resolved'] is not None
-        comments = [dict(self._text(c), state=c['state']) for c in t['comments']]
+        comments = self._comments(t)
         return {'id': t['id'], 'isResolved': done, 'isOutdated': t['outdated'], 'path': t['path'], 'line': None if t['outdated'] or t['on_file'] else t['line'],
                 'startLine': None if t['outdated'] else t['first'], 'originalLine': None if t['on_file'] else t['original'], 'originalStartLine': t['first'],
                 'diffSide': t['side'], 'startDiffSide': t['first'] and t['side'], 'subjectType': 'FILE' if t['on_file'] else 'LINE', 'viewerCanReply': True,
                 'viewerCanResolve': not done, 'viewerCanUnresolve': done, 'resolvedBy': self._person(t['resolved']),
                 'start': {'nodes': [{'diffHunk': t['hunk'], 'pullRequestReview': t['review'] and {'id': t['review']}, 'originalCommit': {'oid': 'c' * 40}}]},
-                'comments': {'totalCount': len(comments), 'nodes': comments[:50]}}
+                'comments': {'totalCount': len(comments), 'pageInfo': {'hasNextPage': len(comments) > 50, 'endCursor': '50'}, 'nodes': comments[:50]}}
 
     def _file(self, f):
         return {'path': f['path'], 'additions': f['additions'], 'deletions': f['deletions'], 'changeType': f['kind'], 'viewerViewedState': f['viewed']}

@@ -6,6 +6,8 @@ extension GitHubClient {
     /// How much one request reads. A thread with its comments takes GitHub about 60 ms.
     private static let timelinePage = 100
     private static let threadPage = 40
+    /// How many comments of a conversation come with it, and how many at a time after that.
+    private static let commentPage = 50, moreComments = 100
     private static let filePage = 100
 
     /// A text and who wrote it. (Not for the pull request itself, which has no `viewerCanDelete`.) Naming the people behind
@@ -24,7 +26,7 @@ extension GitHubClient {
       viewerCanReply viewerCanResolve viewerCanUnresolve
       resolvedBy { login name }
       start: comments(first: 1) { nodes { diffHunk pullRequestReview { id } originalCommit { oid } } }
-      comments(first: 50) { totalCount nodes { state \(textFields(namesReactions: false)) } }
+      comments(first: \(commentPage)) { totalCount pageInfo { hasNextPage endCursor } nodes { state \(textFields(namesReactions: false)) } }
     }
     """
 
@@ -135,6 +137,7 @@ extension GitHubClient {
         let rest = details.rest
         async let timeline = rest.timeline == nil ? ([], nil) : timeline(place, after: rest.timeline)
         async let threads = rest.threads == nil ? ([], nil) : threads(place, after: rest.threads)
+        async let comments = comments(ofLongOnesIn: details.threads)
         async let files = rest.files == nil ? ([], nil) : files(place, after: rest.files)
         async let checks = rest.checks == nil ? ([], nil) : checks(place, after: rest.checks)
         var details = details
@@ -142,6 +145,11 @@ extension GitHubClient {
         let known = Set(details.timeline.map(\.id))
         details.timeline = TimelineEvent.joined(details.timeline + events.filter { !known.contains($0.id) })
         details.rest.timeline = moreEvents
+        for (id, page) in try await comments {
+            guard let at = details.threads.firstIndex(where: { $0.id == id }) else { continue }
+            details.threads[at].comments += page.comments.filter { comment in !details.threads[at].comments.contains { $0.id == comment.id } }
+            details.threads[at].next = page.next
+        }
         let (threadPage, moreThreads) = try await threads
         details.threads += threadPage.filter { thread in !details.threads.contains { $0.id == thread.id } }
         details.rest.threads = moreThreads
@@ -169,6 +177,34 @@ extension GitHubClient {
                                     fragments: "fragment Person on Actor { login ... on User { name } }\n" + Self.threadFields, place, after: cursor,
                                     as: ThreadsPart.self)
         return (answer.reviewThreads.values.map(\.thread), answer.reviewThreads.pageInfo?.next)
+    }
+
+    /// The next comments of the conversations that have more than came with them, by their identifiers. (Ten conversations at a
+    /// time. One that's gone meanwhile has no more.)
+    private func comments(ofLongOnesIn threads: [ReviewThread]) async throws -> [String: (comments: [HostingComment], next: String?)] {
+        let long = threads.filter { $0.next != nil }.prefix(10)
+        guard !long.isEmpty else { return [:] }
+        var variables: [String: Any] = [:]
+        for (index, thread) in long.enumerated() {
+            variables["t\(index)"] = thread.id
+            variables["a\(index)"] = thread.next
+        }
+        let names = long.indices.map { "$t\($0 - long.startIndex): ID!, $a\($0 - long.startIndex): String" }.joined(separator: ", ")
+        let fields = long.indices.map {
+            "t\($0 - long.startIndex): node(id: $t\($0 - long.startIndex)) { ... on PullRequestReviewThread { comments(first: \(Self.moreComments), after: $a\($0 - long.startIndex)) { pageInfo { hasNextPage endCursor } nodes { state \(Self.textFields(namesReactions: false)) } } } }"
+        }
+        let answer = try await graphQL("""
+        query PullRequestComments(\(names)) {
+          \(fields.joined(separator: "\n  "))
+        }
+        fragment Person on Actor { login ... on User { name } }
+        """, variables: variables, as: [String: LongThread?].self)
+        var found: [String: (comments: [HostingComment], next: String?)] = [:]
+        for (index, thread) in long.enumerated() {
+            let page = answer.data["t\(index)"]??.comments
+            found[thread.id] = (page?.values.map(\.comment) ?? [], page?.pageInfo?.next)
+        }
+        return found
     }
 
     private func files(_ place: [String: any Sendable], after cursor: String?) async throws -> ([PullRequestFile], next: String?) {
@@ -228,6 +264,7 @@ private struct TimelinePart: Decodable {
 }
 
 private struct ThreadsPart: Decodable { var reviewThreads: Page<GraphQLThread> }
+private struct LongThread: Decodable { var comments: Page<GraphQLText>? }
 private struct FilesPart: Decodable { var files: Page<FileData>? }
 private struct ChecksPart: Decodable { var checks: CheckRollup? }
 private struct CheckRollup: Decodable { var contexts: Page<CheckData> }
@@ -294,6 +331,7 @@ struct GraphQLThread: Decodable {
     }
     struct Comments: Decodable {
         var totalCount: Int
+        var pageInfo: GraphQLPageInfo?
         var nodes: [GraphQLText?]?
     }
 
@@ -316,12 +354,14 @@ struct GraphQLThread: Decodable {
 
     var thread: ReviewThread {
         let first = start.values.first
-        return ReviewThread(
+        var thread = ReviewThread(
             id: id, path: path, isOnFile: subjectType == "FILE", side: ReviewThread.Side(rawValue: diffSide) ?? .new, line: line, firstLine: startLine,
             originalLine: originalLine, originalFirstLine: originalStartLine, originalCommit: first?.originalCommit?.oid, isOutdated: isOutdated,
             isResolved: isResolved, resolvedBy: resolvedBy?.person, canReply: viewerCanReply, canResolve: viewerCanResolve, canReopen: viewerCanUnresolve,
             review: first?.pullRequestReview?.id, hunk: first?.diffHunk ?? "", comments: (comments.nodes ?? []).compactMap { $0?.comment },
             commentCount: comments.totalCount)
+        thread.next = comments.pageInfo?.next
+        return thread
     }
 }
 

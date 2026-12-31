@@ -320,8 +320,6 @@ final class PullRequestsModel {
     }
 
     private func read(_ source: GitHubRepositoryName, generation: Int) async {
-        // As many as were loaded with Load More, so a refresh takes none of them away.
-        let loaded = list?.open.items.count ?? 0
         let searched = list.flatMap { $0.open.next != nil || !$0.beyond.isEmpty ? $0.repository : nil }
         let wantsClosed = showsClosedOnes
         do {

@@ -294,6 +294,19 @@ struct PullRequestThreadView: View {
     let thread: ReviewThread
     let now: Date
     var isInChanges = false
+    @State private var showsAll = false
+
+    /// How many comments show of a long one: half of them from its beginning, the others from its end.
+    static let most = 50
+
+    /// The comments that show, and how many between them don't. (One that waits to go out with your review always does.)
+    private var shown: (first: [HostingComment], hidden: Int, last: [HostingComment]) {
+        let all = thread.comments, part = Self.most / 2
+        // (A few more aren't worth a click.)
+        guard !showsAll, all.count >= Self.most + 5 else { return (all, 0, []) }
+        let between = all[part ..< all.count - part], waiting = between.filter(\.isPending)
+        return (Array(all.prefix(part)), between.count - waiting.count, waiting + all.suffix(part))
+    }
 
     private var isFolded: Bool { thread.isResolved && !page.unfoldedThreads.contains(thread.id) }
 
@@ -305,13 +318,26 @@ struct PullRequestThreadView: View {
                     line
                     excerpt(piece)
                 }
-                ForEach(thread.comments) { comment in
+                let (first, hidden, last) = shown
+                ForEach(first) { comment in
                     if showsHead || comment.id != thread.comments.first?.id { line }
+                    said(comment)
+                }
+                if hidden > 0 {
+                    line
+                    more(hidden)
+                }
+                ForEach(last) { comment in
+                    line
                     said(comment)
                 }
                 if thread.commentCount > thread.comments.count {
                     line
-                    more
+                    Text("Loading \(Formatters.count(thread.commentCount - thread.comments.count, "more comment", "more comments"))…")
+                        .font(.system(size: z(12)))
+                        .foregroundStyle(K.label2)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: z(30))
                 }
                 ThreadFooter(page: page, thread: thread)
             }
@@ -454,10 +480,9 @@ struct PullRequestThreadView: View {
         .padding(.vertical, z(10))
     }
 
-    /// Longer than one answer from GitHub holds.
-    private var more: some View {
-        Button { page.pulls?.openPage(thread.comments.first?.page) } label: {
-            Text("Show \(Formatters.count(thread.commentCount - thread.comments.count, "More Comment", "More Comments")) on GitHub")
+    private func more(_ count: Int) -> some View {
+        Button { showsAll = true } label: {
+            Text("Show " + Formatters.count(count, "More Comment", "More Comments"))
                 .font(.system(size: z(12), weight: .semibold))
                 .foregroundStyle(K.accentText)
                 .frame(maxWidth: .infinity)

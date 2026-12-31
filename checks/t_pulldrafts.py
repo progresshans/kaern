@@ -274,10 +274,12 @@ try:
     hub.trouble = None
     k('pulls', 'reload'); settle(lambda d: shown(d)['problem'] == '', label='connected again')
 
-    # --- A review that was begun, in a conversation with many pages: it can go out once all that goes out with it is here.
+    # --- A review that was begun, in a conversation with many pages, one of it a long talk with your answer at its end: it can go out
+    # once all that goes out with it is here.
     hub.pulls.append(pull(18, 'feat: a long talk', 'minji-park', 'feature/long-talk', opened=90, updated=1))
     talk = [thread('Sources/Talk.swift', i + 1, [text('minji-park', 'About line %d' % (i + 1), 80, 'PRRC')]) for i in range(43)]
     talk.append(thread('Sources/Talk.swift', 44, [text('progresshans', 'Not sent yet', 70, 'PRRC', state='PENDING')], review='PRR_begun'))
+    talk[0]['comments'] += [text('minji-park', 'And %d' % i, 80 - i, 'PRRC') for i in range(58)] + [text('progresshans', 'Not sent either', 5, 'PRRC', state='PENDING')]
     hub.pages[18] = page(threads=talk, files=[pullpages.file('Sources/Talk.swift', 44, 0)])
     hub.pages[18]['pending'] = {'id': 'PRR_begun', 'body': ''}
     hub.more.clear()
@@ -290,10 +292,15 @@ try:
     k('pulls', 'submit'); sync()
     assert hub.count('SubmitPullRequestReview') == before and hub.pages[18]['pending'], 'a comment nobody saw goes out with it'
     hub.more.set()
-    d = settle(lambda d: not shown(d)['partial'] and len(writing(d)['pending']) == 1, label='all of it')
-    assert writing(d)['canSubmit']
+    d = settle(lambda d: not shown(d)['partial'] and len(writing(d)['pending']) == 2, label='all of it')
+    assert writing(d)['canSubmit'] and writing(d)['pending'][0].endswith('Not sent either'), writing(d)['pending']
+    # (What GitHub answers when a long talk is resolved has its beginning only.)
+    long = talk[0]['id']
+    k('pulls', 'review', 'off'); k('pulls', 'resolve', long); d = sent('resolved')
+    assert next(t for t in writing(d)['threads'] if t.startswith(long)).endswith('resolved 60') and writing(d)['canSubmit'], writing(d)['threads'][0]
+    k('pulls', 'unfold', long); settle(); snap('pulldrafts-longtalk', mode)
     k('pulls', 'submit'); d = sent('the review')
-    assert hub.pages[18]['pending'] is None and hub.pages[18]['threads'][-1]['comments'][0]['state'] == 'SUBMITTED'
+    assert hub.pages[18]['pending'] is None and [hub.pages[18]['threads'][at]['comments'][-1]['state'] for at in (0, -1)] == ['SUBMITTED', 'SUBMITTED']
     hub.pulls.pop()
     k('pulls', 'decide', 'comment'); open_page(15)
 

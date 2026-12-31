@@ -26,7 +26,8 @@ enum Piece {
     }
 
     static func thread(_ id: String, review: String?, path: String = "Sources/Marker.swift", line: Int? = 31, first: Int? = nil, state: String = "SUBMITTED", outdated: Bool = false,
-                       resolvedBy: String? = nil, subject: String = "LINE", comments: Int = 1, at time: String = "2026-09-29T07:10:00Z") -> String {
+                       resolvedBy: String? = nil, subject: String = "LINE", comments: Int = 1, next: String? = nil,
+                       at time: String = "2026-09-29T07:10:00Z") -> String {
         let all = (0 ..< comments).map { #"{"state": "\#(state)", \#(text("\(id)-\($0)", "Comment \($0)", at: time))}"# }.joined(separator: ",")
         func number(_ value: Int?) -> String { value.map(String.init) ?? "null" }
         return #"""
@@ -34,7 +35,7 @@ enum Piece {
          "originalLine": \#(number(line)), "originalStartLine": \#(number(first)), "diffSide": "RIGHT", "startDiffSide": \#(first == nil ? "null" : "\"RIGHT\""), "subjectType": "\#(subject)",
          "viewerCanReply": true, "viewerCanResolve": \#(resolvedBy == nil), "viewerCanUnresolve": \#(resolvedBy != nil), "resolvedBy": \#(person(resolvedBy)),
          "start": {"nodes": [{"diffHunk": "@@ -20,6 +22,9 @@ final class Marker {\n a\n b\n-c\n+d\n+e\n+f", "pullRequestReview": \#(review.map { "{\"id\": \"\($0)\"}" } ?? "null"), "originalCommit": {"oid": "c1"}}]},
-         "comments": {"totalCount": \#(comments), "nodes": [\#(all)]}}
+         "comments": {"totalCount": \#(next == nil ? comments : 5), "pageInfo": {"hasNextPage": \#(next != nil), "endCursor": \#(next.map { "\"\($0)\"" } ?? "null")}, "nodes": [\#(all)]}}
         """#
     }
 
@@ -65,6 +66,8 @@ private struct Board: Sendable {
     /// By the cursor they come after ("" is the first page).
     var timeline: [String: String] = ["": Piece.page([])]
     var threads: [String: String] = ["": Piece.page([])]
+    /// The next comments of a long conversation.
+    var comments: [String: String] = [:]
     var moreFiles: String?
     var moreChecks: String?
     var extra = ""
@@ -101,6 +104,7 @@ private struct Board: Sendable {
                     + (errors.map { ", \"errors\": \($0)" } ?? "") + "}")
             case "PullRequestTimeline": part("timelineItems", timeline[after])
             case "PullRequestThreads": part("reviewThreads", threads[after])
+            case "PullRequestComments": .init(body: #"{"data": {"t0": {"comments": \#(comments[variables["a0"] as? String ?? ""] ?? "null")}}}"#)
             case "PullRequestFiles": part("files", moreFiles)
             case "PullRequestChecks": part("checks", moreChecks.map { "{\"contexts\": \($0)}" })
             default: .init(status: 500, body: "{}")
@@ -273,6 +277,30 @@ struct PullRequestDetailsTests {
         // PRR_2 only holds an answer in another thread. T4's review isn't there: it stands for itself, at its time.
         #expect(details.conversation.map { $0.threads.map(\.id) } == [["T1", "T2"], ["T3"], ["T4"], []])
         #expect(details.conversation.map(\.id) == ["PRR_1", "PRR_3", "thread:T4", "PRR_4"])
+    }
+
+    /// A conversation with more comments than come with it: all of them are read, and a review that was begun waits for them.
+    @Test func readsAllOfALongConversation() async throws {
+        func said(_ id: String, _ state: String = "SUBMITTED") -> String { #"{"state": "\#(state)", \#(Piece.text(id))}"# }
+        let board = Board(
+            pending: #"[{"id": "PRR_mine", "body": ""}]"#, timeline: ["": Piece.page([Piece.review("PRR_1", "COMMENTED", "")])],
+            threads: ["": Piece.page([Piece.thread("T1", review: "PRR_1", comments: 2, next: "m2"), Piece.thread("T2", review: "PRR_1")])],
+            comments: ["m2": Piece.page([said("T1-1"), said("T1-2")], next: "m3"), "m3": Piece.page([said("T1-3"), said("T1-4", "PENDING")])])
+        let (github, client) = board.client
+        var details = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15)
+        #expect(details.isPartial && !details.isReviewComplete && !details.hasMoreConversation, "an answer that waits may be further down")
+        details = try await client.rest(of: details)
+        #expect(details.isPartial && details.threads[0].comments.map(\.id) == ["T1-0", "T1-1", "T1-2"])
+        details = try await client.rest(of: details)
+        #expect(!details.isPartial && details.isReviewComplete)
+        #expect(details.threads[0].comments.map(\.id) == ["T1-0", "T1-1", "T1-2", "T1-3", "T1-4"] && details.threads[0].comments.last?.isPending == true)
+        #expect(details.threads[0].commentCount == 5 && details.threads[1].comments.count == 1)
+        // What comes back when it's resolved has its first comments only: the others stay.
+        var again = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15).threads[0]
+        again.isResolved = true
+        details.update(again)
+        #expect(details.threads[0].isResolved && details.threads[0].comments.count == 5 && !details.isPartial)
+        withExtendedLifetime(github) {}
     }
 
     @Test func readsTheRestOfALongOne() async throws {

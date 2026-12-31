@@ -198,6 +198,8 @@ public struct ReviewThread: Sendable, Hashable, Codable, Identifiable {
     public var comments: [HostingComment]
     /// How many there are on GitHub.
     public var commentCount: Int
+    /// Where they go on, when not all of them came with it.
+    var next: String?
 
     public init(id: String, path: String, isOnFile: Bool = false, side: Side = .new, line: Int? = nil, firstLine: Int? = nil, originalLine: Int? = nil,
                 originalFirstLine: Int? = nil, originalCommit: String? = nil, isOutdated: Bool = false, isResolved: Bool = false,
@@ -494,12 +496,13 @@ public struct PullRequestDetails: Sendable, Hashable, Codable {
 
     public var number: Int { pull.number }
     /// Something is still to be read (``GitHubClient/rest(of:)``): a long conversation, hundreds of files.
-    public var isPartial: Bool { !rest.isEmpty }
+    public var isPartial: Bool { !rest.isEmpty || threads.contains { $0.next != nil } }
     /// More of the conversation is still to be read.
     public var hasMoreConversation: Bool { rest.timeline != nil || rest.threads != nil }
 
-    /// Every comment of the review you haven't submitted is here. (A long conversation's others are still to be read.)
-    public var isReviewComplete: Bool { pendingReview == nil || rest.threads == nil }
+    /// Every comment of the review you haven't submitted is here. (While a long conversation is read, some may still come: one of
+    /// its threads, or an answer far down in one.)
+    public var isReviewComplete: Bool { pendingReview == nil || (rest.threads == nil && !threads.contains { $0.next != nil }) }
 
     /// Its commits, the first one first.
     public var commits: [HostingCommit] {

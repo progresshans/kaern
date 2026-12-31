@@ -349,7 +349,16 @@ extension PullRequestDetails {
     }
 
     public mutating func update(_ thread: ReviewThread) {
-        if let at = threads.firstIndex(where: { $0.id == thread.id }) { threads[at] = thread } else { threads.append(thread) }
+        guard let at = threads.firstIndex(where: { $0.id == thread.id }) else {
+            threads.append(thread)
+            return
+        }
+        let known = threads[at]
+        threads[at] = thread
+        guard thread.next != nil else { return }
+        // Of a long one only the first comments come with an answer. The others are here already.
+        threads[at].comments += known.comments.filter { comment in !thread.comments.contains { $0.id == comment.id } }
+        threads[at].next = known.next
     }
 
     public mutating func setResolved(_ isResolved: Bool, thread: String) {

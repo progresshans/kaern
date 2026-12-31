@@ -59,7 +59,7 @@ private struct ConversationLines: View {
     /// What a line weighs: the comments in it, and one for itself.
     private static func weight(_ entry: OpenPullRequest.Entry, _ page: OpenPullRequest) -> Int {
         guard case .item(_, let threads, _) = entry.content else { return 1 }
-        return threads.prefix(ReviewThreads.first).reduce(1) { $0 + ($1.isResolved && !page.unfoldedThreads.contains($1.id) ? 0 : $1.comments.count) }
+        return threads.prefix(ReviewThreads.first).reduce(1) { $0 + ($1.isResolved && !page.unfoldedThreads.contains($1.id) ? 0 : min($1.comments.count, PullRequestThreadView.most)) }
     }
 
     /// The lines that show: the first ones, and the last ones after the `hidden` between them.
