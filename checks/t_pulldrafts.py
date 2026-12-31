@@ -252,6 +252,16 @@ try:
     k('dismiss')
     hub.troubles = {}
 
+    # --- All of the changes are gone (a force-push): what wasn't sent about them can still be had.
+    open_page(14); k('pulls', 'side', 'changes'); settle(lambda d: shown(d)['changes'] == 'ready' and not shown(d)['reading'], label='the notes, once more')
+    k('pulls', 'write', 'new', 37, NOTES); k('pulls', 'written', 'About nothing now'); k('pulls', 'leaveLines')
+    was_page = dict(hub.pages[14]); hub.pages[14].update(head=was_page['base'], files=[]); k('pulls', 'reload')
+    d = settle(lambda d: shown(d)['changes'] == 'ready' and not shown(d)['reading'] and shown(d)['changed'] == [], label='no changes')
+    snap('pulldrafts-nothing', mode)
+    assert len(d['driver']['frames'].get('strayDrafts', [])) == 4 and len(writing(d)['lines']) == 1, (d['driver']['frames'].keys(), writing(d)['lines'])
+    hub.pages[14].update(was_page); k('pulls', 'reload'); settle(lambda d: shown(d)['changed'] != [] and not shown(d)['reading'], label='and back')
+    k('pulls', 'discardLines'); open_page(15)
+
     # --- Thrown away, and brought back when something else was begun in its place: that isn't lost.
     hold_at('toast')
     mine, was = last('IssueComment')['id'], last('IssueComment')['body']

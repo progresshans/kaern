@@ -100,13 +100,34 @@ struct PullRequestChangesView: View {
     }
 
     private var nothing: some View {
-        Text(page.commit == nil ? "This pull request changes no files" : "This commit changes no files")
-            .font(.system(size: z(13), weight: .semibold))
-            .foregroundStyle(K.label2)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        instead {
+            Text(page.commit == nil ? "This pull request changes no files" : "This commit changes no files")
+                .font(.system(size: z(13), weight: .semibold))
+                .foregroundStyle(K.label2)
+        }
+    }
+
+    /// What stands there instead of the changes. Comments on them that weren't sent are under it: their texts can still be had.
+    private func instead(isLost: Bool = true, @ViewBuilder _ what: () -> some View) -> some View {
+        let written = page.commit == nil ? page.lineDrafts.map(\.id).filter { page.lineTexts[$0]?.isBlank == false } : []
+        let what = what()
+        return GeometryReader { room in
+            ScrollView {
+                VStack(spacing: z(28)) {
+                    what
+                    if !written.isEmpty { StrayDrafts(page: page, ids: written, isLost: isLost) }
+                }
+                .padding(z(40))
+                .frame(maxWidth: .infinity, minHeight: room.size.height)
+            }
+        }
     }
 
     private func failure(_ why: String) -> some View {
+        instead(isLost: false) { reason(why) }
+    }
+
+    private func reason(_ why: String) -> some View {
         VStack(spacing: z(8)) {
             Text("The changes couldn’t be loaded").font(.system(size: z(15), weight: .bold))
             Text(why)
@@ -125,8 +146,6 @@ struct PullRequestChangesView: View {
             }
             .padding(.top, z(8))
         }
-        .padding(z(40))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -472,14 +491,18 @@ private struct ChangesRowView: View {
     }
 }
 
-/// Comments that weren't sent about files that aren't in the changes anymore: their texts can still be had.
+/// Comments that weren't sent about files that aren't in the changes anymore, or while there are no changes to show: their
+/// texts can still be had.
 private struct StrayDrafts: View {
     let page: OpenPullRequest
     let ids: [UUID]
+    /// Their files aren't in the changes. (Else that isn't known.)
+    var isLost = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: z(8)) {
-            Text(ids.count == 1 ? "A comment you didn’t send is about a file that isn’t in the changes anymore" : "\(ids.count) comments you didn’t send are about files that aren’t in the changes anymore")
+            Text((ids.count == 1 ? "A comment you didn’t send is " : "\(ids.count) comments you didn’t send are ")
+                + (!isLost ? "still here" : ids.count == 1 ? "about a file that isn’t in the changes anymore" : "about files that aren’t in the changes anymore"))
                 .font(.system(size: z(12)))
                 .foregroundStyle(K.label2)
             ForEach(page.lineDrafts.filter { ids.contains($0.id) }) { line in
@@ -487,6 +510,7 @@ private struct StrayDrafts: View {
             }
         }
         .frame(maxWidth: z(620), alignment: .leading)
+        .debugFrame("strayDrafts")
     }
 }
 
