@@ -248,6 +248,10 @@ final class OpenPullRequest {
     func close() {
         isClosed = true
         readTask?.cancel()
+        // (One that was cancelled doesn't come back to say that it's over.)
+        readTask = nil
+        isReading = false
+        readsAgain = false
         againTask?.cancel()
         changesTask?.cancel()
         loadingChanges = nil
@@ -344,7 +348,7 @@ final class OpenPullRequest {
     /// Reads GitHub again, and waits for it. (A read under way may have begun too early: then it's the one after it.)
     func reread() async {
         refresh()
-        while let task = readTask { await task.value }
+        while !isClosed, let task = readTask { await task.value }
     }
 
     /// Shows what was sent, before GitHub is read again.

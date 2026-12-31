@@ -260,6 +260,18 @@ try:
     k('dismiss')
     hub.troubles = {}
 
+    # --- The tab closes while the page is read again for a comment that was just posted: Kaern goes on, and the draft is gone.
+    open_page(14)
+    k('pulls', 'side', 'changes'); settle(lambda d: shown(d)['changes'] == 'ready', label='the notes again')
+    notes_draft = file().replace('/15.json', '/14.json')
+    k('pulls', 'write', 'new', 37, NOTES); k('pulls', 'written', 'The last one')
+    until(lambda d: os.path.exists(notes_draft), label='its draft on disk')
+    hold_at('pullPage')
+    k('pulls', 'send', 'single'); until(lambda d: 'pullPage' in d['driver']['holding'], label='the page read again')
+    k('close', 'powerlens'); until(lambda d: d['active'].get('name') != 'powerlens', label='the tab closed')
+    k('release', 'pullPage'); sync()
+    until(lambda d: not os.path.exists(notes_draft), label='the draft gone')
+
     quit_app()
     kept = json.load(open(file()))
     assert kept['comment'] == 'Half a thought' and kept['lines'][0]['text'] == 'And half of another', kept
