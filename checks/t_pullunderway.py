@@ -111,6 +111,37 @@ try:
     hub.trouble = None
     k('pulls', 'reload'); settle(lambda d: shown(d)['problem'] == '', label='connected again')
 
+    # --- Sent, and no answer came: the same words somewhere else aren't it, and in its own place they are.
+    def without_answer(trouble, *post):
+        """Sends something that never gets there ('silence'), or that does without saying so ('lost'), and reads GitHub again."""
+        for name in ('AddComment', 'AddPullRequestReviewThreadReply', 'AddPullRequestReview'): hub.troubles[name] = trouble
+        k('pulls', *post); settle(lambda d: shown(d)['problem'] == 'unreachable' and not writing(d)['sending'], label='no answer: ' + post[0])
+        hub.troubles = {}
+    def again():
+        k('pulls', 'reload'); return settle(lambda d: shown(d)['problem'] == '', label='GitHub answers again')
+    b, line = shown(d)['threads'][2], made['tracker'] + 1
+    k('pulls', 'reply', a); k('pulls', 'answer', a, 'Done')
+    without_answer('silence', 'sendReply', a)
+    next(t for t in PAGE()['threads'] if t['id'] == b)['comments'].append(text('progresshans', 'Done', 0, 'PRRC'))
+    PAGE()['timeline'].append(comment('progresshans', 'Done', 0))
+    d = again(); assert writing(d)['replies'] == {a: 'Done'}, writing(d)['replies']
+    without_answer('lost', 'sendReply', a)
+    d = again(); assert writing(d)['replies'] == {}, writing(d)['replies']
+    k('pulls', 'comment', 'Fine')
+    without_answer('silence', 'post')
+    PAGE()['threads'][0]['comments'].append(text('progresshans', 'Fine', 0, 'PRRC'))
+    d = again(); assert writing(d)['comment'] == 'Fine', writing(d)['comment']
+    without_answer('lost', 'post')
+    d = again(); assert writing(d)['comment'] == '', writing(d)['comment']
+    k('pulls', 'side', 'changes'); settle(lambda d: shown(d)['changes'] == 'ready', label='the changes')
+    k('pulls', 'write', 'new', line, TRACKER); k('pulls', 'written', 'nit')
+    without_answer('silence', 'send', 'single')
+    PAGE()['threads'].append(thread(TRACKER, line - 1, [text('progresshans', 'nit', 0, 'PRRC')]))
+    d = again(); assert writing(d)['lines'] == ['open RIGHT%d %s: nit' % (line, TRACKER)], writing(d)['lines']
+    without_answer('lost', 'send', 'single')
+    d = again(); assert writing(d)['lines'] == [], writing(d)['lines']
+    k('pulls', 'side', 'conversation')
+
     # --- A review that was begun, in a conversation with many pages, one of it a long talk with your answer at its end: it can go out
     # once all that goes out with it is here.
     hub.pulls.append(pull(18, 'feat: a long talk', 'minji-park', 'feature/long-talk', opened=90, updated=1))

@@ -247,17 +247,31 @@ extension OpenPullRequest {
         PullRequestStore.store(details, readAt: readAt, for: source, login: login)
     }
 
-    /// What was sent without an answer may be on GitHub after all: then its draft goes.
+    /// What was sent without an answer may be on GitHub after all: then its draft goes. It has to be in its own place there: the
+    /// same words ("Done") may have been said somewhere else.
     func dropSentDrafts() {
         guard !unsure.isEmpty, let details else { return }
         for (key, sent) in unsure {
             unsure[key] = nil
-            guard details.comments.contains(where: { $0.isYours && !sent.known.contains($0.id) && $0.markdown.asSent == sent.text }) else { continue }
-            if key == Self.key(.comment), let rest = comment.text.added(after: sent.text) { comment.text = rest }
-            if key == Self.key(.review), reviewWords.text.asSent == sent.text { reviewWords.text = "" }
-            for (thread, reply) in replies where key == Self.key(.reply(thread)) { wasSent(sent.text, from: reply, to: thread) }
-            for line in lineDrafts where key == Self.key(.lines(line.id)) && lineTexts[line.id]?.text.asSent == sent.text { dropLines(line.id) }
+            func isIt(_ comment: HostingComment) -> Bool { comment.isYours && !sent.known.contains(comment.id) && comment.markdown.asSent == sent.text }
+            let isComment = details.timeline.contains { if case .comment(let there) = $0.kind { isIt(there) } else { false } }
+            let isReview = details.timeline.contains { if case .review(let words, _) = $0.kind { isIt(words) } else { false } }
+            if key == Self.key(.comment), isComment, let rest = comment.text.added(after: sent.text) { comment.text = rest }
+            if key == Self.key(.review), isReview, reviewWords.text.asSent == sent.text { reviewWords.text = "" }
+            for (thread, reply) in replies where key == Self.key(.reply(thread)) {
+                if details.threads.contains(where: { $0.id == thread && $0.comments.contains(where: isIt) }) { wasSent(sent.text, from: reply, to: thread) }
+            }
+            for line in lineDrafts where key == Self.key(.lines(line.id)) && lineTexts[line.id]?.text.asSent == sent.text {
+                if details.threads.contains(where: { isOn($0, line) && $0.comments.first.map(isIt) == true }) { dropLines(line.id) }
+            }
         }
+    }
+
+    /// A conversation is where a comment on lines goes: on them, as they're counted now or were then, or on the file.
+    private func isOn(_ thread: ReviewThread, _ draft: PullRequestDraft.OnLines) -> Bool {
+        guard thread.path == draft.path else { return false }
+        if thread.isOnFile { return draft.line == nil || isBehind(draft) }
+        return thread.side == draft.side && draft.line != nil && (thread.line == draft.line || thread.originalLine == draft.line)
     }
 
     /// An answer is on GitHub: its box goes, unless something was added to it meanwhile.
