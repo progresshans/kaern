@@ -100,12 +100,13 @@ struct PullRequestListView: View {
     @ViewBuilder
     private var sourceName: some View {
         if let source = pulls.source {
-            let name = Text(pulls.list?.repository ?? source.fullName).font(.system(size: z(12)))
+            // (As GitHub writes it, unless its server has to be named, too.)
+            let title = pulls.title(of: source), name = Text(title == source.fullName ? pulls.list?.repository ?? title : title).font(.system(size: z(12)))
             if pulls.sources.count > 1 {
                 Menu {
                     ForEach(pulls.sources, id: \.self) { other in
                         Button { pulls.choose(other) } label: {
-                            if other == source { Label(other.fullName, systemImage: "checkmark") } else { Text(other.fullName) }
+                            if other == source { Label(title, systemImage: "checkmark") } else { Text(pulls.title(of: other)) }
                         }
                     }
                 } label: {

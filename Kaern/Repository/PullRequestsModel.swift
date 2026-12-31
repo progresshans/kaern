@@ -124,7 +124,7 @@ final class PullRequestsModel {
         let found = GitHubRepositoryName.all(in: repository.remotes, servers: servers)
         if found != sources { sources = found }
         let chosen = Self.choice(for: repository.path)
-        let next = found.first { $0.fullName == chosen } ?? found.first
+        let next = found.first { Self.key(of: $0) == chosen } ?? found.first
         let accounts = next.map(GitHubAccess.accounts(for:)) ?? []
         let isSame = next == source && isSignedIn == !accounts.isEmpty && (login == nil || accounts.contains { $0.login == login })
         guard !isSame else { return }
@@ -168,9 +168,18 @@ final class PullRequestsModel {
     func choose(_ name: GitHubRepositoryName) {
         guard let repository, name != source else { return }
         var choices = UserDefaults.kaern.dictionary(forKey: SettingsKey.pullRequestSources) as? [String: String] ?? [:]
-        choices[repository.path] = name.fullName
+        choices[repository.path] = Self.key(of: name)
         UserDefaults.kaern.set(choices, forKey: SettingsKey.pullRequestSources)
         updateSource()
+    }
+
+    /// With its server: the same name can be on two.
+    private static func key(of source: GitHubRepositoryName) -> String { "\(source.host)/\(source.fullName)" }
+
+    /// What one of `sources` is called: with its server when another one has the same name.
+    func title(of source: GitHubRepositoryName) -> String {
+        let isAlone = !sources.contains { $0.host != source.host && $0.fullName.caseInsensitiveCompare(source.fullName) == .orderedSame }
+        return isAlone ? source.fullName : "\(source.fullName) · \(source.host)"
     }
 
     private static func choice(for path: String) -> String? {

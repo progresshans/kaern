@@ -39,7 +39,8 @@ extension DebugDriver {
         case "more": pulls.readMore()
         case "refresh": pulls.refresh()
         case "open": if let number = Int(rest) { pulls.open(number) }
-        case "choose": pulls.sources.first { $0.fullName == rest }.map(pulls.choose)
+        // choose <owner/name> | choose <server/owner/name>
+        case "choose": pulls.sources.first { $0.fullName == rest || "\($0.host)/\($0.fullName)" == rest }.map(pulls.choose)
         case "signIn": pulls.isSigningIn = rest != "off"
         case "token": typeToken(rest)
         case "signOut": HostingAccount.all.filter { $0.login == rest }.forEach { $0.remove() }
@@ -261,7 +262,7 @@ extension DebugDriver {
         }
         let notice = pulls.source.flatMap { PullRequestNotice(pulls: pulls, source: $0) }
         return [
-            "source": pulls.source?.fullName ?? "", "sources": pulls.sources.map(\.fullName), "stage": "\(pulls.stage)",
+            "source": pulls.source?.fullName ?? "", "host": pulls.source?.host ?? "", "sources": pulls.sources.map(pulls.title), "stage": "\(pulls.stage)",
             "problem": pulls.problem.map { "\($0)" } ?? "", "reading": pulls.isReading, "readingMore": pulls.isReadingMore,
             "readAt": pulls.readAt?.timeIntervalSince1970 ?? 0,
             "filter": pulls.filter.rawValue, "closed": pulls.showsClosed, "query": pulls.query, "oldest": pulls.oldestFirst,

@@ -186,6 +186,18 @@ try:
     k('pulls', 'choose', REPOSITORY)
     d = settle(lambda d: pulls(d)['source'] == REPOSITORY and pulls(d)['sidebar'] == [15, 14, 13, 11])
 
+    # The same name on another server is another repository, and is called by its server, too.
+    keep_token('ghp_check', host='github.example.com')
+    k('fakeAccount', 'progresshans', 'github.example.com', 'Han', 'Hyeonjin')
+    g(PL, 'remote', 'add', 'work', 'https://github.example.com/%s.git' % REPOSITORY)
+    settle(lambda d: pulls(d)['sources'] == [REPOSITORY + ' · github.com', 'someone/powerlens', REPOSITORY + ' · github.example.com'], label='two servers')
+    k('pulls', 'choose', 'github.example.com/' + REPOSITORY)
+    settle(lambda d: pulls(d)['host'] == 'github.example.com' and pulls(d)['stage'] == 'ready', label='the one on the other server')
+    snap('pullstate-servers', mode)
+    k('pulls', 'choose', 'github.com/' + REPOSITORY)
+    settle(lambda d: pulls(d)['host'] == 'github.com' and pulls(d)['stage'] == 'ready', label='the usual one')
+    g(PL, 'remote', 'remove', 'work'); settle(lambda d: len(pulls(d)['sources']) == 2, label='one server')
+
     # --- A sign-in that ends while something is sent: the page says so, and goes on once you've signed in again.
     open_page(15)
     hub.troubles['AddComment'] = 401, {}, {'message': 'Bad credentials'}
@@ -214,7 +226,7 @@ try:
     d = settle(lambda d: pulls(d)['stage'] == 'ready', label='permission given')
 
     # --- Signing out takes everything that account could see.
-    until(lambda d: len(kept()) >= 2, label='what was read, on disk')
+    until(lambda d: len(kept()) >= 3 and all(any(f.startswith(host + '/') for f in kept()) for host in ('github.com', 'github.example.com')), label='what was read, on disk')
     k('pulls', 'signOut', 'progresshans')
     d = settle(lambda d: pulls(d)['stage'] == 'signedOut', label='signed out')
     until(lambda d: kept() == [], label='nothing left on disk')
