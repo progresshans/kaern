@@ -96,6 +96,16 @@ try:
     hub.pages[16].update(mergeable='MERGEABLE', status='CLEAN')
     until(lambda d: shown(d)['stand'][1] == 'No conflicts with develop', seconds=12, label='asked again by itself')
 
+    # --- Merged on GitHub meanwhile: the list is read again for that, once, also when it can't be.
+    hub.troubles['PullRequests'] = 503, {}, 'Busy'
+    hub.pulls[0]['state'] = 'MERGED'
+    before = len(hub.asked)
+    k('pulls', 'reload')
+    settle(lambda d: shown(d)['state'] == 'merged' and pulls(d)['problem'].startswith('failed'), label='#16 merged')
+    assert asked(hub, before) == sorted(PAGE_QUERIES + ['PullRequests']), '%d requests' % (len(hub.asked) - before)
+    hub.troubles = {}
+    k('pulls', 'refresh'); settle(lambda d: 16 not in pulls(d)['sidebar'], label='gone from the open ones')
+
     # --- Pictures that didn't come: a plate with their words, and another try with the next read, when the Mac is online again and
     # when the page opens. One that isn't there at all isn't asked for again.
     def pictures(d): return shown(d)['pictures'], hub.count('away.svg'), hub.count('gone.svg')

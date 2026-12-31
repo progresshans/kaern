@@ -268,9 +268,14 @@ final class PullRequestsModel {
 
     /// Asks GitHub again, unless the list is from the last `age` seconds.
     func refresh(olderThan age: TimeInterval = 0) {
-        guard let source, isSignedIn else { return }
+        guard source != nil, isSignedIn else { return }
         if age == 0 { askedAbout = [] }
         shownPage?.refresh(olderThan: age)
+        refreshList(olderThan: age)
+    }
+
+    private func refreshList(olderThan age: TimeInterval = 0) {
+        guard let source, isSignedIn else { return }
         if age > 0 {
             switch problem {
             case nil:
@@ -298,7 +303,7 @@ final class PullRequestsModel {
             isReading = false
             if readsAgain {
                 readsAgain = false
-                refresh()
+                refreshList()
             }
         }
     }
@@ -668,8 +673,8 @@ final class PullRequestsModel {
     func noticed(_ pull: PullRequest, of source: GitHubRepositoryName) {
         guard source == self.source, let known = pullRequest(pull.number), known != pull else { return }
         if known.state != pull.state {
-            // It's in the other list now.
-            refresh()
+            // It's in the other list now. (Only the list is read again: the page was just now, and it would come back here.)
+            refreshList()
             return
         }
         if let at = list?.open.items.firstIndex(where: { $0.number == pull.number }) { list?.open.items[at] = pull }
