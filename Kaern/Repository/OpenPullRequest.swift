@@ -335,7 +335,7 @@ final class OpenPullRequest {
             // Comments that came in while the page was open are new as well.
             if seen == nil { look(after: Self.comments(in: before)) }
             PullRequestStore.store(answer.value, readAt: now, for: source, login: answer.login)
-            pulls.noticed(answer.value.pull, of: source)
+            pulls.noticed(answer.value.pull, of: source, as: answer.login)
             dropSentDrafts()
             askAgainAboutMerging()
         } catch {
@@ -371,7 +371,7 @@ final class OpenPullRequest {
         }
         show(changed, texts: texts, readAt: readAt)
         // (After its account signed out the list is another one's.)
-        if !isClosed { pulls?.noticed(changed.pull, of: source) }
+        if !isClosed { pulls?.noticed(changed.pull, of: source, as: login) }
     }
 
     /// What's known of it: what GitHub says about it, and what only the list knows.

@@ -42,11 +42,22 @@ public struct PullRequestCache: Sendable {
     public func store(_ details: PullRequestDetails, readAt: Date, for repository: GitHubRepositoryName, login: String) {
         let folder = openedFolder(for: repository, login: login)
         write(details, readAt: readAt, to: folder.appending(path: "\(details.number).json", directoryHint: .notDirectory))
+        updateCachedRow(details.pull, readAt: readAt, for: repository, login: login)
         // The ones opened longest ago go.
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? []
         guard files.count > Self.mostOpened else { return }
         let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
         for (file, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(Self.mostOpened) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// A newly reviewed PR should still look reviewed after reopening offline. Update just the saved first page
+    /// (including search hits), preserving the list's original age and the viewer's team membership.
+    private func updateCachedRow(_ pull: PullRequest, readAt: Date, for repository: GitHubRepositoryName, login: String) {
+        guard let saved = list(for: repository, login: login), saved.readAt <= readAt else { return }
+        var pages = PullRequestLists()
+        pages.replace(with: saved.value)
+        guard pages.notice(pull) == .updated, let updated = pages.list else { return }
+        store(updated, readAt: saved.readAt, for: repository, login: login)
     }
 
     /// The numbers of the ones that are kept.

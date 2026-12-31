@@ -31,14 +31,15 @@ final class PullRequestsModel {
     /// All that the remotes name (more than one: a fork, and the repository it was made from).
     private(set) var sources: [GitHubRepositoryName] = []
     private(set) var isSignedIn = false
-    private(set) var list: PullRequestList?
+    private var lists = PullRequestLists()
+    var list: PullRequestList? { lists.list }
     /// When GitHub gave `list`.
     private(set) var readAt: Date?
     /// Why the last read gave no list: `list` is the one from before.
     private(set) var problem: HostingProblem?
     private(set) var isReading = false
     /// The merged and closed ones, read when the list shows them.
-    private(set) var closed: PullRequestPage?
+    var closed: PullRequestPage? { lists.closed }
     private(set) var isReadingMore = false
 
     /// Shared by the sidebar's section and the list.
@@ -142,7 +143,7 @@ final class PullRequestsModel {
             for account in accounts {
                 guard let kept = await PullRequestStore.list(for: next, login: account.login) else { continue }
                 guard let self, self.generation == generation else { return }
-                self.list = kept.value
+                self.lists.replace(with: kept.value)
                 self.readAt = kept.readAt
                 self.login = account.login
                 self.refsChanged()
@@ -196,10 +197,9 @@ final class PullRequestsModel {
         readsAgain = false
         isReading = false
         isReadingMore = false
-        list = nil
+        lists = PullRequestLists()
         readAt = nil
         problem = nil
-        closed = nil
         login = nil
         unmerged = nil
         byBranch = [:]
@@ -320,6 +320,7 @@ final class PullRequestsModel {
     }
 
     private func read(_ source: GitHubRepositoryName, generation: Int) async {
+        let revision = lists.revision
         let searched = list.flatMap { $0.open.next != nil || !$0.beyond.isEmpty ? $0.repository : nil }
         let wantsClosed = showsClosedOnes
         do {
@@ -345,14 +346,14 @@ final class PullRequestsModel {
                 return (first, list, closed)
             }
             guard self.generation == generation, !Task.isCancelled else { return }
+            guard revision == lists.revision else { readsAgain = true; return }
             let (first, list, closed) = answer.value
             let now = Date.now
-            if list != self.list { self.list = list }
+            let keepClosed = !wantsClosed && showsClosedOnes && login == answer.login
+            lists.replace(with: list, closed: closed, keepingClosed: keepClosed)
             readAt = now
             problem = nil
             login = answer.login
-            // (Closed was chosen meanwhile: they were just read by themselves.)
-            if closed != nil || !showsClosedOnes { self.closed = closed }
             page?.updatePull()
             // Open ones that were asked for by their branches have to be asked for again: the list doesn't say how they stand now.
             if found.contains(where: \.isOpen) {
@@ -365,12 +366,12 @@ final class PullRequestsModel {
             if !wantsClosed { readClosedIfShown() }
         } catch {
             guard self.generation == generation, !Task.isCancelled, let problem = error as? HostingProblem else { return }
+            guard revision == lists.revision else { readsAgain = true; return }
             self.problem = problem
             if problem.isRefusal {
                 // This account can't open the repository (anymore): neither can it here.
-                list = nil
+                lists.replace(with: nil)
                 readAt = nil
-                closed = nil
                 found = []
                 askedAbout = []
                 byBranch = [:]
@@ -425,48 +426,52 @@ final class PullRequestsModel {
     /// Reads the first page of the closed ones once the list shows them.
     func readClosedIfShown() {
         guard showsClosedOnes, closed == nil, isSignedIn else { return }
-        readPage(closed: true, after: nil)
+        readPage(closed: true)
     }
 
     /// The next page of what the list shows.
     func readMore() {
-        if let next = (showsClosed ? closed : list?.open)?.next { readPage(closed: showsClosed, after: next) }
+        readPage(closed: showsClosed)
     }
 
-    private func readPage(closed isClosed: Bool, after cursor: String?) {
-        guard let source, moreTask == nil else { return }
-        let generation = generation, login = login
+    private func readPage(closed isClosed: Bool) {
+        guard let source, moreTask == nil, let login, let request = lists.request(closed: isClosed) else { return }
+        let generation = generation
         isReadingMore = true
         moreTask = Task { [weak self] in
             let result: Result<PullRequestPage, any Error>
             do {
                 guard let self else { return }
-                result = .success(try await ask(about: source, preferring: login) { client, _ in
-                    try await client.pullRequestPage(of: source.fullName, closed: isClosed, after: cursor)
-                }.value)
+                // Pages appended to a list have to belong to the same viewer.
+                result = .success(try await ask(about: source, as: login) { client in
+                    try await client.pullRequestPage(of: source.fullName, closed: isClosed, after: request.cursor)
+                })
             } catch {
                 result = .failure(error)
             }
             guard let self, self.generation == generation else { return }
             moreTask = nil
             isReadingMore = false
+            // Closed may have been chosen while another page was being read. Never loop on a failed Closed request.
+            defer { if !isClosed { readClosedIfShown() } }
+            switch lists.disposition(of: request) {
+            case .superseded: return
+            case .retry:
+                if showsClosedOnes == isClosed { readPage(closed: isClosed) }
+                return
+            case .current: break
+            }
+            guard self.login == login else { return }
             switch result {
             case .success(let page):
-                // (A refresh in between may have brought other pages: then this one's place is gone.)
-                if isClosed {
-                    if cursor == nil { closed = page } else if let closed, closed.next == cursor { self.closed = closed.appending(page) }
-                } else if let list, list.open.next == cursor {
-                    self.list = list.appending(page)
-                }
+                if lists.append(page, for: request) { refreshList() }
+                if !isClosed { updateBranches() }
             case .failure(let error):
                 if let problem = error as? HostingProblem {
                     self.problem = problem
                     if case .limit(let until) = problem { goOn(at: until) }
                 }
             }
-            // Closed was chosen while a page of the open ones was being read. (Closed ones that couldn't be read aren't asked for
-            // again here: that would go on for as long as GitHub can't be reached. The next read asks for them, too.)
-            if !isClosed { readClosedIfShown() }
         }
     }
 
@@ -476,7 +481,7 @@ final class PullRequestsModel {
     private var known: [PullRequest] { list.map { $0.open.items + $0.beyond } ?? [] }
 
     func pullRequest(_ number: Int) -> PullRequest? {
-        known.first { $0.number == number } ?? closed?.items.first { $0.number == number }
+        lists.pullRequest(number)
     }
 
     private func passes(_ pull: PullRequest, _ filter: Filter) -> Bool {
@@ -712,18 +717,15 @@ final class PullRequestsModel {
     }
 
     /// A pull request was read by itself: its row says the same, when the list is its repository's.
-    func noticed(_ pull: PullRequest, of source: GitHubRepositoryName) {
-        guard source == self.source, let known = pullRequest(pull.number) else { return }
-        let pull = pull.knowing(known)
-        guard known != pull else { return }
-        if known.state != pull.state {
+    func noticed(_ pull: PullRequest, of source: GitHubRepositoryName, as login: String?) {
+        guard source == self.source, login == self.login else { return }
+        switch lists.notice(pull) {
+        case .unchanged: return
+        case .updated: updateBranches()
+        case .moved:
             // It's in the other list now. (Only the list is read again: the page was just now, and it would come back here.)
             refreshList()
-            return
         }
-        if let at = list?.open.items.firstIndex(where: { $0.number == pull.number }) { list?.open.items[at] = pull }
-        if let at = list?.beyond.firstIndex(where: { $0.number == pull.number }) { list?.beyond[at] = pull }
-        if let at = closed?.items.firstIndex(where: { $0.number == pull.number }) { closed?.items[at] = pull }
     }
 
     /// Shows a commit in the graph, when it's in there. `id` may be shortened.
