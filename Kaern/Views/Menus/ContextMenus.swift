@@ -367,7 +367,7 @@ enum ContextMenus {
 
     /// A file of the pull request that's open: a commit's file menu, at the pull request's last commit.
     static func pullRequestFileMenu(_ path: String, _ number: Int, _ r: RepositoryModel) -> NSMenu? {
-        guard let page = r.pullRequests.shownPage, page.number == number, let head = page.commit ?? page.pull?.headCommit else { return nil }
+        guard let page = r.pullRequests.shownPage, page.number == number, let head = page.changes?.head ?? page.commit ?? page.pull?.headCommit else { return nil }
         let menu = NSMenu(title: path)
         menu.autoenablesItems = false
         let name = (path as NSString).lastPathComponent
