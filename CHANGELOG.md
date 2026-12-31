@@ -44,6 +44,7 @@ What changed in each version of Kaern. A version's section is what its update wi
 
 ### Fixed
 
+- Line numbers from 1000 on have no comma anymore in blame and in the conflict editor.
 - The toolbar and status bar stay visible when a conflict or search bar appears, even with long lists of
   branches or changed files. In short windows, scroll the sidebar or file panel to reach the remaining controls.
 

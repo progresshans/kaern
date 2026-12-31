@@ -317,7 +317,7 @@ private struct HookOutputRow: View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: z(8)) {
                 if let path = line.path, let number = line.line {
-                    Text("\((path as NSString).lastPathComponent):\(number)")
+                    Text(verbatim: "\((path as NSString).lastPathComponent):\(number)")
                         .underline()
                         .foregroundStyle(K.accentText)
                         .fixedSize()
