@@ -6,7 +6,7 @@ this sign-in. Then the pull requests are there, and git, which Kaern starts, fet
 sign-in, while git's own helpers hear nothing of it. A token that ends gets its next one before it's used; two Kaerns on
 one Mac share the sign-in. One that GitHub took back says so, an organization that hasn't approved Kaern leads to where that's
 asked, and signing out ends the token on GitHub."""
-import base64, json, os, sys
+import base64, json, os, sys, threading
 sys.path.insert(0, os.path.dirname(__file__))
 from pullsample import *
 mode = sys.argv[1] if len(sys.argv) > 1 else 'light'
@@ -69,6 +69,17 @@ try:
     k('pulls', 'callback', gitHub.agree(page)); d = settle()
     assert not browser(d)['waiting'] and pulls(d)['accounts'] == [] and hub.asked == []
 
+    # Cancel while GitHub says who it is: nothing is said about that, the token it gave is over, and another one can be begun at once.
+    answer = threading.Event(); hub.troubles['user'] = lambda: (answer.wait(30), None)[1]
+    k('pulls', 'browser'); d = until(lambda d: browser(d)['waiting'], label='waiting once more')
+    k('pulls', 'callback', gitHub.agree(browser(d)['page'])); until(lambda d: hub.count('user') == 1, label='asked who it is')
+    k('pulls', 'browser', 'cancel'); k('pulls', 'browser')
+    until(lambda d: gitHub.revoked == gitHub.given, label='the token is over')
+    d = settle(); assert browser(d)['waiting'] and browser(d)['failure'] == '', browser(d)
+    k('pulls', 'browser', 'cancel'); d = settle(lambda d: not browser(d)['waiting'], label='cancelled again')
+    assert browser(d)['failure'] == '' and pulls(d)['accounts'] == [] == list(kept()), browser(d)
+    answer.set(); hub.troubles = {}
+
     # --- What isn't the answer to this sign-in, and turning Kaern down on GitHub.
     for change, says in (({'state': 'other'}, 'What came back wasn’t the answer to this sign-in. Try again.'),
                          ({'code': None, 'error': 'access_denied', 'error_description': 'The user has denied your application access.'},
@@ -120,7 +131,7 @@ try:
     gitHub.lasts = 60
     d = sign_in('signed in again')
     ending, renewals = gitHub.given[-1], gitHub.renewals
-    assert gitHub.revoked == [gitHub.given[-2]], 'the sign-in before is over: %s' % gitHub.revoked
+    assert gitHub.revoked[1:] == [gitHub.given[-2]], 'the sign-in before is over: %s' % gitHub.revoked
     gitHub.lasts = 28800
     k('fetch'); k('pulls', 'refresh')
     d = settle(lambda d: gitHub.renewals > renewals and pulls(d)['problem'] == '' and not pulls(d)['reading'] and not d['active']['activity'], label='the next token')

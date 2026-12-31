@@ -156,15 +156,19 @@ public struct GitHubClient: Sendable {
         return decoder
     }()
 
-    /// Sends `request` with the token.
+    /// Sends `request` with the token. Throws a `URLError` without an answer, and `CancellationError` when the task was stopped.
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         var request = request
         // Without a token: public repositories only, 60 requests an hour.
         if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        let answer = try await session.data(for: request)
-        guard let renewal, (answer.1 as? HTTPURLResponse)?.statusCode == 401, let next = await renewal(token), next != token else { return answer }
-        request.setValue("Bearer \(next)", forHTTPHeaderField: "Authorization")
-        return try await session.data(for: request)
+        do {
+            let answer = try await session.data(for: request)
+            guard let renewal, (answer.1 as? HTTPURLResponse)?.statusCode == 401, let next = await renewal(token), next != token else { return answer }
+            request.setValue("Bearer \(next)", forHTTPHeaderField: "Authorization")
+            return try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        }
     }
 
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type) async throws -> T {

@@ -36,7 +36,8 @@ class GitHub:
         self.others = {}            # another repository's pull requests by its name
         self.tokens = {'ghp_check'}  # the tokens it takes
         self.trouble = None          # (status, headers, body) for every answer, or 'silence' (it hangs up)
-        self.troubles = {}           # the same for one kind of question by its name; 'lost': it's done, and the answer never comes
+        self.troubles = {}           # the same for one kind of question by its name; 'lost': it's done, and the answer never comes;
+                                     # a function: it says which, each time (and may wait)
         self.people = ['minji-park', 'sungho-lee', 'yuna-seo']  # who else can be asked for reviews
         self.writer = pullwrites.Writer(self)
         self.hold = threading.Event()
@@ -78,6 +79,7 @@ class GitHub:
         if isMore: self.more.wait(60)
         if name == 'PullRequests': self.first.wait(60)
         trouble = self.trouble or self.troubles.get(name)
+        if callable(trouble): trouble = trouble()
         if trouble == 'lost': self._write(request, named, name, body)
         if trouble in ('silence', 'lost'):
             request.close_connection = True

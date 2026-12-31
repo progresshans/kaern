@@ -281,8 +281,8 @@ extension GitHubClient {
         let data: Data, response: URLResponse
         do {
             (data, response) = try await self.data(for: request)
-        } catch let error as URLError {
-            throw error.code == .cancelled ? CancellationError() : HostingProblem.unreachable
+        } catch is URLError {
+            throw HostingProblem.unreachable
         }
         let http = response as? HTTPURLResponse, status = http?.statusCode ?? 0
         guard !(200 ..< 300).contains(status) else { return }

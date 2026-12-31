@@ -115,18 +115,20 @@ final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
         }
         NSApp.activate()
         task = Task { [weak self] in
+            var given: GitHubSignInToken?
             do {
                 let token = try await app.token(for: code, of: authorization)
+                given = token
                 let user = try await GitHubClient(baseURL: app.apiURL, token: token.access).user()
                 try Task.checkCancellation()
                 await self?.signedIn(user, with: token)
-            } catch is CancellationError {
-            } catch let problem as GitHubSignInProblem {
-                self?.fail(Self.sentence(for: problem))
-            } catch let error as HostingError {
-                self?.fail("GitHub didn’t say who signed in: \(error.message)")
             } catch {
-                self?.fail(Self.sentence(for: .unreachable))
+                guard Task.isCancelled else {
+                    self?.fail(Self.sentence(for: error))
+                    return
+                }
+                // Cancelled, and maybe begun again since: nothing is said about this one, and a token it got already ends on GitHub.
+                if let given { Task { try? await app.revoke(given) } }
             }
         }
     }
@@ -153,6 +155,14 @@ final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
     private func fail(_ sentence: String) {
         stop()
         failure = sentence
+    }
+
+    private static func sentence(for error: any Error) -> String {
+        switch error {
+        case let problem as GitHubSignInProblem: sentence(for: problem)
+        case let error as HostingError: "GitHub didn’t say who signed in: \(error.message)"
+        default: sentence(for: GitHubSignInProblem.unreachable)
+        }
     }
 
     private static func sentence(for problem: GitHubSignInProblem) -> String {
