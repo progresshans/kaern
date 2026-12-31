@@ -6,7 +6,7 @@ instead of GitHub. A check says what there is (`hub.pulls`), who is asking (`hub
     hub.pulls = [pull(15, 'fix: …', author='sungho-lee', asked=['progresshans']), …]
     launch_prepared(…, prepare=hub.prepare(remotes…), extra=hub.arguments)
 """
-import http.server, json, re, threading, time
+import contextlib, http.server, json, re, threading, time
 import pullwrites, signins
 from pullpages import check, html, page
 
@@ -46,6 +46,7 @@ class GitHub:
         self.more.set()              # the same for what comes after a first page only
         self.first = threading.Event()
         self.first.set()             # and for the list's own question
+        self.delayed = {}            # a single reply held after it was made, while later requests go through
         self.asked = []              # (query name, variables) in the order asked
         self.team = []               # numbers GitHub's search finds for your teams
         self.now = threading.local() # the question that is being answered
@@ -65,6 +66,17 @@ class GitHub:
         self.signins = signins.SignIns(self)
 
     # --- answering
+
+    @contextlib.contextmanager
+    def delay_reply(self, name):
+        """Hold the next answer to `name` on the wire. The event says the server has already done its part."""
+        ready, release = threading.Event(), threading.Event()
+        self.delayed[name] = ready, release
+        try:
+            yield ready
+        finally:
+            self.delayed.pop(name, None)
+            release.set()
 
     def _answer(self, request):
         if self.signins.answers(request): return
@@ -88,6 +100,11 @@ class GitHub:
         isWrite = named.group(1) == 'mutation' if named else request.path.startswith('/api/v3/repos/')
         status, headers, answer = trouble or (self._write(request, named, name, body) if isWrite else self._reply(request, name, body.get('variables') or {}))
         data = answer.encode() if isinstance(answer, str) else json.dumps(answer).encode()
+        delayed = self.delayed.pop(name, None)
+        if delayed:
+            ready, release = delayed
+            ready.set()
+            release.wait(60)
         try:
             request.send_response(status)
             for key, value in headers.items(): request.send_header(key, value)
