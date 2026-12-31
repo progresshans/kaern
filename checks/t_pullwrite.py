@@ -98,6 +98,7 @@ try:
     settle(lambda d: mine not in writing(d)['edits'], label='nothing was changed: Esc closes it')
     k('pulls', 'edit', mine)
     k('pulls', 'edited', mine, 'Sure, I’ll take it.')
+    until(lambda d: writing(d)['typing'] == 'Sure, I’ll take it.', label='the box again, with the keyboard')
     k('press', 'escape')
     d = settle(lambda d: writing(d)['edits'].get(mine) == 'Sure, I’ll take it.', label='with changes in it, it stays')
     k('pulls', 'update', mine)
@@ -130,7 +131,7 @@ try:
     k('pulls', 'plus', 'new', '0', TRACKER)
     snap('pullwrite-lines', mode)
     k('pulls', 'write', 'new', made['constant'], TRACKER)
-    d = settle(lambda d: len(writing(d)['lines']) == 2, label='another line: the first one stays as a draft')
+    d = settle(lambda d: len(writing(d)['lines']) == 2 and writing(d)['typing'] == '', label='another line: the first one stays as a draft')
     assert writing(d)['lines'][0].startswith('draft RIGHT%d-%d' % (line, line + 3)), writing(d)['lines']
     k('press', 'escape')
     d = settle(lambda d: len(writing(d)['lines']) == 1 and not writing(d)['composing'], label='an empty box leaves nothing')
