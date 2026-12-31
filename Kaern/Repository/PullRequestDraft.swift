@@ -12,6 +12,38 @@ final class WrittenText {
     /// Counts the times it was set, for its box.
     private(set) var timesSet = 0
     @ObservationIgnored private let changed: () -> Void
+    @ObservationIgnored private var revision = 0
+
+    /// A new editor, or a replacement even with the same final words, is a different draft. Quotes can be
+    /// appended to the version on its way and stay in the box after that version is acknowledged.
+    struct Submission {
+        fileprivate let editor: WrittenText
+        fileprivate let revision: Int
+        let text: String
+    }
+
+    var submission: Submission { Submission(editor: self, revision: revision, text: words.asSent) }
+
+    func matches(_ sent: Submission) -> Bool { self === sent.editor && revision == sent.revision }
+
+    func append(_ more: String) {
+        guard !isBlank else { text = more; return }
+        replace(words.asSent + "\n\n" + more, appending: true)
+        timesSet += 1
+    }
+
+    /// Returns true when the entire box can be removed.
+    @discardableResult
+    func acknowledge(_ sent: Submission) -> Bool {
+        guard matches(sent) else { return false }
+        if words.asSent == sent.text {
+            text = ""
+            return true
+        }
+        guard !sent.text.isEmpty, let rest = words.added(after: sent.text) else { return false }
+        text = rest
+        return rest.isEmpty
+    }
 
     init(_ text: String = "", changed: @escaping () -> Void) {
         words = text
@@ -30,8 +62,11 @@ final class WrittenText {
     }
 
     /// Its box has it already.
-    func typed(_ text: String) {
+    func typed(_ text: String) { replace(text, appending: false) }
+
+    private func replace(_ text: String, appending: Bool) {
         guard text != words else { return }
+        if !appending { revision += 1 }
         words = text
         if isEmpty != text.isEmpty { isEmpty = text.isEmpty }
         if isBlank != text.isBlank { isBlank = text.isBlank }
@@ -122,7 +157,9 @@ extension String {
 /// The drafts on disk: a small file for each pull request with one. (Not among the caches, which macOS may clear.)
 enum PullRequestDraftStore {
     /// What's still to be written: a draft changes with every key, and is put together only when it's written.
-    private static var waiting: [URL: () -> PullRequestDraft] = [:]
+    private static var waiting: [URL: PullRequestDraftSession] = [:]
+    // A page, an in-flight request or a scheduled save keeps its editor alive. Browsing PRs must not retain them forever.
+    private static let sessions = NSMapTable<NSURL, PullRequestDraftSession>.strongToWeakObjects()
     private static var task: Task<Void, Never>?
 
     private static func file(_ number: Int, of repository: GitHubRepositoryName) -> URL {
@@ -139,14 +176,22 @@ enum PullRequestDraftStore {
         return SessionStore.defaultURL.deletingLastPathComponent().appending(path: "Drafts", directoryHint: .isDirectory)
     }
 
-    static func draft(_ number: Int, of repository: GitHubRepositoryName) -> PullRequestDraft {
-        let file = file(number, of: repository)
-        if let draft = waiting[file] { return draft() }
-        return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(PullRequestDraft.self, from: $0) } ?? PullRequestDraft()
+    static func session(for page: OpenPullRequest) -> PullRequestDraftSession {
+        let file = file(page.number, of: page.source)
+        let session: PullRequestDraftSession
+        if let existing = sessions.object(forKey: file as NSURL) {
+            session = existing
+        } else {
+            let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(PullRequestDraft.self, from: $0) }
+            session = PullRequestDraftSession(file: file, draft: saved ?? PullRequestDraft())
+            sessions.setObject(session, forKey: file as NSURL)
+        }
+        session.attach(page)
+        return session
     }
 
-    static func keep(_ number: Int, of repository: GitHubRepositoryName, _ draft: @escaping () -> PullRequestDraft) {
-        waiting[file(number, of: repository)] = draft
+    static func keep(_ session: PullRequestDraftSession) {
+        waiting[session.file] = session
         guard task == nil else { return }
         task = Task {
             try? await Task.sleep(for: .seconds(0.4))
@@ -157,8 +202,8 @@ enum PullRequestDraftStore {
 
     /// Writes what's still to be written: a moment after the last key, and when Kaern quits.
     static func flush() {
-        for (file, made) in waiting {
-            let draft = made()
+        for (file, session) in waiting {
+            let draft = session.snapshot
             if draft.isBlank {
                 try? FileManager.default.removeItem(at: file)
                 continue
