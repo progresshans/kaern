@@ -522,9 +522,10 @@ final class OpenPullRequest {
 
     // MARK: Actions
 
-    /// A link in a text: a pull request of this repository opens here, a commit that's here shows in the graph, and the rest
-    /// is the browser's.
+    /// A link in a text: a pull request of this repository opens here, a commit that's here shows in the graph, an address to write
+    /// to is the mail app's, and the rest is the browser's.
     func openLink(_ url: URL) {
+        if url.scheme?.lowercased() == "mailto" { return OpenIn.openLink(url) }
         guard let pulls, url.host()?.lowercased() == source.host else {
             pulls?.openPage(url)
             return

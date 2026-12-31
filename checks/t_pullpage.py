@@ -57,15 +57,16 @@ try:
     snap('pullpage-mine', mode)
     k('pulls', 'show', 'all')
 
-    # --- Links: another pull request of this repository opens here, its page on GitHub otherwise.
+    # --- Links: another pull request of this repository opens here, its page on GitHub otherwise, and an address to write to in the
+    # mail app.
     k('pulls', 'link', 'https://github.com/%s/pull/14' % REPOSITORY)
     d = settle(lambda d: shown(d) and shown(d)['number'] == 14 and shown(d)['has'], label='a link to #14')
     assert shown(d)['stand'][0] == 'Waiting for the checks', shown(d)['stand']
     n = len(opened(d))
-    for address in ('https://github.com/%s/pull/14#discussion_r1' % REPOSITORY, 'https://github.com/acme/other/pull/3', 'https://example.com/a'):
-        k('pulls', 'link', address)
-    d = until(lambda d: len(opened(d)) == n + 3, label='the other links')
-    assert [o.split(' ', 1)[1] for o in opened(d)[n:]] == ['https://github.com/%s/pull/14#discussion_r1' % REPOSITORY, 'https://github.com/acme/other/pull/3', 'https://example.com/a']
+    others = ['https://github.com/%s/pull/14#discussion_r1' % REPOSITORY, 'https://github.com/acme/other/pull/3', 'https://example.com/a', 'mailto:minji@example.com']
+    for address in others: k('pulls', 'link', address)
+    d = until(lambda d: len(opened(d)) == n + len(others), label='the other links')
+    assert [o.split(' ', 1)[1] for o in opened(d)[n:]] == others
 
     # --- Back to the list and in again: it's there at once, and GitHub isn't asked again within the minute.
     k('press', 'escape')
