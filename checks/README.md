@@ -62,7 +62,7 @@ agents' commands only in the usual places (`LoginPath`), without asking a login 
 
 A test instance never reaches GitHub. What asks its API (the pull requests, signing in with a token) gets no answer,
 unless the check runs a stand-in and names it with `-KaernGitHubAPI <address>`: `github.py` answers the app's queries
-from a list of made-up pull requests, and can hold its answers back, refuse, or say nothing (`t_pulls`, `t_pullstate`).
+from a list of made-up pull requests, and can hold its answers back, refuse, or say nothing (`t_pulls`, `t_pullstate`, `t_pullmany`).
 What is on a pull request's page comes from `pullpages.py` (`t_pullpage`, `t_pullchanges`), and what the app changes there
 is carried out by `pullwrites.py` (`t_pullwrite`, `t_pulldrafts`). `pullsample.py` has the pull requests, and puts a sample's
 remote on GitHub: git's own proxy is a dead port (`on_github`), or a stand-in for ssh leads to the sample's remote, which
