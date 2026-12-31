@@ -330,7 +330,7 @@ public struct HostingCheck: Sendable, Hashable, Codable, Identifiable {
         var result: [HostingCheck] = []
         for check in checks {
             if let at = places[check.id] {
-                if (check.started ?? .distantPast) >= (result[at].started ?? .distantPast) { result[at] = check }
+                if check.began >= result[at].began { result[at] = check }
             } else {
                 places[check.id] = result.count
                 result.append(check)
@@ -338,6 +338,9 @@ public struct HostingCheck: Sendable, Hashable, Codable, Identifiable {
         }
         return result
     }
+
+    /// When it began, to tell which of two came later. One that waits may not say, and is the later one.
+    private var began: Date { started ?? (outcome == .waiting || outcome == .running ? .distantFuture : finished ?? .distantPast) }
 }
 
 extension ChecksSummary {

@@ -159,6 +159,16 @@ struct PullRequestDetailsTests {
         let twice = try await checks(Piece.check("Unit tests", "COMPLETED", "FAILURE"), Piece.check("Unit tests", "COMPLETED", "SUCCESS", at: "2026-09-29T08:00:00Z"),
                                      Piece.check("Unit tests", "COMPLETED", "FAILURE", event: "push"))
         #expect(twice.map(\.outcome) == [.passed, .failed])
+        // One that waits may not say when it began: it's still the later one, wherever it stands in the answer.
+        let failed = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .failed, started: .now, run: 77, event: "pull_request")
+        let waiting = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .waiting, run: 78, event: "pull_request")
+        #expect(HostingCheck.latest([failed, waiting]) == [waiting])
+        #expect(HostingCheck.latest([waiting, failed]) == [waiting])
+        // The earlier run was started again: that's the later one.
+        var again = failed
+        (again.outcome, again.started) = (.running, .now + 60)
+        let passed = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .passed, started: .now + 30, run: 78, event: "pull_request")
+        #expect(HostingCheck.latest([again, passed]) == [again])
     }
 
     @Test func checksATokenCantReadAreUnknown() async throws {
