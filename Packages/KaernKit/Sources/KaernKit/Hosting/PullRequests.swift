@@ -160,6 +160,14 @@ public struct PullRequest: Sendable, Hashable, Identifiable, Codable {
     /// Someone's is.
     var asksSomeone: Bool { asksTeam || reviewers.contains { $0.verdict == .requested } }
 
+    /// Its branch is in `place` ("owner/name"), which is the repository itself (`home`) or a fork of it. Another one may have a
+    /// branch of the same name, also one of the same owner. (A fork that's gone, or that this account can't see, goes by its owner.)
+    public func isFrom(_ place: String, home: String) -> Bool {
+        guard place.caseInsensitiveCompare(home) != .orderedSame else { return !isFromFork }
+        let its = headRepository ?? "\(headOwner ?? "")/\(place.split(separator: "/").last ?? "")"
+        return isFromFork && its.caseInsensitiveCompare(place) == .orderedSame
+    }
+
     /// "sungho-lee:fix/shortfall-markers" for a fork, the branch's own name otherwise.
     public var headLabel: String {
         isFromFork ? "\(headOwner ?? "unknown"):\(headBranch)" : headBranch
@@ -393,17 +401,37 @@ extension GitHubClient {
         return found.pullRequests.page(viewer: answer.data.viewer.person, errors: answer.errors)
     }
 
-    /// The pull requests local branches belong to, open or merged: the last one from each of `branches` (names on GitHub, in the
-    /// repository itself or in a fork), and the ones with `numbers`. What there's none for isn't in the answer.
-    public func pullRequests(of repository: String, from branches: [String], numbers: [Int] = []) async throws -> [PullRequest] {
+    /// A branch on this Mac as pull requests know it: where it is on GitHub, what it's called there, and its last commit here.
+    public struct HeadBranch: Sendable, Hashable {
+        /// "owner/name": the repository itself, or a fork.
+        public var repository: String
+        public var name: String
+        public var commit: String
+
+        public init(repository: String, name: String, commit: String) {
+            self.repository = repository
+            self.name = name
+            self.commit = commit
+        }
+
+        /// The open one from it, or one it was merged with as it is here.
+        fileprivate func belongs(to pull: PullRequest, home: String) -> Bool {
+            pull.headBranch == name && pull.isFrom(repository, home: home) && (pull.isOpen || pull.headCommit == commit)
+        }
+    }
+
+    /// The pull requests local branches belong to, open or merged: from each of `branches`, and the ones with `numbers`. What
+    /// there's none for isn't in the answer. (Some that are from another fork's branch of the same name may be.)
+    public func pullRequests(of repository: String, from branches: [HeadBranch], numbers: [Int] = []) async throws -> [PullRequest] {
         guard let (owner, name) = Self.split(repository) else { throw HostingProblem.notFound }
         guard !branches.isEmpty || !numbers.isEmpty else { return [] }
         var variables: [String: Any] = ["owner": owner, "name": name]
-        for (index, branch) in branches.enumerated() { variables["b\(index)"] = branch }
+        let heads = Set(branches.map(\.name)).sorted()
+        for (index, head) in heads.enumerated() { variables["b\(index)"] = head }
         for (index, number) in numbers.enumerated() { variables["n\(index)"] = number }
-        let names = branches.indices.map { ", $b\($0): String!" }.joined() + numbers.indices.map { ", $n\($0): Int!" }.joined()
-        let fields = branches.indices.map {
-            "b\($0): pullRequests(headRefName: $b\($0), states: [OPEN, MERGED], first: 2, \(Self.newestFirst)) { nodes { ...Row } }"
+        let names = heads.indices.map { ", $b\($0): String!" }.joined() + numbers.indices.map { ", $n\($0): Int!" }.joined()
+        let fields = heads.indices.map {
+            "b\($0): pullRequests(headRefName: $b\($0), states: [OPEN, MERGED], first: 2, \(Self.newestFirst)) { pageInfo { hasNextPage } nodes { ...Row } }"
         } + numbers.indices.map { "n\($0): pullRequest(number: $n\($0)) { ...Row }" }
         let answer = try await graphQL("""
         query BranchPullRequests($owner: String!, $name: String!\(names)) {
@@ -417,9 +445,46 @@ extension GitHubClient {
         guard let found = answer.data.repository else { throw answer.problem }
         let viewer = answer.data.viewer.person
         var seen: Set<Int> = []
-        return found.sorted { $0.key < $1.key }.flatMap { $0.value?.pulls ?? [] }
+        let pulls = found.sorted { $0.key < $1.key }.flatMap { $0.value?.pulls ?? [] }
             .map { $0.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
             .filter { seen.insert($0.number).inserted }
+        // Hundreds of forks may have a branch with that name ("patch-1"), and this goes by the name only.
+        let cutOff = Set(heads.indices.filter { found["b\($0)"]??.isCutOff == true }.map { heads[$0] })
+        let rest = branches.filter { branch in cutOff.contains(branch.name) && !pulls.contains { branch.belongs(to: $0, home: repository) } }
+        let further = await withTaskGroup(of: Int?.self) { group in
+            for branch in rest { group.addTask { try? await self.number(ofPullRequestFrom: branch, in: repository) } }
+            return await group.reduce(into: Set<Int>()) { numbers, number in if let number { numbers.insert(number) } }
+        }
+        return further.isEmpty ? pulls : try await pulls + pullRequests(of: repository, from: [], numbers: further.subtracting(seen).sorted())
+    }
+
+    /// The pull request a branch belongs to, looked for by whose branch it is, which only the REST API can.
+    private func number(ofPullRequestFrom branch: HeadBranch, in repository: String) async throws -> Int? {
+        struct Reply: Decodable {
+            struct Head: Decodable {
+                struct Repository: Decodable { var full_name: String }
+                var sha: String
+                var repo: Repository?
+            }
+            var number: Int
+            var state: String
+            var merged_at: String?
+            var head: Head
+        }
+        guard let owner = Self.split(branch.repository)?.owner else { return nil }
+        let size = 30
+        for page in 1... {
+            let data = try await request("GET", "repos/\(repository)/pulls", query: [
+                .init(name: "head", value: "\(owner):\(branch.name)"), .init(name: "state", value: "all"), .init(name: "sort", value: "created"),
+                .init(name: "direction", value: "desc"), .init(name: "per_page", value: "\(size)"), .init(name: "page", value: "\(page)"),
+            ])
+            guard let all = try? JSONDecoder().decode([Reply].self, from: data) else { throw HostingProblem.unreadable }
+            // (The owner may have two repositories of this family. One that's gone since isn't named.)
+            let theirs = all.filter { $0.head.repo.map { $0.full_name.caseInsensitiveCompare(branch.repository) == .orderedSame } ?? true }
+            if let found = theirs.first(where: { $0.state == "open" }) ?? theirs.first(where: { $0.merged_at != nil && $0.head.sha == branch.commit }) { return found.number }
+            if all.count < size { break }
+        }
+        return nil
     }
 
     private func searchYours(_ repository: String?) async -> YourPullRequests? {
@@ -503,11 +568,15 @@ private struct BranchData: Decodable {
     /// A list of them, or one.
     struct Found: Decodable {
         var pulls: [GraphQLPullRequest]
+        /// There are more of the list.
+        var isCutOff = false
 
         init(from decoder: any Decoder) throws {
-            enum Key: CodingKey { case nodes }
-            if try decoder.container(keyedBy: Key.self).contains(.nodes) {
+            enum Key: CodingKey { case nodes, pageInfo }
+            let values = try decoder.container(keyedBy: Key.self)
+            if values.contains(.nodes) {
                 pulls = try GraphQLNodes<GraphQLPullRequest>(from: decoder).values
+                isCutOff = try values.decodeIfPresent(GraphQLPageInfo.self, forKey: .pageInfo)?.hasNextPage ?? false
             } else {
                 pulls = [try GraphQLPullRequest(from: decoder)]
             }

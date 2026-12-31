@@ -72,6 +72,17 @@ try:
     starts = lambda repository, branch: 'https://github.com/progresshans/%s/compare/%s?expand=1' % (repository, branch)
     assert pulls(d)['newPages']['elsewhere'] == starts('other-lens', 'feature/charge-limit-notify'), pulls(d)['newPages']
     assert pulls(d)['newPages']['feature/restore-automatic-alpha'] == starts('powerlens', 'feature/restore-automatic-alpha'), pulls(d)['newPages']
+    # Many forks have a branch with that name, and the newest pull requests from one aren't yours: it's found by whose branch it is.
+    # The same for one of the repository itself. Of several from the same branch it's the one that was merged with what's here.
+    tip, board_ = git('rev-parse', 'develop'), hub.pulls
+    hub.pulls = board_ + [pull(n, 'docs: a typo', who, 'patch-1', fork=who != 'progresshans', state='MERGED', opened=90000 - n, updated=80000 - n)
+                          for n, who in ((3, 'progresshans'), (4, 'sungho-lee'), (5, 'minji-park'), (6, 'sungho-lee'), (7, 'yuna-seo'))]
+    for n in (3, 4): hub.pages[n] = page(head=tip)
+    for name, remote in (('typo', 'https://github.com/sungho-lee/powerlens.git'), ('typo-here', 'origin')):
+        git('branch', '--no-track', name, 'develop'); git('config', 'branch.%s.remote' % name, remote); git('config', 'branch.%s.merge' % name, 'refs/heads/patch-1')
+    d = settle(lambda d: {'typo', 'typo-here'} <= set(pulls(d)['byBranch']), label='two branches with a common name')
+    assert (pulls(d)['byBranch']['typo'], pulls(d)['byBranch']['typo-here']) == ('4 merged', '3 merged'), pulls(d)['byBranch']
+    git('branch', '-D', 'typo', 'typo-here'); hub.pulls = board_
     git('branch', '-D', 'elsewhere', 'notify-here'); git('remote', 'remove', 'other')
     d = settle(lambda d: len(pulls(d)['byBranch']) == 2 and len(pulls(d)['sources']) == 1, label='as it was')
     snap('pullaround-graph', mode)

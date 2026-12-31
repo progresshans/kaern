@@ -298,8 +298,10 @@ extension GitHubClient {
     /// What only the REST API has.
     @discardableResult
     func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> Data {
-        let url = baseURL.appending(path: path)
-        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: 30)
+        var url = baseURL.appending(path: path)
+        // ("+" stands for a space there, unless it's written as a number. A branch may have one in its name.)
+        if !query.isEmpty { url = URL(string: url.appending(queryItems: query).absoluteString.replacing("+", with: "%2B")) ?? url }
+        var request = URLRequest(url: url, timeoutInterval: 30)
         request.httpMethod = method
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")

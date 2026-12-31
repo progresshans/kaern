@@ -600,17 +600,9 @@ final class PullRequestsModel {
     /// when it follows none.
     private func pullRequest(of branch: Ref) -> PullRequest? {
         guard let (place, name, number) = origin(of: branch) else { return nil }
-        let from = (known + found).filter { $0.number == number || (number == nil && $0.headBranch == name && isIn(place, $0)) }
+        let from = (known + found).filter { $0.number == number || (number == nil && $0.headBranch == name && $0.isFrom(place.fullName, home: source?.fullName ?? "")) }
         // One it was merged with says that the branch can go, so only while nothing was added to it.
         return from.first(where: \.isOpen) ?? from.first { $0.state == .merged && $0.headCommit == branch.target }
-    }
-
-    /// The branch of a pull request is in `place`: the repository itself, or the fork it's from. Another repository may have a
-    /// branch with the same name, also one of the same owner.
-    private func isIn(_ place: GitHubRepositoryName, _ pull: PullRequest) -> Bool {
-        if let source, place.isSame(as: source) { return !pull.isFromFork }
-        // (A fork that this account can't see goes by its owner.)
-        return pull.isFromFork && (pull.headRepository ?? "\(pull.headOwner ?? "")/\(place.name)").caseInsensitiveCompare(place.fullName) == .orderedSame
     }
 
     /// Where a local branch comes from: a branch of the repository or of a fork, or a pull request by its number.
@@ -627,20 +619,20 @@ final class PullRequestsModel {
     /// once, until it moves, or Refresh.
     private func askAboutBranches() {
         guard branchTask == nil, problem == nil, readAt != nil, let source, let list, let repository, repository.isVisible else { return }
-        var names: Set<String> = [], numbers: Set<Int> = [], asked: [String] = []
+        var branches: Set<GitHubClient.HeadBranch> = [], numbers: Set<Int> = [], asked: [String] = []
         // (A branch that follows nothing was never pushed, as far as is known: its name stays here.)
         for branch in repository.refs.localBranches where byBranch[branch.name] == nil && branch.name != list.defaultBranch && followings[branch.name] != nil {
             let key = branch.name + " " + branch.target
-            guard names.count + numbers.count < 40, !askedAbout.contains(key), let (_, name, number) = origin(of: branch) else { continue }
-            if let number { numbers.insert(number) } else { names.insert(name) }
+            guard branches.count + numbers.count < 40, !askedAbout.contains(key), let (place, name, number) = origin(of: branch) else { continue }
+            if let number { numbers.insert(number) } else { branches.insert(.init(repository: place.fullName, name: name, commit: branch.target)) }
             asked.append(key)
         }
         guard !asked.isEmpty else { return }
         askedAbout.formUnion(asked)
         let generation = generation, login = login
-        branchTask = Task { [weak self] in
+        branchTask = Task { [weak self, branches, numbers] in
             let answer = try? await self?.ask(about: source, preferring: login) { client, _ in
-                try await client.pullRequests(of: source.fullName, from: names.sorted(), numbers: numbers.sorted())
+                try await client.pullRequests(of: source.fullName, from: Array(branches), numbers: numbers.sorted())
             }.value
             guard let self, self.generation == generation, !Task.isCancelled else { return }
             branchTask = nil

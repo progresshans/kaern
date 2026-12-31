@@ -6,7 +6,7 @@ instead of GitHub. A check says what there is (`hub.pulls`), who is asking (`hub
     hub.pulls = [pull(15, 'fix: …', author='sungho-lee', asked=['progresshans']), …]
     launch_prepared(…, prepare=hub.prepare(remotes…), extra=hub.arguments)
 """
-import contextlib, http.server, json, re, threading, time
+import contextlib, http.server, json, re, threading, time, urllib.parse
 import pullwrites, signins
 from pullpages import check, html, page
 
@@ -84,7 +84,7 @@ class GitHub:
         body = json.loads(request.rfile.read(length) or b'{}')
         self.now.query = query = body.get('query', '')
         named = re.match(r'\s*(query|mutation) (\w+)', query)
-        name = named.group(2) if named else 'compare' if '/compare/' in request.path else request.path.rsplit('/', 1)[-1]
+        name = named.group(2) if named else 'compare' if '/compare/' in request.path else request.path.rsplit('/', 1)[-1].split('?')[0]
         self.asked.append((name, body.get('variables') or body))
         self.hold.wait(60)
         isMore = (body.get('variables') or {}).get('after') or name == 'PullRequestComments'
@@ -135,6 +135,15 @@ class GitHub:
             base, head = request.path.split('/compare/')[1].split('?')[0].split('...')
             try: return 200, {}, {'status': 'diverged', 'merge_base_commit': {'sha': self.compare(base, head)}, 'total_commits': 1, 'commits': []}
             except Exception: return 404, {}, {'message': 'No common ancestor between %s and %s.' % (base, head), 'status': '404'}
+        if name == 'pulls':
+            # The ones from a branch, by its owner and name.
+            given = urllib.parse.parse_qs(request.path.split('?')[1])
+            owner, _, branch = given['head'][0].partition(':')
+            some = [self._row(p) for p in sorted(self.pulls, key=lambda p: p['opened'], reverse=True) if p['head'] == branch]
+            some = [r for r in some if r['headRepositoryOwner']['login'] == owner]
+            at, size = int(given['page'][0]), int(given['per_page'][0])
+            return 200, {}, [{'number': r['number'], 'state': 'open' if r['state'] == 'OPEN' else 'closed', 'merged_at': r['mergedAt'],
+                              'head': {'ref': branch, 'sha': r['headRefOid'], 'repo': {'full_name': r['headRepository']['nameWithOwner']}}} for r in some[(at - 1) * size:at * size]]
         viewer = {'login': self.viewer, 'name': NAMES.get(self.viewer)}
         if name == 'YourPullRequests':
             opened = [p for p in self.pulls if p['state'] == 'OPEN']
@@ -178,7 +187,7 @@ class GitHub:
             for key, value in variables.items():
                 if re.fullmatch(r'b\d+', key):
                     some = sorted((p for p in pulls if p['head'] == value and p['state'] in ('OPEN', 'MERGED')), key=lambda p: p['updated'], reverse=True)
-                    answer[key] = {'nodes': [self._row(p) for p in some[:2]]}
+                    answer[key] = {'nodes': [self._row(p) for p in some[:2]], 'pageInfo': {'hasNextPage': len(some) > 2}}
                 elif re.fullmatch(r'n\d+', key):
                     answer[key] = next((self._row(p) for p in pulls if p['number'] == value), None)
             return 200, {}, {'data': {'viewer': viewer, 'repository': answer}}

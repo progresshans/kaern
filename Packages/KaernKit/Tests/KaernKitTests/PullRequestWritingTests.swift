@@ -3,7 +3,7 @@ import Testing
 @testable import KaernKit
 
 /// What was sent to the stand-in, in order: the name of each request and what came with it.
-private final class Sent: @unchecked Sendable {
+final class Sent: @unchecked Sendable {
     private let lock = NSLock()
     private var all: [(name: String, variables: [String: Any])] = []
 

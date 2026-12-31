@@ -500,9 +500,47 @@ struct GitHubTests {
              "errors": [{"type": "NOT_FOUND", "path": ["repository", "n1"], "message": "Could not resolve to a PullRequest with the number of 99."}]}
             """)
         }
-        let found = try await github.client().pullRequests(of: "progresshans/powerlens", from: ["feature/x", "none"], numbers: [15, 99])
+        let branches = ["feature/x", "none"].map { GitHubClient.HeadBranch(repository: "progresshans/powerlens", name: $0, commit: "abc") }
+        let found = try await github.client().pullRequests(of: "progresshans/powerlens", from: branches, numbers: [15, 99])
         #expect(found.map(\.number) == [9, 15] && found.map(\.state) == [.merged, .open])
         #expect(try await github.client().pullRequests(of: "progresshans/powerlens", from: []).isEmpty)
+    }
+
+    /// GitHub lists pull requests by a branch's name whatever fork it's in. When there are more of them than it was asked for, the
+    /// one that's wanted is found by whose branch it is.
+    @Test func findsThePullRequestOfABranchWithACommonName() async throws {
+        let name = "patch-1+more", theirs = GitHubClient.HeadBranch(repository: "Sungho-Lee/powerlens", name: "patch-1+more", commit: "abc")
+        @Sendable func row(_ number: Int, of owner: String) -> String {
+            PullRequestJSON(number: number, state: "MERGED", fork: true).text.replacing("sungho-lee/powerlens", with: owner + "/powerlens").replacing("fix/shortfall-markers", with: "patch-1+more")
+        }
+        func one(_ number: Int, _ repository: String?, _ sha: String, merged: Bool = true, state: String = "closed") -> String {
+            #"{"number": \#(number), "state": "\#(state)", "merged_at": \#(merged ? "\"2026-09-30T10:00:00Z\"" : "null"), "head": {"sha": "\#(sha)", "repo": \#(repository.map { "{\"full_name\": \"\($0)\"}" } ?? "null")}}"#
+        }
+        let looked = Sent()
+        func github(cutOff: Bool, _ pages: [[String]]) -> GitHubStandIn {
+            GitHubStandIn(requests: { request, called, variables in
+                if called == "BranchPullRequests" {
+                    if let number = variables["n0"] as? Int { return .init(body: #"{"data": {\#(PullRequestJSON.viewer), "repository": {"n0": \#(row(number, of: "sungho-lee"))}}}"#) }
+                    #expect(variables["b0"] as? String == name)
+                    return .init(body: #"{"data": {\#(PullRequestJSON.viewer), "repository": {"b0": {"pageInfo": {"hasNextPage": \#(cutOff)}, "nodes": [\#(row(9, of: "yuna-seo")), \#(row(8, of: "minji-park"))]}}}}"#)
+                }
+                looked.add(called + "?" + (request.url?.query(percentEncoded: true) ?? ""), [:])
+                let page = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value.flatMap(Int.init) ?? 0
+                return .init(body: "[" + pages[page - 1].joined(separator: ",") + "]")
+            })
+        }
+        let others = (100 ..< 130).map { one($0, "sungho-lee/powerlens", "old") }
+        // The second page has it: from this repository of theirs, merged with the commit that's here.
+        let far = github(cutOff: true, [others, [one(7, "sungho-lee/other-lens", "abc"), one(6, "sungho-lee/powerlens", "abc", merged: false), one(5, "sungho-lee/powerlens", "abc")]])
+        let found = try await far.client().pullRequests(of: "progresshans/powerlens", from: [theirs])
+        #expect(found.map(\.number) == [9, 8, 5] && found.last?.isFrom("sungho-lee/PowerLens", home: "progresshans/powerlens") == true)
+        let start = "GET repos/progresshans/powerlens/pulls?head=Sungho-Lee:patch-1%2Bmore&state=all&"
+        #expect(looked.names.count == 2 && looked.names.allSatisfy { (path: String) -> Bool in path.hasPrefix(start) }, "\(looked.names)")
+        // None of them is it, or there are no more than those two: nothing else is asked.
+        let none = github(cutOff: true, [[others[0]]]), all = github(cutOff: false, [])
+        #expect(try await none.client().pullRequests(of: "progresshans/powerlens", from: [theirs]).map(\.number) == [9, 8])
+        #expect(try await all.client().pullRequests(of: "progresshans/powerlens", from: [theirs]).map(\.number) == [9, 8])
+        #expect(looked.names.count == 3)
     }
 }
 
