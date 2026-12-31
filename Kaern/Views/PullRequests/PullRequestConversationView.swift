@@ -118,7 +118,8 @@ private struct ConversationLines: View {
             .task(id: shown(page.entries).isWhole) {
                 while !shown(page.entries).isWhole {
                     try? await Task.sleep(for: .milliseconds(12))
-                    guard !Task.isCancelled else { return }
+                    // (By now all of it may be asked for.)
+                    guard !Task.isCancelled, made < .max else { return }
                     made += Self.step
                 }
             }
