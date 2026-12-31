@@ -222,7 +222,10 @@ private struct ChangesList: View {
         tops.quietUntil = .distantFuture
         if index >= fileLimit { fileLimit = index + Self.firstFiles / 2 }
         var target = files[index].id, anchor = UnitPoint.top
-        if let id = request.thread, let row = rows(of: files[index]).first(where: { $0.holds(id) }) {
+        func row(of thread: String) -> ChangesRow? { rows(of: files[index]).first { $0.holds(thread) } }
+        // It may be under a line that isn't made yet, in a long file.
+        if let id = request.thread, row(of: id) == nil { limits[request.path] = Int.max }
+        if let id = request.thread, let row = row(of: id) {
             target = row.id
             anchor = UnitPoint(x: 0, y: 0.3)
         } else if request.thread == nil, index > 0, let above = page.files.first(where: { $0.path == files[index - 1].path }), page.isFolded(above) {

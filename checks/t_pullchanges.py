@@ -137,7 +137,7 @@ try:
     k('pulls', 'leaveLines')
     set_setting('KaernDiffContext', 3)
 
-    # --- A file that's mostly indented, and a long one.
+    # --- A file that's mostly indented, a long one, and a conversation about each of three, one of them gone since.
     branch = Branch()
     start = branch.commit('docs: a list', {'docs/LIST.md': lines()}, 'minji-park', 80)
     head = branch.commit('docs: indent the list', {'docs/LIST.md': lines(9).replace('line 2', '    line 2'), 'docs/LONG.md': ''.join('entry %d\n' % i for i in range(1, 2501))}, 'minji-park', 70)
@@ -154,6 +154,15 @@ try:
     k('whitespace', 'off'); settle(lambda d: ready(d) and shown(d)['changed'] == usual, label='with it')
     k('whitespace', 'on'); k('whitespace', 'off'); time.sleep(0.5)
     d = settle(ready); assert shown(d)['changed'] == usual, 'on and off again: %s' % shown(d)['changed']
+    # The way from a conversation to its lines: also far down in a file, whose lines come as they're wanted. For a file that isn't in
+    # the changes anymore Kaern says so.
+    said = lambda d, id: 'comment ' + next(c.split(' ')[0] for c in shown(d)['writing']['comments'] if c.split(' ')[0] in {c['id'] for t in hub.pages[17]['threads'] if t['id'] == id for c in t['comments']})
+    k('pulls', 'side', 'conversation'); k('pulls', 'thread', far)
+    until(lambda d: shown(d)['side'] == 'changes' and said(d, far) in d['driver']['frames'], label='far down in the long file')
+    snap('pullchanges-far', mode)
+    k('pulls', 'side', 'conversation'); k('pulls', 'thread', gone)
+    until(lambda d: toast(d) == 'GONE.md isn’t in the changes anymore', label='a file that is gone')
+    assert shown(settle())['side'] == 'conversation'
     hub.pulls.pop()
 
     # --- Many files: in folders, a filter, and a list that follows the scrolling.

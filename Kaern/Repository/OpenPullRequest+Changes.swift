@@ -329,6 +329,10 @@ extension OpenPullRequest {
 
     /// Goes to a conversation in the changes.
     func show(thread: ReviewThread) {
+        if let details, !details.isPartial, !details.files.contains(where: { $0.path == thread.path }) {
+            pulls?.repository?.showToast("\(thread.name) isn’t in the changes anymore")
+            return
+        }
         // It's in all of the changes, not in one commit's.
         show(commit: nil)
         currentFile = thread.path
