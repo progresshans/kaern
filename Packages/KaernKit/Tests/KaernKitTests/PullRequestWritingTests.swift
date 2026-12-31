@@ -140,13 +140,18 @@ struct PullRequestWritingTests {
 
     @Test func submitsAReview() async throws {
         let (github, client, sent) = Self.answering { _ in #"{"pullRequestReview": {"state": "APPROVED", "submittedAt": "2026-09-29T09:00:00Z", \#(Piece.text("PRR_9", by: "progresshans", "Good"))}}"# }
-        let begun = try #require(try await client.submitReview("PRR_9", on: "PR_15", commit: "abc", .approve, text: "Good"))
+        let begun = try #require(try await client.submitReview(.init(id: "PRR_9"), on: "PR_15", commit: "abc", .approve, text: "Good"))
         #expect(begun.date == ISO8601DateFormatter().date(from: "2026-09-29T09:00:00Z"))
         guard case .review(_, .approved) = begun.kind else { Issue.record("not an approval"); return }
         _ = try await client.submitReview(nil, on: "PR_15", commit: "abc", .requestChanges, text: "")
         #expect(sent.names == ["SubmitPullRequestReview", "AddPullRequestReview"])
         #expect(sent.input(0) == "body=Good event=APPROVE pullRequestReviewId=PRR_9")
         #expect(sent.input(1) == "commitOID=abc event=REQUEST_CHANGES pullRequestId=PR_15")
+        // Without words: GitHub is told so only when the review has some there that were taken out.
+        _ = try await client.submitReview(.init(id: "PRR_9"), on: "PR_15", commit: "abc", .approve, text: "")
+        #expect(sent.input(2) == "event=APPROVE pullRequestReviewId=PRR_9")
+        _ = try await client.submitReview(.init(id: "PRR_9", text: "So far"), on: "PR_15", commit: "abc", .approve, text: "")
+        #expect(sent.input(3) == "body= event=APPROVE pullRequestReviewId=PRR_9")
         withExtendedLifetime(github) {}
     }
 

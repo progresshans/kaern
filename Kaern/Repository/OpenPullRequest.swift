@@ -116,6 +116,8 @@ final class OpenPullRequest {
     @ObservationIgnored var unsure: [String: Unsure] = [:]
     /// Asks the conversation to go to its end, where what was sent is.
     var endRequest = 0
+    /// The begun review whose words on GitHub were brought into `reviewWords`.
+    @ObservationIgnored var hasWordsOf: String?
     /// The popovers of the panel: a review, asking for one.
     var isReviewing = false
     var isAsking = false

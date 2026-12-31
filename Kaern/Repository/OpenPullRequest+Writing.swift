@@ -552,10 +552,18 @@ extension OpenPullRequest {
     /// GitHub wants words with everything but an approval, or comments on lines.
     var canSubmitReview: Bool { canSend && (reviewDecision == .approve || !reviewWords.isBlank || !pendingComments.isEmpty) }
 
+    /// Its box opens with the words GitHub keeps with a review that was begun, when there are none here. Once: when you take them
+    /// out they don't come back.
+    func bringReviewWords() {
+        guard let begun = details?.pendingReview, !begun.text.isBlank, hasWordsOf != begun.id else { return }
+        hasWordsOf = begun.id
+        if reviewWords.isBlank { reviewWords.text = begun.text }
+    }
+
     func submitReview() {
         guard canSubmitReview, let details else { return }
         let decision = reviewDecision, text = reviewWords.text.asSent, count = pendingComments.count
-        let review = details.pendingReview?.id, id = details.description.id, head = details.pull.headCommit, author = details.pull.author.displayName
+        let review = details.pendingReview, id = details.description.id, head = details.pull.headCommit, author = details.pull.author.displayName
         send(Self.key(.review), "submit the review", text: text.isEmpty ? nil : text) {
             try await $0.submitReview(review, on: id, commit: head, decision, text: text)
         } done: { [self] event in

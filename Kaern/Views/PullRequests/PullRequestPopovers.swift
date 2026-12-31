@@ -45,8 +45,7 @@ struct ReviewPopover: View {
         .frame(width: z(360))
         .foregroundStyle(K.label)
         .onAppear {
-            // Words GitHub keeps with a review that was begun.
-            if page.reviewWords.isBlank, let text = details.pendingReview?.text, !text.isBlank { page.reviewWords.text = text }
+            page.bringReviewWords()
             page.wantsFocus = .review
         }
     }

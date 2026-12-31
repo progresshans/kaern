@@ -124,7 +124,7 @@ extension GitHubClient {
             let review = try await beginReview(on: pullRequest, commit: commit)
             do {
                 _ = try await addThread(thread, to: review)
-                if !isPending { _ = try await submitReview(review, on: pullRequest, commit: commit, .comment, text: "") }
+                if !isPending { _ = try await submitReview(.init(id: review), on: pullRequest, commit: commit, .comment, text: "") }
             } catch {
                 // Nothing stays behind that would be in the way of the next review.
                 try? await discardReview(review)
@@ -161,13 +161,14 @@ extension GitHubClient {
 
     /// Submits a review: the one that was begun, with its comments, or one of only these words. The event it is in the
     /// conversation.
-    public func submitReview(_ review: String?, on pullRequest: String, commit: String, _ decision: ReviewDecision, text: String) async throws -> TimelineEvent? {
+    public func submitReview(_ review: PullRequestDetails.PendingReview?, on pullRequest: String, commit: String, _ decision: ReviewDecision, text: String) async throws -> TimelineEvent? {
         struct Payload: Decodable { var pullRequestReview: GraphQLText }
         var input: [String: Any] = ["event": decision.rawValue]
-        if !text.isEmpty { input["body"] = text }
+        // (Words the review has on GitHub go out with it unless it's told that there are none.)
+        if !text.isEmpty || review?.text.isEmpty == false { input["body"] = text }
         let sent: Payload
         if let review {
-            input["pullRequestReviewId"] = review
+            input["pullRequestReviewId"] = review.id
             sent = try await change("submitPullRequestReview", input, "pullRequestReview { state submittedAt \(Self.text) }", as: Payload.self)
         } else {
             input["pullRequestId"] = pullRequest

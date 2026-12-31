@@ -74,7 +74,8 @@ class Writer:
         if state != 'APPROVED' and not body and not some: raise Refused('UNPROCESSABLE', 'Review body can not be blank')
         for c in some: c['state'] = 'SUBMITTED'
         page['pending'] = None
-        item = review(you, state, body or mine['body'], now())
+        # (A review that was begun keeps its words when it gets none, and has none when it gets an empty text.)
+        item = review(you, state, mine['body'] if body is None else body, now())
         item[1]['id'] = mine['id']
         page['timeline'].append(item)
         if pull['author'] != you:
@@ -137,7 +138,7 @@ class Writer:
             return {'thread': hub._thread(self._add_thread(page, given, given['pullRequestReviewId']))}
         if name == 'SubmitPullRequestReview':
             pull, page = self._review(given['pullRequestReviewId'])
-            return self._review_answer(self._submit(pull, page, given['event'], given.get('body') or ''))
+            return self._review_answer(self._submit(pull, page, given['event'], given.get('body')))
         if name == 'DeletePullRequestReview':
             pull, page = self._review(given['pullRequestReviewId'])
             page['pending'] = None
