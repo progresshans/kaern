@@ -140,6 +140,14 @@ try:
     assert not d['active'].get('alert')
     k('pulls', 'refresh'); settle(lambda d: not pulls(d)['reading'])
     assert gitHub.renewals == renewals + 1, 'one is enough'
+    # Signed in again while the next token is on its way: the new sign-in is the one that's kept.
+    gitHub.renew.clear(); gitHub.lasts = 300; sign_in('one that ends soon'); asked = hub.asked.count(('access_token', 'refresh_token'))
+    k('pulls', 'refresh'); until(lambda d: hub.asked.count(('access_token', 'refresh_token')) > asked, label='the next token on its way')
+    gitHub.lasts = 28800; sign_in('signed in again'); newest = gitHub.given[-1]
+    gitHub.renew.set(); k('pulls', 'refresh'); time.sleep(0.5)
+    d = settle(lambda d: not pulls(d)['reading'], label='with the new sign-in')
+    assert kept()['github.com/progresshans']['access'] == newest and kept()['github.com/progresshans']['refresh'] and pulls(d)['problem'] == '', pulls(d)['problem']
+    renewals = gitHub.renewals - 1
 
     # GitHub ended it early (another Kaern got the next one and this one doesn't know yet, a clock that's wrong): what was turned
     # down goes out again with the next.

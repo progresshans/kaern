@@ -6,7 +6,7 @@ tokens. No browser opens in a test instance: the check reads the page's address 
     k('pulls', 'browser')
     k('pulls', 'callback', hub.signins.agree(dump()['pulls']['browser']['page']))
 """
-import base64, hashlib, json, os, subprocess, urllib.parse
+import base64, hashlib, json, os, subprocess, threading, urllib.parse
 
 APP, SECRET = 'Ov23liCheck', 'check-secret'
 CALLBACK = 'kaern://sign-in/github'
@@ -20,6 +20,8 @@ class SignIns:
         self.lasts = None    # how many seconds a token lasts (None: for good, and there's no refresh token)
         self.given = []      # the tokens it gave, in order
         self.revoked = []    # the ones the app signed out of
+        self.renew = threading.Event()
+        self.renew.set()     # clear() makes the next token of a sign-in wait
         self.renewals = 0
         self.folders = {}    # the repositories git can reach: 'progresshans/powerlens' → a bare repository's folder
         self.gits = []       # what git asked: (what, the token it had or None, the status)
@@ -75,6 +77,7 @@ class SignIns:
         fields = dict(urllib.parse.parse_qsl(body.decode()))
         self.hub.asked.append(('access_token', fields.get('grant_type', 'code')))
         self.hub.hold.wait(60)
+        if fields.get('grant_type') == 'refresh_token': self.renew.wait(60)
         say = lambda answer: (200, {'Content-Type': 'application/json'}, json.dumps(answer).encode())
         if (fields.get('client_id'), fields.get('client_secret')) != (APP, SECRET): return say({'error': 'incorrect_client_credentials'})
         if fields.get('grant_type') == 'refresh_token':

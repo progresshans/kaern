@@ -59,6 +59,8 @@ final class GitHubSignIns {
     func keep(_ token: GitHubSignInToken, for account: HostingAccount) async {
         turnedDown[account.id] = nil
         let before = await kept(account.id, read: true)
+        // (The next token of the one before may be on its way: it isn't wanted anymore. Who waits for it gets this one.)
+        renewals.removeValue(forKey: account.id)?.cancel()
         await save(token, for: account.id)
         end(before)
     }
@@ -138,7 +140,9 @@ final class GitHubSignIns {
         } catch let problem as HostingProblem {
             throw problem
         } catch {
-            throw .signInTurnedDown
+            // Signed in again meanwhile: with that one. (Or signed out.)
+            guard let now = await self.kept(account.id), now.access != kept.access, now.isGood() else { throw .signInTurnedDown }
+            return now.access
         }
     }
 
@@ -157,11 +161,12 @@ final class GitHubSignIns {
         }
         do {
             let next = try await app.renewed(kept)
-            // (Signed out meanwhile: it doesn't come back.)
+            // (Signed out meanwhile, or in again: it doesn't come back, nor in the place of the new one.)
             guard !Task.isCancelled else { throw CancellationError() }
             await save(next, for: id)
             return next.access
         } catch GitHubSignInProblem.over {
+            guard !Task.isCancelled else { throw CancellationError() }
             // Asking with it again gives the same answer.
             kept.refresh = nil
             await save(kept, for: id)
