@@ -5,6 +5,7 @@ They come when they're asked for: the commits are fetched once, by their ids, an
 from where the branch left its base, as GitHub's does. Every conversation is under its line, or at the top of its file when the
 line is gone. The panel's list, ‹ › and the arrow keys go from file to file, and scrolling moves the list along. One commit can
 be looked at by itself. New commits come in with the next read. From nine files on they're under their folders, with a filter.
+Lines that GitHub's diff doesn't have take no comments.
 Without a connection it says why there are none."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -99,6 +100,26 @@ try:
     until(lambda d: shown(d)['files'][0].startswith('M ' + TRACKER) and shown(d)['changed'][0] == shown(d)['files'][0].rsplit(' ', 1)[0], label='the new changes')
     # The conversation is still under its line: GitHub says where that is now.
     assert shown(settle(ready))['places'][TRACKER]['lines'], 'the conversations are placed again'
+
+    # --- More lines around the changes than GitHub shows: it takes comments on its three only, and each file has its own. (One line
+    # is changed near the top of one file, one near the end of the other: with ten lines around them their diffs are as long.)
+    branch = Branch()
+    lines = lambda n=None: ''.join('line %d%s\n' % (i, ' is new' if i == n else '') for i in range(1, 61))
+    start = branch.commit('docs: two files', {'docs/END.md': lines(), 'docs/TOP.md': lines()}, 'minji-park', 100)
+    head = branch.commit('docs: a line in each', {'docs/END.md': lines(57), 'docs/TOP.md': lines(4)}, 'minji-park', 90)
+    branch.push('refs/pull/16/head')
+    hub.pages[16] = page(head=head, base=start, files=changed(branch.root, start, head))
+    set_setting('KaernDiffContext', 10)
+    open_page(16)
+    k('pulls', 'side', 'changes')
+    settle(lambda d: ready(d) and shown(d)['changed'] == ['M docs/END.md +1 -1', 'M docs/TOP.md +1 -1'], label='a line in each')
+    def takes(name, line):
+        """Whether the "+" for a comment shows on a line."""
+        k('pulls', 'plus', 'new', line, 'docs/%s.md' % name)
+        return 'plus' in settle()['driver']['frames']
+    found = {name: [line for line in some if takes(name, line)] for name, some in (('END', (50, 53, 54, 57, 60)), ('TOP', (1, 4, 7, 8, 12)))}
+    assert found == {'END': [54, 57, 60], 'TOP': [1, 4, 7]}, found
+    set_setting('KaernDiffContext', 3)
 
     # --- Many files: in folders, a filter, and a list that follows the scrolling.
     open_page(11)

@@ -143,7 +143,6 @@ private struct ChangesList: View {
     /// How many files have rows: the first ones, and more as the end comes near (`ReviewView.fileLimit`).
     @State private var fileLimit = ChangesList.firstFiles
     @State private var rowCache = DiffRowCache()
-    @State private var gitHubLines = GitHubLines()
     /// Which files' headers are at the top or over it, of the ones that are there.
     @State private var tops = HeaderTops()
 
@@ -293,12 +292,13 @@ private struct ChangesList: View {
         func isLit(_ side: ReviewThread.Side, _ line: Int?) -> Bool { lit.map { lit in lit.side == side && (line.map(lit.lines.contains) ?? false) } ?? false }
         /// With more lines around the changes than GitHub shows, not all of them are its lines.
         let showsMore = AppSettings.diffContext > GitHubLines.context
+        var gitHubLines = GitHubLines()
         for item in diff {
             var row = ChangesRow(id: key(item.id), content: .diff(item))
             if showsMore {
                 switch item {
-                case .unified(_, let line, let hunk, _, _): row.isOnGitHub = gitHubLines.has(line, in: hunk, of: file)
-                case .split(_, let left, let right, let hunk, _, _): row.isOnGitHub = (right ?? left).map { gitHubLines.has($0, in: hunk, of: file) } ?? true
+                case .unified(_, let line, let hunk, _, _): row.isOnGitHub = gitHubLines.has(line, in: hunk)
+                case .split(_, let left, let right, let hunk, _, _): row.isOnGitHub = (right ?? left).map { gitHubLines.has($0, in: hunk) } ?? true
                 case .header, .note, .more: break
                 }
             }
@@ -369,28 +369,25 @@ private final class HeaderTops {
     var quietUntil = Date.distantPast
 }
 
-/// The lines GitHub's diff has when the one shown has more: three around each change. It takes comments on no others.
-@MainActor
-private final class GitHubLines {
+/// The lines of a file that GitHub's diff has when the one shown has more: three around each change. It takes comments on no
+/// others. (Made anew for each file: hunks are only told apart within one.)
+private struct GitHubLines {
     static let context = 3
-    private var known: [String: Set<Int>] = [:]
-    private var key = ""
+    private var hunk: String?
+    /// By a line's place in the hunk, which is its `id`.
+    private var isNear: [Bool] = []
 
-    func has(_ line: DiffLine, in hunk: ReviewHunk, of file: ReviewFile) -> Bool {
-        // (Another version of the file, or another number of lines: other hunks.)
-        let version = "\(file.sides)"
-        if version != key, known.count > 200 { known = [:] }
-        key = version
-        let name = "\(version) \(hunk.id) \(hunk.hunk.lines.count)"
-        if let lines = known[name] { return lines.contains(line.id) }
-        var near: Set<Int> = []
-        let lines = hunk.hunk.lines
-        var since = Int.max
-        for line in lines { since = line.isChange ? 0 : since == .max ? .max : since + 1; if since <= Self.context { near.insert(line.id) } }
-        since = .max
-        for line in lines.reversed() { since = line.isChange ? 0 : since == .max ? .max : since + 1; if since <= Self.context { near.insert(line.id) } }
-        known[name] = near
-        return near.contains(line.id)
+    /// The rows come hunk by hunk, so what was found out about one is good until the next.
+    mutating func has(_ line: DiffLine, in hunk: ReviewHunk) -> Bool {
+        if hunk.id != self.hunk {
+            self.hunk = hunk.id
+            let lines = hunk.hunk.lines
+            isNear = Array(repeating: false, count: lines.count)
+            for (at, line) in lines.enumerated() where line.isChange {
+                for near in max(at - Self.context, 0) ... min(at + Self.context, lines.count - 1) { isNear[near] = true }
+            }
+        }
+        return isNear.indices.contains(line.id) && isNear[line.id]
     }
 }
 
