@@ -173,6 +173,43 @@ try:
     k('pulls', 'reload')
     d = settle(lambda d: not shown(d)['problem'] and len(writing(d)['pending']) == 2, label='same words on the web')
     assert any(line.endswith(': Still local') for line in writing(d)['lines']), writing(d)['lines']
+    # A review you began is there until it's sent or thrown away, on your own pull request, too: while its box is open and the last
+    # comment is taken out, then with only words in it, and with nothing at all (one from the web may be).
+    item = review_page(13)
+    open_review(13)
+    k('pulls', 'takeOut', item['threads'][0]['comments'][-1]['id'])
+    d = sent()
+    assert not writing(d)['pending'] and writing(d)['reviewing'] and writing(d)['canReview'], ('the last comment', writing(d))
+    k('pulls', 'summary', 'Only words now')
+    k('pulls', 'review', 'off')
+    d = settle(lambda d: not writing(d)['reviewing'], label='closed')
+    assert writing(d)['review'] == 'Only words now' and writing(d)['canReview'], ('only words', writing(d))
+    k('pulls', 'review', 'on')
+    settle(lambda d: writing(d)['canSubmit'], label='opened again')
+    snap('pullreview-own', mode, composite=True)
+    k('pulls', 'submit')
+    d = sent()
+    assert item['timeline'][-1][1]['body'] == 'Only words now' and not writing(d)['canReview'], ('sent', writing(d))
+    item['pending'] = {'id': 'PRR_empty', 'body': ''}
+    k('pulls', 'reload')
+    d = settle(lambda d: writing(d)['hasReview'] and not shown(d)['reading'], label='one without anything in it')
+    assert writing(d)['canReview'], ('nothing in it', writing(d))
+    k('pulls', 'discardReview')
+    k('confirm')
+    d = sent()
+    assert item['pending'] is None and not writing(d)['canReview'], ('discarded', writing(d))
+
+    # The same when it was merged or closed meanwhile. GitHub takes a review then as well.
+    for number, ends in ((10, 'submit'), (12, 'discardReview')):
+        item = review_page(number)
+        open_review(number)
+        d = settle()
+        assert writing(d)['canReview'] and writing(d)['canSubmit'], ('#%d' % number, writing(d))
+        snap('pullreview-%d' % number, mode, composite=True)
+        k('pulls', ends)
+        if ends == 'discardReview': k('confirm')
+        d = sent()
+        assert item['pending'] is None and not writing(d)['pending'] and not writing(d)['canReview'], ('#%d after' % number, writing(d))
     print('OK t_pullreview', mode)
 finally:
     quit_app()

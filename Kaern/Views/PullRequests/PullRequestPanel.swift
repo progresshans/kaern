@@ -815,7 +815,7 @@ private struct ReviewButton: View {
         @Bindable var page = page
         let count = page.pendingComments.count
         // It's the thing to do when a review is waited for, or was begun.
-        let isMain = pull.waitsOnYou || count > 0
+        let isMain = pull.waitsOnYou || page.hasBegunReview
         PanelBarButton(title: "Review", isMain: isMain) { page.isReviewing.toggle() } trailing: {
             if count > 0 {
                 Text(count.formatted())

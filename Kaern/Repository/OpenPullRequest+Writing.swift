@@ -72,8 +72,11 @@ extension OpenPullRequest {
     var canComment: Bool { details.map { !$0.isLocked || $0.access == .write } ?? false }
     /// Comments on lines are about all of the changes, not one commit's.
     var canCommentOnLines: Bool { canComment && commit == nil }
-    /// Someone else's open one is there to be reviewed, and what you added to a review goes out with it.
-    var canReview: Bool { isOpen && details != nil && (pull?.isYours == false || !pendingComments.isEmpty) }
+    /// Someone else's open one is there to be reviewed. A review you began stays until it's sent or thrown away, on your own and on
+    /// one that was merged meanwhile, too: GitHub takes those, and what you write on lines goes into it until then.
+    var canReview: Bool { details != nil && (isReviewing || hasBegunReview || (isOpen && pull?.isYours == false)) }
+    /// GitHub has a review of yours that wasn't sent, or words for one are here.
+    var hasBegunReview: Bool { details?.pendingReview != nil || !pendingComments.isEmpty || !reviewWords.isBlank }
     var canAskForReviews: Bool { isOpen && details.map { $0.access >= .triage } ?? false }
 
     func toast(_ text: String) { if !isClosed { pulls?.repository?.showToast(text) } }
