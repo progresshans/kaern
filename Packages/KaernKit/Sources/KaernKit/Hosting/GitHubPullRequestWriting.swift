@@ -295,9 +295,11 @@ extension GitHubClient {
         return done
     }
 
-    /// A change that only the REST API has. Nothing of its answer is needed.
-    private func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws {
-        var request = URLRequest(url: baseURL.appending(path: path), timeoutInterval: 30)
+    /// What only the REST API has.
+    @discardableResult
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> Data {
+        let url = baseURL.appending(path: path)
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: 30)
         request.httpMethod = method
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -313,7 +315,7 @@ extension GitHubClient {
             throw HostingProblem.unreachable
         }
         let http = response as? HTTPURLResponse, status = http?.statusCode ?? 0
-        guard !(200 ..< 300).contains(status) else { return }
+        guard !(200 ..< 300).contains(status) else { return data }
         var headers: [String: String] = [:]
         for (name, value) in http?.allHeaderFields ?? [:] {
             if let name = name as? String, let value = value as? String { headers[name.lowercased()] = value }

@@ -28,6 +28,19 @@ extension GitRepository {
         }
     }
 
+    /// Brings one commit here. A shallow clone gets it without the history before it, which it doesn't have of its others either.
+    /// (No other repository does: git would take it for a shallow one from then on.)
+    public func fetchCommitAlone(_ id: String, from remote: String) async throws {
+        guard isShallow else { return try await fetchCommits([id], from: remote) }
+        try await git(["fetch", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules", "--depth=1", remote, id])
+    }
+
+    /// The first parent of a commit, as the commit itself has it: in a shallow clone it may not be here. `nil`: it has none.
+    public func parent(of commit: String) async throws -> String? {
+        let text = try await git(["cat-file", "commit", commit]).text
+        return text.split(separator: "\n", omittingEmptySubsequences: false).prefix { !$0.isEmpty }.first { $0.hasPrefix("parent ") }.map { String($0.dropFirst("parent ".count)) }
+    }
+
     /// Where the lines of files went from one commit to another. A file that isn't in the answer is the same in both.
     public func lineMoves(in paths: [String], from old: String, to new: String) async throws -> [String: LineMoves] {
         guard !paths.isEmpty, old != new else { return [:] }

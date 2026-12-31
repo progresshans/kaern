@@ -89,6 +89,19 @@ extension GitHubClient {
         return (pull.baseRefOid, pull.headRefOid)
     }
 
+    /// The last commit two commits have in common, which is what git calls their merge base: for a repository that doesn't have all
+    /// of the history between them.
+    public func mergeBase(of repository: String, _ base: String, _ head: String) async throws -> String {
+        struct Reply: Decodable {
+            struct Commit: Decodable { var sha: String }
+            var merge_base_commit: Commit
+        }
+        // (Only the first page has the files that changed, with their diffs.)
+        let data = try await request("GET", "repos/\(repository)/compare/\(base)...\(head)", query: [.init(name: "per_page", value: "1"), .init(name: "page", value: "2")])
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else { throw HostingProblem.unreadable }
+        return reply.merge_base_commit.sha
+    }
+
     /// A pull request of `repository` ("owner/name") with its conversation, files and checks. Long ones have more to read
     /// after this (``PullRequestDetails/isPartial``).
     public func pullRequestDetails(of repository: String, number: Int) async throws -> PullRequestDetails {

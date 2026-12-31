@@ -84,7 +84,7 @@ class GitHub:
         body = json.loads(request.rfile.read(length) or b'{}')
         self.now.query = query = body.get('query', '')
         named = re.match(r'\s*(query|mutation) (\w+)', query)
-        name = named.group(2) if named else request.path.rsplit('/', 1)[-1]
+        name = named.group(2) if named else 'compare' if '/compare/' in request.path else request.path.rsplit('/', 1)[-1]
         self.asked.append((name, body.get('variables') or body))
         self.hold.wait(60)
         isMore = (body.get('variables') or {}).get('after') or name == 'PullRequestComments'
@@ -97,7 +97,7 @@ class GitHub:
             request.close_connection = True
             request.connection.close()
             return
-        isWrite = named.group(1) == 'mutation' if named else request.path.startswith('/api/v3/repos/')
+        isWrite = named.group(1) == 'mutation' if named else request.command != 'GET' and request.path.startswith('/api/v3/repos/')
         status, headers, answer = trouble or (self._write(request, named, name, body) if isWrite else self._reply(request, name, body.get('variables') or {}))
         data = answer.encode() if isinstance(answer, str) else json.dumps(answer).encode()
         delayed = self.delayed.pop(name, None)
@@ -131,6 +131,10 @@ class GitHub:
     def _reply(self, request, name, variables):
         if not self._knows(request): return 401, {}, {'message': 'Bad credentials', 'status': '401'}
         if name == 'user': return 200, {}, {'login': self.viewer, 'name': NAMES.get(self.viewer), 'id': 1, 'email': None}
+        if name == 'compare':
+            base, head = request.path.split('/compare/')[1].split('?')[0].split('...')
+            try: return 200, {}, {'status': 'diverged', 'merge_base_commit': {'sha': self.compare(base, head)}, 'total_commits': 1, 'commits': []}
+            except Exception: return 404, {}, {'message': 'No common ancestor between %s and %s.' % (base, head), 'status': '404'}
         viewer = {'login': self.viewer, 'name': NAMES.get(self.viewer)}
         if name == 'YourPullRequests':
             opened = [p for p in self.pulls if p['state'] == 'OPEN']

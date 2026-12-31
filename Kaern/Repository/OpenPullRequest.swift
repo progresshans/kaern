@@ -68,6 +68,8 @@ final class OpenPullRequest {
     var changesStage = ChangesStage.none
     @ObservationIgnored var changesTask: Task<Void, Never>?
     @ObservationIgnored var loadingChanges: String?
+    /// The commits its changes begin at, as GitHub said for a clone that can't tell (`beginning`).
+    @ObservationIgnored var beginnings: [String: String] = [:]
     /// The conversations by file and line.
     var threadPlaces: [String: FileThreads] = [:]
     /// Files folded or opened by hand; the others are open until they're viewed.

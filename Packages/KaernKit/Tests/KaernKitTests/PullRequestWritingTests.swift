@@ -124,6 +124,13 @@ struct PullRequestWritingTests {
             #expect(name == "PullRequestCommits" && variables["number"] as? Int == 15)
             return .init(body: #"{"data": {"repository": {"pullRequest": {"baseRefOid": "b0", "headRefOid": "c2"}}}}"#)
         }
+        // (Where a pull request begins is only in the REST API.)
+        let compared = GitHubStandIn { name, _ in
+            name == "GET repos/progresshans/powerlens/compare/b0...c2" ? .init(body: #"{"status": "diverged", "merge_base_commit": {"sha": "a1", "commit": {}}, "commits": []}"#)
+                : .init(status: 404, body: #"{"message": "No common ancestor between b0 and c3."}"#)
+        }
+        #expect(try await compared.client().mergeBase(of: "progresshans/powerlens", "b0", "c2") == "a1")
+        await #expect(throws: HostingProblem.notFound) { try await compared.client().mergeBase(of: "progresshans/powerlens", "b0", "c3") }
         let now = try await github.client().pullRequestCommits(of: "progresshans/powerlens", number: 15)
         #expect(now == (base: "b0", head: "c2"))
         let none = GitHubStandIn { _, _ in .init(body: #"{"data": {"repository": {"pullRequest": null}}, "errors": [{"type": "NOT_FOUND", "message": "No"}]}"#) }

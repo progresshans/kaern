@@ -362,6 +362,44 @@ struct GitHubTests {
         #expect(try await clone.missingCommits([]) == [])
     }
 
+    /// Neither the commit a branch begins at nor the one before its last is in a clone that has only the last commit of each branch.
+    @Test func readsWhatAShallowCloneMisses() async throws {
+        let upstream = try await TestRepositories.make()
+        defer { TestRepositories.remove(upstream) }
+        var commits: [String] = []
+        for name in ["a", "b", "c", "d"] {
+            try upstream.write("\(name)\n", to: "\(name).txt")
+            commits.append(try await upstream.commitAll(name))
+        }
+        // topic: c and d on b. main goes on from b as well.
+        try await upstream.git(["branch", "topic"])
+        try await upstream.git(["reset", "-q", "--hard", commits[1]])
+        try upstream.write("e\n", to: "e.txt")
+        let main = try await upstream.commitAll("e")
+
+        let clone = try await TestRepositories.make()
+        defer { TestRepositories.remove(clone) }
+        try await clone.addRemote("origin", url: upstream.root.path(percentEncoded: false))
+        try await clone.git(["fetch", "-q", "--depth=1", "origin"])
+        #expect(clone.isShallow)
+        #expect(await clone.mergeBase(main, commits[3]) == nil)
+        #expect(await clone.resolve(commits[3] + "^1") == nil)
+        #expect(try await clone.parent(of: commits[3]) == commits[2])
+        #expect(try await clone.missingCommits([commits[1], commits[2]]) == [commits[1], commits[2]])
+        try await clone.fetchCommitAlone(commits[1], from: "origin")
+        #expect(try await clone.missingCommits([commits[0], commits[1]]) == [commits[0]])
+        #expect(try await clone.diffs(from: commits[1], to: commits[3]).map(\.path) == ["c.txt", "d.txt"])
+
+        // Another repository isn't a shallow one after it, and the first commit has none before it.
+        let whole = try await TestRepositories.make()
+        defer { TestRepositories.remove(whole) }
+        try await whole.addRemote("origin", url: upstream.root.path(percentEncoded: false))
+        try await whole.fetchCommitAlone(commits[1], from: "origin")
+        #expect(!whole.isShallow)
+        #expect(try await whole.parent(of: commits[1]) == commits[0])
+        #expect(try await whole.parent(of: commits[0]) == nil)
+    }
+
     @Test func checksOutAPullRequestFromAFork() async throws {
         let upstream = try await TestRepositories.make()
         defer { TestRepositories.remove(upstream) }

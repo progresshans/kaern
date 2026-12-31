@@ -355,7 +355,7 @@ extension OpenPullRequest {
     /// the base couldn't be fetched that isn't known. The new side's lines are counted in the commit, so those are right anyway.)
     private func isStillCounted(_ draft: PullRequestDraft.OnLines) async -> Bool {
         guard let base = draft.base, let tip = details?.baseCommit, let git = pulls?.git else { return true }
-        guard let now = await git.mergeBase(tip, draft.commit) else { return tip == base || draft.side == .new }
+        guard let now = try? await beginning(of: draft.commit, from: tip, in: git) else { return draft.side == .new }
         return now == base
     }
 

@@ -210,17 +210,23 @@ extension OpenPullRequest {
                     let wanted = [head, base] + (commit.map { [$0] } ?? [])
                     let missing = try await git.missingCommits(wanted)
                     if !missing.isEmpty {
-                        guard let remote else { throw HostingProblem.unreachable }
+                        guard let remote else { throw NoChanges.noRemote }
                         if self?.changes == nil { self?.changesStage = .loading("Fetching #\(number) from \(remote.title)…") }
                         try await git.fetchCommits(missing, from: remote.address, refs: ["refs/pull/\(number)/head", "refs/heads/\(baseBranch)"])
                     }
                     let from: String?, to: String
                     if let commit {
-                        from = await git.resolve(commit + "^1")
+                        from = try await git.parent(of: commit)
                         to = commit
                     } else {
-                        from = await git.mergeBase(base, head) ?? base
+                        guard let beginning = try await self?.beginning(of: head, from: base, in: git) else { throw CancellationError() }
+                        from = beginning
                         to = head
+                    }
+                    // (Not here only in a shallow clone, whose history stops after it.)
+                    if let from, try await !git.missingCommits([from]).isEmpty {
+                        guard let remote else { throw NoChanges.noRemote }
+                        try await git.fetchCommitAlone(from, from: remote.address)
                     }
                     let diffs = try await git.diffs(from: from, to: to, ignoringWhitespace: ignoresWhitespace, contextLines: context)
                     return PullRequestChanges(key: key, base: from ?? "", head: to, files: diffs.map { ReviewFile(committed: $0, from: from, to: to) })
@@ -248,6 +254,36 @@ extension OpenPullRequest {
         }
     }
 
+    /// The commit the changes to `head` begin at, as on GitHub: the last one it has in common with the base branch, whose tip is
+    /// `base`. In a shallow clone git may not find that, or take an earlier one for it, so GitHub is asked.
+    func beginning(of head: String, from base: String, in git: GitRepository) async throws -> String {
+        let found = await git.mergeBase(base, head)
+        guard git.isShallow else {
+            guard let found else { throw NoChanges.nothingInCommon }
+            return found
+        }
+        if let known = beginnings[base + head] { return known }
+        do {
+            guard let pulls else { throw CancellationError() }
+            let answer = try await pulls.ask(about: source, as: login) { [source] in try await $0.mergeBase(of: source.fullName, base, head) }
+            beginnings[base + head] = answer
+            return answer
+        } catch {
+            guard let found else { throw NoChanges.unknownBeginning }
+            return found
+        }
+    }
+
+    /// Why there are none to show, when it isn't git that says so.
+    private enum NoChanges: Error {
+        /// The pull request isn't on one of the remotes.
+        case noRemote
+        /// Its branch and the base branch have no commit in common.
+        case nothingInCommon
+        /// In a shallow clone only GitHub knows the commit they begin at, and it didn't say.
+        case unknownBeginning
+    }
+
     /// Where comments on lines of earlier changes are in these, by their drafts. One whose lines changed since, or aren't in the
     /// changes anymore, isn't in the answer: it stays with its commit.
     private static func moved(_ drafts: [PullRequestDraft.OnLines], to made: PullRequestChanges, base: String, in git: GitRepository) async -> [UUID: PullRequestDraft.OnLines] {
@@ -261,9 +297,9 @@ extension OpenPullRequest {
             let paths = Array(Set(drafts.map(name)))
             let moves = await GitCommandTrigger.$current.withValue(.background("Pull requests")) { () async -> (old: [String: LineMoves], new: [String: LineMoves])? in
                 var from = ends.base
-                if from == nil { from = await git.mergeBase(base, ends.commit) }
-                guard let new = try? await git.lineMoves(in: paths, from: ends.commit, to: made.head),
-                      let old = try? await git.lineMoves(in: paths, from: from ?? base, to: made.base) else { return nil }
+                if from == nil { from = ends.commit == made.head ? made.base : await git.mergeBase(base, ends.commit) }
+                guard let from, let new = try? await git.lineMoves(in: paths, from: ends.commit, to: made.head),
+                      let old = try? await git.lineMoves(in: paths, from: from, to: made.base) else { return nil }
                 return (old, new)
             }
             guard let moves else { continue }
@@ -284,7 +320,13 @@ extension OpenPullRequest {
     }
 
     private func reason(_ error: any Error) -> String {
-        if error is HostingProblem { return "None of this repository’s remotes is the one the pull request is on." }
+        switch error {
+        case NoChanges.noRemote: return "None of this repository’s remotes is the one the pull request is on."
+        case NoChanges.nothingInCommon: return "Its branch has no commit in common with \(details?.pull.baseBranch ?? "the base branch")."
+        case NoChanges.unknownBeginning:
+            return "This clone has only a part of its history, and not the commit where the pull request begins. GitHub couldn’t say which one that is. Fetch Full History, at the end of the graph, gets it."
+        default: break
+        }
         guard let error = error as? GitError,
               let failure = GitFailure.explain(arguments: error.arguments, errorOutput: error.message, status: error.status) else { return error.localizedDescription }
         return FailureHelp.make(failure, repositoryPath: nil, repositoryName: source.name, auto: false).message
