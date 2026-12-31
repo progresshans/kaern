@@ -339,8 +339,13 @@ extension GitRepository {
     /// The files of a stash that have changes now, or are new: git doesn't put the stash's over them. (It puts some of the others
     /// back before it says so.)
     public func changedFiles(ofStash object: String) async -> [String] {
-        var paths = Records.splitNUL((try? await git(["stash", "show", "--name-only", "-z", object]).stdout) ?? Data())
-        paths += Records.splitNUL((try? await git(["stash", "show", "--only-untracked", "--name-only", "-z", object]).stdout) ?? Data())
+        // Its first parent is the commit it was made on, its second one what was staged: that may have files whose changes were
+        // taken back in the folder since.
+        var paths: [String] = []
+        for show in [["stash", "show", "--no-renames", "--name-only", "-z", object], ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", object + "^1", object + "^2"],
+                     ["stash", "show", "--only-untracked", "--name-only", "-z", object]] {
+            paths += Records.splitNUL((try? await git(show).stdout) ?? Data())
+        }
         guard !paths.isEmpty, let changed = try? await git(["ls-files", "--others", "--exclude-standard", "-z", "--"] + paths.map { ":(literal)" + $0 }),
               let others = try? await git(["diff", "--name-only", "--no-ext-diff", "-z", "HEAD", "--"] + paths.map { ":(literal)" + $0 }) else { return [] }
         return Set(Records.splitNUL(changed.stdout) + Records.splitNUL(others.stdout)).sorted()

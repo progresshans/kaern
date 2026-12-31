@@ -173,7 +173,17 @@ nonisolated extension ReversibleStep {
                 throw UndoRefusal(message: "\(names) changed since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
             }
             let redo = try await step.run(repository)
-            do { try await repository.popStash(object: stash) } catch { _ = try? await redo.run(repository); throw error }
+            do {
+                // (Where they were made they come out as they went in. On other commits they might conflict.)
+                guard await repository.resolve("HEAD") == (await repository.resolve(stash + "^1")) else {
+                    let branch = await repository.currentBranchName() ?? "HEAD"
+                    throw UndoRefusal(message: "\(branch) moved since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
+                }
+                try await repository.popStash(object: stash)
+            } catch {
+                _ = try? await redo.run(repository)
+                throw error
+            }
             return ReversibleStep(label: step.label) { repository in
                 guard let again = try await repository.stashAll(message: message, includeUntracked: true) else { return try await redo.run(repository) }
                 do {

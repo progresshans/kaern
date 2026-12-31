@@ -149,6 +149,15 @@ try:
     k('dismiss'); open(os.path.join(PL, stashed), 'w').write(old)
     settle(lambda d: d['phase6']['changeCount'] == 0, label='without it')
 
+    # The same when the branch before has another commit by now.
+    git('switch', '-q', before); open(os.path.join(PL, stashed), 'a').write('// one more\n')
+    settle(lambda d: d['active']['branch'] == before and d['phase6']['changeCount'] == 1, label='another change where it began')
+    k('pulls', 'checkOut', 'pr/15-shortfall-markers', 'stash'); done('checked out once more', lambda d: shown(d)['isCheckedOut'])
+    before_tip = git('rev-parse', before); git('update-ref', 'refs/heads/' + before, before_tip + '~1')
+    k('undo'); d = done('it moved', lambda d: d['active']['alert'])
+    assert head() == 'pr/15-shortfall-markers' and before + ' moved since' in d['active']['alert'] and git('stash', 'list').count('Before checking out #15') == 2 and git('status', '--porcelain') == '', d['active']['alert']
+    k('dismiss'); git('update-ref', 'refs/heads/' + before, before_tip); git('stash', 'drop', '-q')
+
     # Deleted and brought back, it follows it still.
     git('switch', '-q', 'develop')
     settle(lambda d: d['active']['branch'] == 'develop' and shown(d)['localBranch'] == 'pr/15-shortfall-markers', label='somewhere else')
