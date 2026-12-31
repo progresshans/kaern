@@ -5,6 +5,8 @@ extension OpenPullRequest {
     /// The local branch it's on, if there's one.
     var localBranch: String? { pull.flatMap { pulls?.localBranch(of: $0) } }
     var isCheckedOut: Bool { localBranch != nil && localBranch == pulls?.repository?.currentBranch }
+    /// That one, once it was merged and you're somewhere else: it can go.
+    var mergedBranch: String? { pull?.state == .merged && !isCheckedOut && localBranch != pulls?.list?.defaultBranch ? localBranch : nil }
 
     /// What a branch made for it is called: its own name, or for one from a fork "pr/15-shortfall-markers", which can't be taken
     /// for a branch of the repository.

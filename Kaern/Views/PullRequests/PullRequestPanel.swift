@@ -711,15 +711,13 @@ struct PullRequestBottomBar: View {
                 if page.canReview { ReviewButton(page: page, pull: pull) }
                 if pull.isOpen {
                     if page.isCheckedOut { onItsBranch } else { CheckoutButton(repository: repository, page: page) }
+                } else if let branch = page.mergedBranch, !page.canReview {
+                    PanelBarButton(title: "Delete Local Branch") { repository.from("Pull request") { repository.deleteBranch(branch) } }
+                        .disabled(repository.activity != nil)
+                        .help("Deletes \(branch) on this Mac")
                 } else {
-                    if let branch = page.localBranch, pull.state == .merged, !page.isCheckedOut, branch != page.pulls?.list?.defaultBranch {
-                        PanelBarButton(title: "Delete Local Branch") { repository.from("Pull request") { repository.deleteBranch(branch) } }
-                            .disabled(repository.activity != nil)
-                            .help("Deletes \(branch) on this Mac")
-                    } else {
-                        // (With the other one it's in ⋯: there isn't room for both.)
-                        PanelBarButton(title: "Show in Graph") { repository.showInGraph(pull, mergeCommit: page.details?.mergeCommit) }
-                    }
+                    // (There isn't room for both, or for the longer one beside a review that was begun: ⋯ has them all.)
+                    PanelBarButton(title: "Show in Graph") { repository.showInGraph(pull, mergeCommit: page.details?.mergeCommit) }
                 }
                 Spacer(minLength: 0)
                 PullRequestMoreMenu(repository: repository, page: page, pull: pull)
@@ -732,13 +730,16 @@ struct PullRequestBottomBar: View {
     /// You're on its branch: what's next there, or that you are.
     @ViewBuilder
     private var onItsBranch: some View {
-        let ahead = repository.status.ahead, canMark = pull.isDraft && pull.isYours
-        if ahead > 0, repository.status.upstream != nil {
+        let ahead = repository.status.ahead, canMark = pull.isDraft && pull.isYours, canPush = ahead > 0 && repository.status.upstream != nil
+        if canPush {
             PanelBarButton(title: "Push " + Formatters.count(ahead, "Commit", "Commits"), isMain: !page.canReview) { repository.from("Pull request") { repository.push() } }
                 .disabled(repository.activity != nil || repository.isMidOperation)
         }
         if canMark {
-            PanelBarButton(title: "Ready for Review") { page.markReady() }.disabled(!page.canSend || page.sending.contains("ready"))
+            // (Beside a review that was begun and Push there's no room for it: it's in ⋯.)
+            if !canPush || !page.canReview {
+                PanelBarButton(title: "Ready for Review") { page.markReady() }.disabled(!page.canSend || page.sending.contains("ready"))
+            }
         } else if ahead == 0, let branch = page.localBranch {
             HStack(spacing: z(5)) {
                 Icon(Icons.check, size: 12)
@@ -847,6 +848,14 @@ struct PullRequestMoreMenu: View {
             Button("Compare with Current Branch") { if let other { repository.leavePullRequests(); repository.compare(branch: other) } }
                 .disabled(other == nil || page.isCheckedOut || repository.currentBranch == nil)
             Divider()
+            if pull.isOpen, pull.isDraft, pull.isYours {
+                Button("Ready for Review") { page.markReady() }.disabled(!page.canSend || page.sending.contains("ready"))
+                Divider()
+            }
+            if let branch = page.mergedBranch {
+                Button("Delete Local Branch") { repository.from("Pull request") { repository.deleteBranch(branch) } }.disabled(repository.activity != nil)
+                Divider()
+            }
             Button("Copy Link") { repository.copy(pull.page.absoluteString, toast: "Copied the link to #\(pull.number)") }
             Button("Copy Branch Name") { repository.copy(pull.headBranch, toast: "Copied \(pull.headBranch)") }
             Divider()
