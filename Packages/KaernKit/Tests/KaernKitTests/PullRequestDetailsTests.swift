@@ -159,6 +159,10 @@ struct PullRequestDetailsTests {
         let twice = try await checks(Piece.check("Unit tests", "COMPLETED", "FAILURE"), Piece.check("Unit tests", "COMPLETED", "SUCCESS", at: "2026-09-29T08:00:00Z"),
                                      Piece.check("Unit tests", "COMPLETED", "FAILURE", event: "push"))
         #expect(twice.map(\.outcome) == [.passed, .failed])
+        // A commit status with the name of a check is one of its own: both have to pass.
+        let both = try await checks(Piece.check("preview", "COMPLETED", "FAILURE", workflow: nil),
+                                    #"{"__typename": "StatusContext", "context": "preview", "state": "SUCCESS", "targetUrl": null, "description": null, "createdAt": "2026-09-29T09:00:00Z"}"#)
+        #expect(both.map(\.outcome) == [.failed, .passed])
         // One that waits may not say when it began: it's still the later one, wherever it stands in the answer.
         let failed = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .failed, started: .now, run: 77, event: "pull_request")
         let waiting = HostingCheck(name: "Unit tests", workflow: "CI", outcome: .waiting, run: 78, event: "pull_request")

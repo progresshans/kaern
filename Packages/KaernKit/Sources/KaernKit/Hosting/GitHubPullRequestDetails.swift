@@ -397,7 +397,7 @@ private struct CheckData: Decodable {
             case "EXPECTED": .waiting
             default: .running
             }
-            return HostingCheck(name: context, outcome: outcome, note: description.flatMap { $0.isEmpty ? nil : $0 }, started: createdAt, page: targetUrl)
+            return HostingCheck(name: context, outcome: outcome, note: description.flatMap { $0.isEmpty ? nil : $0 }, started: createdAt, page: targetUrl, event: "status")
         }
         guard let name else { return nil }
         let (outcome, note): (HostingCheck.Outcome, String?) = switch (status, conclusion) {

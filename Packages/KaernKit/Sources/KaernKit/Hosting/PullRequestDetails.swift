@@ -305,7 +305,8 @@ public struct HostingCheck: Sendable, Hashable, Codable, Identifiable {
     public var page: URL?
     /// The run of the workflow, to run its failed jobs again.
     public var run: Int?
-    /// What tells two with the same name apart: the event that started the workflow.
+    /// What tells two with the same name apart: the event that started the workflow, or that it's a commit status, which counts
+    /// beside a check of that name.
     var event: String?
 
     public init(name: String, workflow: String? = nil, outcome: Outcome, note: String? = nil, started: Date? = nil, finished: Date? = nil,
