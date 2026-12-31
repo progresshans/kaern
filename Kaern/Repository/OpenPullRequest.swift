@@ -110,6 +110,8 @@ final class OpenPullRequest {
     var wantsFocus: Box?
     /// What is on its way to GitHub.
     var sending: Set<String> = []
+    /// What was switched on or off here and isn't all at GitHub yet, by what it's on (`sendSwitches`).
+    @ObservationIgnored var switches: [String: Switches] = [:]
     /// What GitHub may have although its answer never came, by what was being sent.
     @ObservationIgnored var unsure: [String: Unsure] = [:]
     /// Asks the conversation to go to its end, where what was sent is.

@@ -198,6 +198,51 @@ try:
     d = sent('not viewed')
     assert PAGE()['files'][0]['viewed'] == 'UNVIEWED' and hub.count('UnmarkFilesAsViewed') == 1
 
+    # --- Switched again before GitHub answered: it ends up with what shows, however fast the clicks come.
+    def told(first, *more, says=None):
+        """`first` waits for GitHub's answer while `more` is clicked. Returns the dump after, and what GitHub was told. `says`: the
+        toast about what went wrong."""
+        before = len(hub.asked)
+        def writes(): return [name for name, _ in hub.asked[before:] if name.endswith(('AsViewed', 'ReviewThread', 'Reaction'))]
+        hub.hold.clear()
+        k('pulls', *first); until(lambda d: writes(), label='on its way: ' + first[0])
+        for step in more: k('pulls', *step)
+        sync(); hub.hold.set()
+        if says: until(lambda d: toast(d) == says, label=says)
+        return sent('all of it: ' + first[0]), writes()
+    is_viewed = lambda d: [' viewed ' in f for f in shown(d)['files']]
+    on_github = lambda: [f['viewed'] == 'VIEWED' for f in PAGE()['files']]
+    d, asked = told(('viewed', TRACKER), ('viewed', TRACKER))
+    assert asked == ['MarkFilesAsViewed', 'UnmarkFilesAsViewed'] and is_viewed(d) == on_github() == [False, True, False], (asked, is_viewed(d), on_github())
+    d, asked = told(('viewed', TRACKER), ('viewed', TRACKER), ('viewed', TRACKER))
+    assert asked == ['MarkFilesAsViewed'] and is_viewed(d) == on_github() == [True, True, False], (asked, is_viewed(d), on_github())
+    # Others meanwhile go out together after it.
+    d, asked = told(('viewed', TRACKER), ('viewed', MARKER), ('viewed', RECOVERY), ('viewed', TRACKER))
+    assert is_viewed(d) == on_github() == [True, False, True] and len(asked) == 3, (asked, is_viewed(d), on_github())
+    k('pulls', 'viewed', TRACKER); k('pulls', 'viewed', RECOVERY); k('pulls', 'viewed', MARKER)
+    d = sent('as it was')
+    assert is_viewed(d) == on_github() == [False, True, False], (is_viewed(d), on_github())
+    # A conversation, and the reactions to one comment.
+    unresolved = shown(d)['unresolved']
+    d, asked = told(('resolve', a, 'on'), ('resolve', a, 'off'))
+    assert asked == ['ResolveReviewThread', 'UnresolveReviewThread'] and PAGE()['threads'][0]['resolved'] is None, asked
+    assert shown(d)['unresolved'] == unresolved, (shown(d)['unresolved'], unresolved)
+    d, asked = told(('react', theirs, 'ROCKET'), ('react', theirs, 'HEART'), ('react', theirs, 'ROCKET'))
+    assert sorted(asked) == ['AddReaction', 'AddReaction', 'RemoveReaction'] and '[HEART1*]' in comments(d)[theirs], (asked, comments(d)[theirs])
+    k('pulls', 'react', theirs, 'HEART'); sent('no reaction')
+    # GitHub takes the first, and can't be reached for the second: what shows is what it has.
+    hub.troubles['UnresolveReviewThread'] = 'silence'
+    d, _ = told(('resolve', a, 'on'), ('resolve', a, 'off'), says='Couldn’t open the conversation again')
+    assert PAGE()['threads'][0]['resolved'] == 'progresshans' and shown(d)['unresolved'] == unresolved - 1, (shown(d)['unresolved'], unresolved)
+    hub.troubles = {}
+    k('pulls', 'reload'); settle(lambda d: writing(d)['note'] == '', label='GitHub answers again')
+    k('pulls', 'resolve', a, 'off'); sent('open again')
+    hub.troubles['MarkFilesAsViewed'] = 'silence'
+    d, _ = told(('viewed', TRACKER), ('viewed', RECOVERY), says='Couldn’t mark the files as viewed')
+    assert is_viewed(d) == on_github() == [False, True, False], (is_viewed(d), on_github())
+    hub.troubles = {}
+    k('pulls', 'reload'); settle(lambda d: writing(d)['note'] == '', label='GitHub answers once more')
+
     # --- Asking for reviews, again, and taking a request back.
     k('pulls', 'asking', 'on')
     settle(lambda d: 'yuna-seo' in writing(d)['people'], label='who can be asked')

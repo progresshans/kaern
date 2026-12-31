@@ -33,6 +33,27 @@ extension OpenPullRequest {
         var known: Set<String>
     }
 
+    /// What is either on or off (a file that's viewed, a resolved conversation, a reaction): how GitHub has it, and how it was
+    /// switched here, by names.
+    struct Switches {
+        var there: [String: Bool] = [:]
+        var here: [String: Bool] = [:]
+
+        mutating func set(_ names: [String], to isOn: Bool) {
+            for name in names {
+                if there[name] == nil { there[name] = !isOn }
+                here[name] = isOn
+            }
+        }
+
+        /// What GitHub has to be told next: one, or all that go the same way.
+        func next(together: Bool) -> (names: [String], isOn: Bool)? {
+            let rest = here.filter { there[$0.key] != $0.value }.sorted { $0.key < $1.key }
+            guard let first = rest.first else { return nil }
+            return (together ? rest.filter { $0.value == first.value }.map(\.key) : [first.key], first.value)
+        }
+    }
+
     // MARK: Drafts
 
     /// The page opens: with what was written on it before, and no box open but the ones with a text to change.
@@ -103,34 +124,69 @@ extension OpenPullRequest {
     // MARK: Sending
 
     /// Sends something. `what` it is as a failure says it: "post the comment". `text`: what would be sent twice if the answer
-    /// got lost and it was sent again. `rereads`: the page is read again after.
-    private func send<Answer: Sendable>(_ key: String, _ what: String, text: String? = nil, rereads: Bool = true,
-                                        _ request: @escaping @MainActor (GitHubClient) async throws -> Answer, done: @escaping @MainActor (Answer) async -> Void,
-                                        failed: @escaping @MainActor () -> Void = {}) {
+    /// got lost and it was sent again. `rereads`: the page is read again after. `request` goes out again until it `isDone`, and
+    /// `failed` gets the last answer there was.
+    private func send<Answer: Sendable>(_ key: String, _ what: @escaping @autoclosure @MainActor () -> String, text: String? = nil, rereads: Bool = true,
+                                        _ request: @escaping @MainActor (GitHubClient) async throws -> Answer, isDone: @escaping @MainActor () -> Bool = { true },
+                                        done: @escaping @MainActor (Answer) async -> Void, failed: @escaping @MainActor (Answer?) -> Void = { _ in }) {
         guard !sending.contains(key), canSend, let pulls else { return }
         sending.insert(key)
         changesUnderWay += 1
         let login = login, known = Set(details?.comments.map(\.id) ?? [])
         // It goes on when the page is left: what was sent is sent.
         Task {
-            let result: Result<Answer, any Error>
-            do { result = .success(try await pulls.ask(about: source, as: login, request)) } catch { result = .failure(error) }
+            var answer: Answer?, failure: (any Error)?
+            repeat {
+                do { answer = try await pulls.ask(about: source, as: login, request) } catch { failure = error }
+            } while failure == nil && !isDone()
             changesUnderWay -= 1
             changeCount += 1
-            switch result {
-            case .success(let answer):
+            if let failure {
+                let what = what()
+                sending.remove(key)
+                failed(answer)
+                if let text, failure as? HostingProblem == .unreachable { unsure[key] = Unsure(text: text, known: known) }
+                report(failure, what)
+                if readsAfterChange { refresh() }
+            } else if let answer {
                 unsure[key] = nil
                 await done(answer)
                 sending.remove(key)
                 if rereads || readsAfterChange { refresh() } else { keepOnDisk() }
-            case .failure(let error):
-                sending.remove(key)
-                failed()
-                if let text, error as? HostingProblem == .unreachable { unsure[key] = Unsure(text: text, known: known) }
-                report(error, what)
-                if readsAfterChange { refresh() }
             }
             readsAfterChange = false
+        }
+    }
+
+    /// Sends what is on or off and shows so already: the switches of a `group`, one request after another (or the ones that go
+    /// the same way `together`). One that's switched again while it's on its way goes out again after that, so GitHub ends up with
+    /// what shows here, however fast the clicks come. When GitHub can't be told, `failed` gets its last answer and how it has them.
+    private func sendSwitches<Answer: Sendable>(_ group: String, _ names: [String], _ isOn: Bool, together: Bool = false,
+                                                what: @escaping @MainActor (_ names: [String], _ isOn: Bool) -> String,
+                                                _ request: @escaping @MainActor (GitHubClient, _ names: [String], _ isOn: Bool) async throws -> Answer,
+                                                done: @escaping @MainActor (Answer) -> Void = { _ in },
+                                                failed: @escaping @MainActor (Answer?, _ there: [String: Bool]) -> Void) {
+        switches[group, default: Switches()].set(names, to: isOn)
+        func next() -> (names: [String], isOn: Bool)? { switches[group]?.next(together: together) }
+        func failure() -> String {
+            let next = next() ?? (names, isOn)
+            return what(next.names, next.isOn)
+        }
+        // (While one of the group is on its way this does nothing: that one goes on with these.)
+        send(group, failure(), rereads: false) { [self] client -> Answer? in
+            // Switched back before it went out: there's nothing to tell.
+            guard let next = next() else { return nil }
+            let answer = try await request(client, next.names, next.isOn)
+            for name in next.names { switches[group]?.there[name] = next.isOn }
+            return answer
+        } isDone: {
+            next() == nil
+        } done: { [self] answer in
+            switches[group] = nil
+            if let answer { done(answer) }
+        } failed: { [self] answer in
+            let there = switches.removeValue(forKey: group)?.there ?? [:]
+            failed(answer ?? nil, there)
         }
     }
 
@@ -256,12 +312,12 @@ extension OpenPullRequest {
         unfoldedThreads.remove(thread.id)
         if replyingTo == thread.id { replyingTo = nil }
         toast(isResolved ? "Resolved the conversation on \(thread.name)" : "The conversation on \(thread.name) is open again")
-        send("resolve:" + thread.id, isResolved ? "resolve the conversation" : "open the conversation again", rereads: false) {
-            try await $0.setResolved(isResolved, thread: thread.id)
+        sendSwitches("resolve:" + thread.id, [thread.id], isResolved, what: { $1 ? "resolve the conversation" : "open the conversation again" }) { client, _, isOn in
+            try await client.setResolved(isOn, thread: thread.id)
         } done: { [self] answer in
             change { $0.update(answer) }
-        } failed: { [self] in
-            change { $0.update(thread) }
+        } failed: { [self] answer, _ in
+            change { $0.update(answer ?? thread) }
         }
     }
 
@@ -353,12 +409,12 @@ extension OpenPullRequest {
         }
         let shown = after
         change { $0.update(comment.id) { $0.reactions = shown } }
-        send("react:\(kind.rawValue):\(comment.id)", isOn ? "add the reaction" : "take the reaction back", rereads: false) {
-            try await $0.react(kind, on: isOn, to: comment.id)
+        sendSwitches("react:" + comment.id, [kind.rawValue], isOn, what: { $1 ? "add the reaction" : "take the reaction back" }) { client, names, isOn in
+            try await client.react(names.first.flatMap(HostingReaction.Kind.init) ?? kind, on: isOn, to: comment.id)
         } done: { [self] reactions in
             change { $0.update(comment.id) { $0.reactions = reactions } }
-        } failed: { [self] in
-            change { $0.update(comment.id) { $0.reactions = before } }
+        } failed: { [self] reactions, _ in
+            change { $0.update(comment.id) { $0.reactions = reactions ?? before } }
         }
     }
 
@@ -540,11 +596,10 @@ extension OpenPullRequest {
         if isViewed, let at, changed.contains(files[at].path), let next = (files[(at + 1)...] + files[..<at]).first(where: { !$0.isViewed }) {
             show(file: next.path)
         }
-        send("viewed:" + changed.joined(separator: "\n"), changed.count == 1 ? "mark the file as viewed" : "mark the files as viewed", rereads: false) {
-            try await $0.setViewed(isViewed, changed, in: id)
-        } done: { _ in
-        } failed: { [self] in
-            change { $0.setViewed(!isViewed, Set(changed)) }
+        sendSwitches("viewed", changed, isViewed, together: true, what: { "mark the \($0.count == 1 ? "file" : "files") as \($1 ? "" : "not ")viewed" }) { client, paths, isViewed in
+            try await client.setViewed(isViewed, paths, in: id)
+        } failed: { [self] _, there in
+            change { for isViewed in [true, false] { $0.setViewed(isViewed, Set(there.filter { $0.value == isViewed }.keys)) } }
         }
     }
 
@@ -572,7 +627,7 @@ extension OpenPullRequest {
             try await $0.askForReview([person.login], number: number, in: before.repository)
         } done: { [self] in
             toast(isDraft ? "\(person.displayName) hears about #\(number) once it’s ready for review" : "Asked \(person.displayName) to review #\(number)" + (again ? " again" : ""))
-        } failed: { [self] in
+        } failed: { [self] _ in
             change { $0.pull.reviewers = before.pull.reviewers; $0.pull.review = before.pull.review; $0.suggestions = before.suggestions }
         }
     }
@@ -584,7 +639,7 @@ extension OpenPullRequest {
             try await $0.takeBackRequest(to: person.login, number: number, in: before.repository)
         } done: { [self] in
             toast("Took back the request to \(person.displayName)")
-        } failed: { [self] in
+        } failed: { [self] _ in
             change { $0.pull.reviewers = before.pull.reviewers; $0.pull.review = before.pull.review }
         }
     }
