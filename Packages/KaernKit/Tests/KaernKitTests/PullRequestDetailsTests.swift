@@ -271,7 +271,7 @@ struct PullRequestDetailsTests {
 
     @Test func readsTheRestOfALongOne() async throws {
         let board = Board(
-            checks: [Piece.check("a", "COMPLETED", "SUCCESS")], files: [Piece.file("A.swift")],
+            pending: #"[{"id": "PRR_mine", "body": ""}]"#, checks: [Piece.check("a", "COMPLETED", "SUCCESS")], files: [Piece.file("A.swift")],
             timeline: ["": Piece.page([Piece.commit("c1", "One")], next: "t2"), "t2": Piece.page([Piece.commit("c2", "Two"), Piece.review("PRR_1", "COMMENTED", "Hm")], next: "t3"),
                        "t3": Piece.page([#"{"__typename": "IssueComment", \#(Piece.text("IC_1"))}"#])],
             threads: ["": Piece.page([Piece.thread("T1", review: "PRR_1")], next: "h2"), "h2": Piece.page([Piece.thread("T1", review: "PRR_1"), Piece.thread("T2", review: "PRR_1")])],
@@ -279,10 +279,11 @@ struct PullRequestDetailsTests {
         let (github, client) = board.client
         var details = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15)
         #expect(details.isPartial && details.hasMoreConversation)
+        #expect(!details.isReviewComplete, "some of its comments may still come")
         // Its review comes with the next page: the thread waits for it.
         #expect(details.conversation.map(\.id) == ["PRC_c1"])
         details = try await client.rest(of: details)
-        #expect(details.isPartial)
+        #expect(details.isPartial && details.isReviewComplete, "only the timeline goes on")
         #expect(details.files.map(\.path) == ["A.swift", "B.swift"])
         #expect(details.checks?.map(\.name) == ["a", "b"])
         #expect(details.pull.checks == ChecksSummary(passed: 1, failed: 1), "all of them are here now")

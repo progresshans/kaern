@@ -6,6 +6,7 @@ chosen, and under its lines when there are new commits. Nothing goes out twice w
 itself. Clicks that come before GitHub answered the last one count: it ends up with what shows."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
+import pullpages
 from pullsample import *
 mode = sys.argv[1] if len(sys.argv) > 1 else 'light'
 hub = GitHub(REPOSITORY)
@@ -260,6 +261,29 @@ try:
     k('dismiss')
     hub.troubles = {}
 
+    # --- A review that was begun, in a conversation with many pages: it can go out once all that goes out with it is here.
+    hub.pulls.append(pull(18, 'feat: a long talk', 'minji-park', 'feature/long-talk', opened=90, updated=1))
+    talk = [thread('Sources/Talk.swift', i + 1, [text('minji-park', 'About line %d' % (i + 1), 80, 'PRRC')]) for i in range(43)]
+    talk.append(thread('Sources/Talk.swift', 44, [text('progresshans', 'Not sent yet', 70, 'PRRC', state='PENDING')], review='PRR_begun'))
+    hub.pages[18] = page(threads=talk, files=[pullpages.file('Sources/Talk.swift', 44, 0)])
+    hub.pages[18]['pending'] = {'id': 'PRR_begun', 'body': ''}
+    hub.more.clear()
+    k('pulls', 'open', '18'); until(lambda d: shown(d) and shown(d)['number'] == 18 and shown(d)['has'] and shown(d)['partial'], label='the first page of it')
+    k('pulls', 'review', 'on'); k('pulls', 'decide', 'approve')
+    d = until(lambda d: writing(d)['reviewing'] and writing(d)['decision'] == 'APPROVE', label='the review')
+    assert not writing(d)['canSubmit'] and writing(d)['pending'] == [], writing(d)['pending']
+    snap('pulldrafts-loading', mode, composite=True)
+    before = hub.count('SubmitPullRequestReview')
+    k('pulls', 'submit'); sync()
+    assert hub.count('SubmitPullRequestReview') == before and hub.pages[18]['pending'], 'a comment nobody saw goes out with it'
+    hub.more.set()
+    d = settle(lambda d: not shown(d)['partial'] and len(writing(d)['pending']) == 1, label='all of it')
+    assert writing(d)['canSubmit']
+    k('pulls', 'submit'); d = sent('the review')
+    assert hub.pages[18]['pending'] is None and hub.pages[18]['threads'][-1]['comments'][0]['state'] == 'SUBMITTED'
+    hub.pulls.pop()
+    k('pulls', 'decide', 'comment'); open_page(15)
+
     # --- The tab closes while the page is read again for a comment that was just posted: Kaern goes on, and the draft is gone.
     open_page(14)
     k('pulls', 'side', 'changes'); settle(lambda d: shown(d)['changes'] == 'ready', label='the notes again')
@@ -277,5 +301,5 @@ try:
     assert kept['comment'] == 'Half a thought' and kept['lines'][0]['text'] == 'And half of another', kept
     print('OK t_pulldrafts', mode)
 finally:
-    hub.hold.set()
+    hub.hold.set(); hub.more.set()
     quit_app()

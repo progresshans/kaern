@@ -25,19 +25,25 @@ struct ReviewPopover: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Review type")
             if !pending.isEmpty { PendingList(page: page, pending: pending) }
+            if !details.isReviewComplete {
+                HStack(spacing: z(6)) {
+                    Spinner(size: 12)
+                    Text("Loading the rest of your review…").font(.system(size: z(11.5))).foregroundStyle(K.label2)
+                }
+            }
             if let note = page.draftNote {
                 Text("You can write it now. \(note).").font(.system(size: z(11.5))).foregroundStyle(K.label2).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: z(8)) {
                 if details.pendingReview != nil {
-                    Button("Discard…") { page.askToDiscardReview() }.disabled(!page.canSend || page.isSending(.review))
+                    Button("Discard…") { page.askToDiscardReview() }.disabled(!page.canEndReview)
                 }
                 Spacer(minLength: 0)
                 if page.isSending(.review) { Spinner(size: 12) }
                 Button("Cancel") { page.isReviewing = false }.keyboardShortcut(.cancelAction)
                 Button("Submit Review", action: page.submitReview)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!page.canSubmitReview || page.isSending(.review))
+                    .disabled(!page.canSubmitReview)
             }
             .controlSize(.regular)
         }
@@ -145,7 +151,7 @@ private struct PendingList: View {
                         Icon(Icons.close, size: 10).foregroundStyle(K.label2).frame(width: z(24), height: z(24)).contentShape(Rectangle())
                     }
                     .buttonStyle(HoverPlateStyle(radius: z(6)))
-                    .disabled(!page.canSend || page.isSending(.review))
+                    .disabled(!page.canSend || page.isReviewEnding)
                     .help("Remove from the review")
                     .accessibilityLabel("Remove from the review")
                 }

@@ -501,6 +501,9 @@ public struct PullRequestDetails: Sendable, Hashable, Codable {
     /// More of the conversation is still to be read.
     public var hasMoreConversation: Bool { rest.timeline != nil || rest.threads != nil }
 
+    /// Every comment of the review you haven't submitted is here. (A long conversation's others are still to be read.)
+    public var isReviewComplete: Bool { pendingReview == nil || rest.threads == nil }
+
     /// Its commits, the first one first.
     public var commits: [HostingCommit] {
         timeline.flatMap { event -> [HostingCommit] in if case .commits(let commits) = event.kind { commits } else { [] } }

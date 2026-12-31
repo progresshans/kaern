@@ -300,8 +300,8 @@ extension OpenPullRequest {
 
     func sendReply(in thread: ReviewThread) {
         let text = (replies[thread.id]?.text ?? "").asSent, review = details?.pendingReview?.id
-        // (Not into a review that is just being submitted.)
-        guard !text.isEmpty, !isSending(.review) else { return }
+        // (Not into a review that is just being submitted, or thrown away.)
+        guard !text.isEmpty, !isReviewEnding else { return }
         send(Self.key(.reply(thread.id)), "post the reply", text: text) {
             try await $0.reply(text, in: thread.id, review: review)
         } done: { [self] comment in
@@ -510,7 +510,7 @@ extension OpenPullRequest {
 
     /// Sends a comment on lines: right away, or with the review it begins or belongs to.
     func post(_ id: UUID, inReview: Bool) {
-        guard let draft = lineDrafts.first(where: { $0.id == id }), let text = lineTexts[id]?.text.asSent, !text.isBlank, !isSending(.review),
+        guard let draft = lineDrafts.first(where: { $0.id == id }), let text = lineTexts[id]?.text.asSent, !text.isBlank, !isReviewEnding,
               let pull = details?.description.id else { return }
         let review = details?.pendingReview?.id
         send(Self.key(.lines(id)), "post the comment", text: text, rereads: false) { [self] client -> ReviewThread? in
@@ -551,11 +551,18 @@ extension OpenPullRequest {
 
     var reviewDecision: ReviewDecision { pull?.isYours == true ? .comment : decision }
 
-    /// GitHub wants words with everything but an approval, or comments on lines. And what's on its way into the review or out of
-    /// it comes first: a comment that was just taken out would go out with it all the same.
-    var canSubmitReview: Bool { canSend && !isReviewChanging && (reviewDecision == .approve || !reviewWords.isBlank || !pendingComments.isEmpty) }
+    /// GitHub wants words with everything but an approval, or comments on lines.
+    var canSubmitReview: Bool { canEndReview && (reviewDecision == .approve || !reviewWords.isBlank || !pendingComments.isEmpty) }
 
-    private var isReviewChanging: Bool { sending.contains { key in ["delete:", "lines:", "reply:", "edit:"].contains { key.hasPrefix($0) } } }
+    /// The review can be sent, or thrown away: all that's in it goes the same way, so all of it has to be here to be seen. And
+    /// what's on its way into it or out of it comes first: a comment that was just taken out would go out with it all the same.
+    var canEndReview: Bool {
+        canSend && details?.isReviewComplete == true && !isReviewEnding
+            && !sending.contains { key in ["delete:", "lines:", "reply:", "edit:"].contains { key.hasPrefix($0) } }
+    }
+
+    /// The review is on its way, or being thrown away: until that's done nothing goes into it or out of it.
+    var isReviewEnding: Bool { isSending(.review) || sending.contains("discard") }
 
     /// Its box opens with the words GitHub keeps with a review that was begun, when there are none here. Once: when you take them
     /// out they don't come back.
@@ -597,6 +604,7 @@ extension OpenPullRequest {
 
     /// Takes a comment out of the review. It can be brought back for a moment, as a draft where it was.
     func takeOut(_ comment: HostingComment, of thread: ReviewThread) {
+        guard !isReviewEnding else { return }
         send("delete:" + comment.id, "remove the comment from your review") {
             try await $0.delete(.thread, comment.id)
         } done: { [self] in
@@ -614,7 +622,7 @@ extension OpenPullRequest {
     }
 
     func askToDiscardReview() {
-        guard let review = details?.pendingReview else { return }
+        guard let review = details?.pendingReview, canEndReview else { return }
         let count = pendingComments.count
         pulls?.repository?.confirmation = Confirmation(
             title: "Discard your review of #\(number)?",
