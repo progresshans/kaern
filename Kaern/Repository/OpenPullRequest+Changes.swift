@@ -247,19 +247,22 @@ extension OpenPullRequest {
         }
     }
 
-    /// Where comments on lines of an earlier commit are in the changes now, by their drafts. One whose lines changed since, or
-    /// aren't in the changes anymore, isn't in the answer: it stays with its commit.
+    /// Where comments on lines of earlier changes are in these, by their drafts. One whose lines changed since, or aren't in the
+    /// changes anymore, isn't in the answer: it stays with its commit.
     private static func moved(_ drafts: [PullRequestDraft.OnLines], to made: PullRequestChanges, base: String, in git: GitRepository) async -> [UUID: PullRequestDraft.OnLines] {
+        /// What they went from and to. Either may be another one while the other stays.
+        struct Ends: Hashable { var base: String?, commit: String }
         var moved: [UUID: PullRequestDraft.OnLines] = [:]
-        for (commit, drafts) in Dictionary(grouping: drafts.filter { $0.line != nil && $0.commit != made.head }, by: \.commit) {
-            let files = Dictionary(made.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        let now = Ends(base: made.base, commit: made.head), files = Dictionary(made.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        for (ends, drafts) in Dictionary(grouping: drafts.filter { $0.line != nil }, by: { Ends(base: $0.base, commit: $0.commit) }) where ends != now {
             // The old side's lines are counted where the branch left its base, in a file that may have had another name.
             func name(_ draft: PullRequestDraft.OnLines) -> String { draft.side == .old ? files[draft.path]?.sides.oldPath ?? draft.path : draft.path }
             let paths = Array(Set(drafts.map(name)))
             let moves = await GitCommandTrigger.$current.withValue(.background("Pull requests")) { () async -> (old: [String: LineMoves], new: [String: LineMoves])? in
-                let from = await git.mergeBase(base, commit) ?? base
-                guard let new = try? await git.lineMoves(in: paths, from: commit, to: made.head),
-                      let old = try? await git.lineMoves(in: paths, from: from, to: made.base) else { return nil }
+                var from = ends.base
+                if from == nil { from = await git.mergeBase(base, ends.commit) }
+                guard let new = try? await git.lineMoves(in: paths, from: ends.commit, to: made.head),
+                      let old = try? await git.lineMoves(in: paths, from: from ?? base, to: made.base) else { return nil }
                 return (old, new)
             }
             guard let moves else { continue }
@@ -272,6 +275,7 @@ extension OpenPullRequest {
                 there.firstLine = draft.firstLine.map { _ in lines.lowerBound }
                 there.begunAt = draft.begunAt.map { $0 == last ? lines.upperBound : lines.lowerBound }
                 there.commit = made.head
+                there.base = made.base
                 moved[draft.id] = there
             }
         }

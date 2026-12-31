@@ -149,7 +149,7 @@ extension DebugDriver {
 
     private func writingDump(_ page: OpenPullRequest) -> [String: Any] {
         func line(_ written: PullRequestDraft.OnLines) -> String {
-            "\(written.id == page.composing ? "open" : "draft") \(written.side.rawValue)\(written.firstLine.map { "\($0)-" } ?? "")\(written.line ?? 0)\(page.isBehind(written) ? " of \(written.commit.prefix(7))" : "") \(written.path): \(page.lineTexts[written.id]?.text ?? "")"
+            "\(written.id == page.composing ? "open" : "draft") \(written.side.rawValue)\(written.firstLine.map { "\($0)-" } ?? "")\(written.line ?? 0)\(page.isBehind(written) ? " of \(written.countedIn.prefix(7))" : "") \(written.path): \(page.lineTexts[written.id]?.text ?? "")"
         }
         let box = controller?.window?.firstResponder as? MarkdownTextView
         let comments: [String] = (page.details?.comments ?? []).map { comment in

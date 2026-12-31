@@ -170,6 +170,34 @@ try:
         said = told('AddPullRequestReviewThread')
         assert said['body'] == 'Before the ' + commit_ and said.get('line') == there and writing(d)['lines'] == [], said
 
+    # --- The base branch has some of its commits by now, and its own last one is the same: the old side's lines are counted in another
+    # version. A comment goes along with its line, and on the file when that's gone.
+    def base_is(commit_): hub.pages[14].update(base=made[commit_], files=changed(made['notes_root'], made[commit_], made['newest']))
+    k('pulls', 'reload'); settle(lambda d: shown(d)['changes'] == 'ready' and not shown(d)['reading'], label='the last commit')
+    for line_, words in ((33, 'Moves with it'), (32, 'Is gone')): k('pulls', 'write', 'old', line_, NOTES); k('pulls', 'written', words)
+    k('pulls', 'leaveLines'); base_is('later'); k('pulls', 'reload')
+    d = settle(lambda d: shown(d)['changed'] == ['M %s +5 -2' % NOTES] and shown(d)['changes'] == 'ready' and not shown(d)['reading'], label='another base')
+    assert writing(d)['lines'] == ['draft LEFT35 %s: Moves with it' % NOTES, 'draft LEFT32 of %s %s: Is gone' % (made['notes_base'][:7], NOTES)], writing(d)['lines']
+    k('pulls', 'resume'); k('pulls', 'send', 'review'); sent('on its line')
+    assert (told('AddPullRequestReviewThread')['line'], told('AddPullRequestReviewThread')['side']) == (35, 'LEFT'), told('AddPullRequestReviewThread')
+    k('pulls', 'resume'); k('pulls', 'send', 'review'); d = sent('on the file')
+    assert told('AddPullRequestReviewThread')['subjectType'] == 'FILE' and writing(d)['lines'] == [], told('AddPullRequestReviewThread')
+    # Kaern asks before it sends one: the base may be another one since. A new line that's in the base by now isn't in the changes
+    # anymore, and GitHub takes none there.
+    k('pulls', 'write', 'new', 2, NOTES); k('pulls', 'written', 'In the base'); k('pulls', 'leaveLines')
+    k('pulls', 'write', 'old', 35, NOTES); k('pulls', 'written', 'Before the base'); base_is('latest')
+    k('pulls', 'send', 'review'); d = sent('on the file as well')
+    assert told('AddPullRequestReviewThread')['body'] == 'Before the base' and told('AddPullRequestReviewThread').get('subjectType') == 'FILE', told('AddPullRequestReviewThread')
+    assert writing(d)['lines'] == ['draft RIGHT2 of %s %s: In the base' % (made['newest'][:7], NOTES)], writing(d)['lines']
+    k('pulls', 'resume'); k('pulls', 'send', 'review'); d = sent('the new one, too')
+    assert told('AddPullRequestReviewThread')['body'] == 'In the base' and told('AddPullRequestReviewThread').get('subjectType') == 'FILE' and writing(d)['lines'] == [], told('AddPullRequestReviewThread')
+
+    # A base that can't be fetched: the old side's lines may be anywhere by now, and the new side's are where they were.
+    hub.pages[14].update(base='ba5e' * 10)
+    for side, line_, there in (('new', 34, 34), ('old', 34, None)):
+        k('pulls', 'write', side, line_, NOTES); k('pulls', 'written', 'Without the base'); k('pulls', 'send', 'review'); d = sent('without the base: ' + side)
+        assert told('AddPullRequestReviewThread').get('line') == there and writing(d)['lines'] == [] and not d['active']['alert'], (told('AddPullRequestReviewThread'), d['active']['alert'])
+
     # --- Words a review was begun with on the web: they're in its box, and gone when they were taken out.
     hub.pages[14]['pending']['body'] = 'Begun on the web'
     k('pulls', 'reload'); settle(lambda d: not shown(d)['reading'], label='read again')
@@ -180,6 +208,19 @@ try:
     k('pulls', 'decide', 'approve'); k('pulls', 'submit'); sent('the review without words')
     said = hub.pages[14]['timeline'][-1][1]
     assert said['state'] == 'APPROVED' and said['body'] == '', said
+    # A single comment about the old side is asked about as well: on its line where that is now, and on the file when it's gone.
+    base_is('later'); k('pulls', 'reload')
+    settle(lambda d: shown(d)['changed'] == ['M %s +5 -2' % NOTES] and shown(d)['changes'] == 'ready' and not shown(d)['reading'], label='the base from before')
+    for line_, words, there, says in ((34, 'A single one', 37, 'Commented on NOTES.md, line 37'), (35, 'Another', None, 'Commented on the file: the lines changed since')):
+        k('pulls', 'write', 'old', line_, NOTES); k('pulls', 'written', words); base_is('latest'); k('pulls', 'send', 'single')
+        until(lambda d: toast(d) == says, label=says); d = sent('a single one: ' + words)
+        said = told('AddPullRequestReview')['threads'][0] if there else told('AddPullRequestReviewThread')
+        assert (said['body'], said.get('line'), said.get('side') if there else said['subjectType']) == (words, there, 'LEFT' if there else 'FILE') and writing(d)['lines'] == [], said
+        base_is('later'); k('pulls', 'reload')
+        settle(lambda d: shown(d)['changed'] == ['M %s +5 -2' % NOTES] and shown(d)['changes'] == 'ready' and not shown(d)['reading'], label='and again')
+    k('pulls', 'write', 'old', 35, NOTES); k('pulls', 'written', 'Its line is gone'); base_is('latest'); k('pulls', 'reload')
+    settle(lambda d: shown(d)['changed'] == ['M %s +1 -1' % NOTES] and writing(d)['lines'][0].startswith('open LEFT35 of '), label='its box, under what is about the file')
+    k('pulls', 'thread', hub.pages[14]['threads'][-1]['id']); settle(); snap('pulldrafts-base', mode); k('pulls', 'discardLines')
     open_page(15)
 
     # --- GitHub says no: with its words, and what was written stays.

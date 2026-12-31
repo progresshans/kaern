@@ -94,9 +94,14 @@ struct PullRequestDraft: Codable {
         var firstLine: Int?
         /// The line it was begun on: a ⇧-click takes the ones from there.
         var begunAt: Int?
-        /// The commit its lines are counted in.
+        /// The changes its lines are in go to this commit: the new side's are counted in it.
         var commit: String
+        /// Where these changes begin, which is where the branch leaves its base: the old side's are counted in it. (`nil`: not known.)
+        var base: String?
         var text = ""
+
+        /// The commit its lines are counted in.
+        var countedIn: String { side == .old ? base ?? commit : commit }
     }
 
     var comment = ""

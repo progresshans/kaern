@@ -243,7 +243,7 @@ extension PullRequestDraft.OnLines {
     var isRange: Bool { line.map { last in firstLine.map { $0 < last } ?? false } ?? false }
 
     /// The same, with the commit when its lines aren't the ones that show: "line 31 of 1a2b3c4".
-    func title(on page: OpenPullRequest) -> String { page.isBehind(self) ? "\(title) of \(commit.prefix(7))" : title }
+    func title(on page: OpenPullRequest) -> String { page.isBehind(self) ? "\(title) of \(countedIn.prefix(7))" : title }
 }
 
 /// `.thr.lcmp`: the box under the lines it's about.
@@ -261,7 +261,9 @@ private struct LineComposer: View {
                 Text("Comment on " + title).fontWeight(.semibold).foregroundStyle(K.label)
                 Spacer(minLength: 0)
                 if page.isBehind(line) {
-                    Text(hasReview ? "Changed since, so this goes on the file" : canReview ? "Changed since: in a review this goes on the file" : "Changed since").font(.system(size: z(11.5)))
+                    // (One of the last commit is behind when the changes begin somewhere else by now, and GitHub has no others for it.)
+                    let isLost = hasReview || line.commit == page.details?.pull.headCommit
+                    Text(isLost ? "Changed since, so this goes on the file" : canReview ? "Changed since: in a review this goes on the file" : "Changed since").font(.system(size: z(11.5)))
                 } else if line.line != nil {
                     Text(line.isRange ? "⇧-click a + to change the range" : "⇧-click another + to add lines").font(.system(size: z(11.5)))
                 }
