@@ -424,10 +424,14 @@ final class PullRequestsModel {
                     self.list?.open = list.open.appending(page)
                 }
             case .failure(let error):
-                if let problem = error as? HostingProblem { self.problem = problem }
+                if let problem = error as? HostingProblem {
+                    self.problem = problem
+                    if case .limit(let until) = problem { goOn(at: until) }
+                }
             }
-            // Closed was chosen while another page was being read.
-            readClosedIfShown()
+            // Closed was chosen while a page of the open ones was being read. (Closed ones that couldn't be read aren't asked for
+            // again here: that would go on for as long as GitHub can't be reached. The next read asks for them, too.)
+            if !isClosed { readClosedIfShown() }
         }
     }
 

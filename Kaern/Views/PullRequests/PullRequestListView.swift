@@ -225,7 +225,7 @@ struct PullRequestListView: View {
                         .background(K.alt)
                         .overlay(alignment: .top) { K.sep.frame(height: 1) }
                         .overlay(alignment: .bottom) { K.sep.frame(height: 1) }
-                    if pulls.closed == nil { PullRequestSkeleton() }
+                    if pulls.closed == nil { closedMissing }
                     lines(shown, now: now)
                 }
             }
@@ -238,8 +238,23 @@ struct PullRequestListView: View {
             }
         } else {
             columns
-            PullRequestSkeleton()
+            if pulls.showsClosed { closedMissing } else { PullRequestSkeleton() }
             Spacer(minLength: 0)
+        }
+    }
+
+    /// In the place of the closed ones: they're on their way, or they couldn't be read. (The band over the list says why.)
+    @ViewBuilder
+    private var closedMissing: some View {
+        if pulls.problem == nil || pulls.isReading || pulls.isReadingMore {
+            PullRequestSkeleton()
+        } else {
+            Text("The closed pull requests aren’t on your Mac yet")
+                .font(.system(size: z(13)))
+                .foregroundStyle(K.label2)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, z(16))
+                .padding(.vertical, z(48))
         }
     }
 
