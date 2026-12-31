@@ -326,15 +326,25 @@ final class PullRequestsModel {
         let wantsClosed = showsClosedOnes
         do {
             let answer = try await ask(about: source, preferring: login) { client, _ in
-                async let closed = wantsClosed ? client.pullRequestPage(of: source.fullName, closed: true) : nil
+                async let closedPage = wantsClosed ? client.pullRequestPage(of: source.fullName, closed: true) : nil
                 let first = try await client.pullRequests(of: source.fullName, searching: searched)
-                var list = first
-                while list.open.items.count < loaded, let next = list.open.next {
-                    let page = try await client.pullRequestPage(of: source.fullName, closed: false, after: next)
-                    list = list.appending(page)
+                var list = first, closed = try await closedPage
+                // As many as were loaded with Load More, also meanwhile, so a refresh takes none of them away. (All of them are read
+                // again, the closed ones as well: one that was opened again isn't closed anymore.)
+                while true {
+                    let page: PullRequestPage
+                    if let next = list.open.next, list.open.items.count < self.list?.open.items.count ?? 0 {
+                        page = try await client.pullRequestPage(of: source.fullName, closed: false, after: next)
+                        list = list.appending(page)
+                    } else if let some = closed, let next = some.next, some.items.count < self.closed?.items.count ?? 0 {
+                        page = try await client.pullRequestPage(of: source.fullName, closed: true, after: next)
+                        closed = some.appending(page)
+                    } else {
+                        break
+                    }
                     if page.items.isEmpty { break }
                 }
-                return (first, list, try await closed)
+                return (first, list, closed)
             }
             guard self.generation == generation, !Task.isCancelled else { return }
             let (first, list, closed) = answer.value
@@ -343,7 +353,7 @@ final class PullRequestsModel {
             readAt = now
             problem = nil
             login = answer.login
-            self.closed = closed.map { self.closed?.refreshed(with: $0) ?? $0 }
+            self.closed = closed
             page?.updatePull()
             // Open ones that were asked for by their branches have to be asked for again: the list doesn't say how they stand now.
             if found.contains(where: \.isOpen) {
@@ -443,10 +453,10 @@ final class PullRequestsModel {
             isReadingMore = false
             switch result {
             case .success(let page):
+                // (A refresh in between may have brought other pages: then this one's place is gone.)
                 if isClosed {
-                    closed = cursor == nil ? page : closed?.appending(page)
+                    if cursor == nil { closed = page } else if let closed, closed.next == cursor { self.closed = closed.appending(page) }
                 } else if let list, list.open.next == cursor {
-                    // (A refresh in between brought other pages: this one's place is gone.)
                     self.list = list.appending(page)
                 }
             case .failure(let error):

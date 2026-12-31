@@ -240,13 +240,6 @@ public struct PullRequestPage: Sendable, Hashable, Codable {
         return PullRequestPage(items: merged, total: page.total, next: page.next)
     }
 
-    /// Read again from the start: `first` is its first page now. What was loaded after it stays behind it, so nothing read
-    /// is gone. (For closed ones, which hardly change anymore.)
-    public func refreshed(with first: PullRequestPage) -> PullRequestPage {
-        guard items.count > first.items.count, first.next != nil else { return first }
-        let newer = Set(first.items.map(\.number))
-        return PullRequestPage(items: first.items + items.filter { !newer.contains($0.number) }, total: first.total, next: next)
-    }
 }
 
 /// A repository's open pull requests, how many are closed, and who is asking.

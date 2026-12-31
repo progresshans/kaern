@@ -331,14 +331,6 @@ struct GitHubTests {
         let second = try await github.client().pullRequestPage(of: "a/b", closed: true, after: first.next)
         let both = first.appending(second)
         #expect(both.items.map(\.number) == [5, 4, 2] && both.items[1].title == "moved" && both.next == nil && both.total == 3)
-        // Read again from the start: one more was merged, and what was loaded after the first page stays.
-        var again = first
-        again.items.insert(try await Self.one(PullRequestJSON(number: 6, state: "MERGED")), at: 0)
-        again.items.removeLast()
-        again.total = 4
-        let refreshed = both.refreshed(with: again)
-        #expect(refreshed.items.map(\.number) == [6, 5, 4, 2] && refreshed.total == 4 && refreshed.next == nil)
-        #expect(first.refreshed(with: again) == again)
     }
 
     @Test func bringsCommitsHereWithoutAnythingThatShows() async throws {

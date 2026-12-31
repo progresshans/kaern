@@ -271,7 +271,7 @@ extension DebugDriver {
             "sidebar": pulls.openRows(matching: repository.sidebar.filter.trimmingCharacters(in: .whitespaces)).map(\.number),
             "rows": pulls.rows.map(line), "recentlyClosed": pulls.recentlyClosed.map(\.number),
             "byBranch": pulls.byBranch.mapValues { "\($0.number) \($0.standing.rawValue)" }, "byRemoteBranch": pulls.byRemoteBranch.mapValues(\.number),
-            "current": pulls.current?.number ?? 0, "more": pulls.list?.open.next != nil,
+            "current": pulls.current?.number ?? 0, "closedMore": pulls.closed?.next != nil, "more": pulls.list?.open.next != nil,
             "unmerged": pulls.unmerged.map { "\($0.branch) \($0.count) \($0.base)" } ?? "",
             "page": pulls.shownPage.map(pageDump) ?? NSNull(),
             "notice": notice.map { ["title": $0.title, "short": $0.short, "actions": $0.actions.map(\.title)] as [String: Any] } ?? NSNull(),

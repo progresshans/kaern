@@ -140,12 +140,26 @@ try:
     d = settle(lambda d: pulls(d)['counts'] == {'all': 62, 'mine': 1, 'review': 1}, label='62 open')
     assert len(pulls(d)['rows']) == 50 and pulls(d)['more'] and hub.count('YourPullRequests') == 1
     k('pulls', 'filter', 'review'); until(lambda d: numbers(d) == [8], label='the one your team is asked about')
-    k('pulls', 'filter', 'all'); k('pulls', 'more')
-    d = settle(lambda d: len(pulls(d)['rows']) == 62 and not pulls(d)['more'], label='Load More')
+    # (Load More while they're read again: what it brought is still there after.)
+    k('pulls', 'filter', 'all'); hub.first.clear()
+    k('pulls', 'refresh'); k('pulls', 'more')
+    until(lambda d: len(pulls(d)['rows']) == 62 and pulls(d)['reading'], label='Load More during a refresh')
+    hub.first.set()
+    d = settle(lambda d: not pulls(d)['reading'], label='the refresh')
+    assert len(pulls(d)['rows']) == 62 and not pulls(d)['more'], len(pulls(d)['rows'])
     assert pulls(d)['counts'] == {'all': 62, 'mine': 1, 'review': 1}, 'each of them once: %s' % pulls(d)['counts']
     k('pulls', 'refresh')
     d = settle(lambda d: len(pulls(d)['rows']) == 62 and not pulls(d)['reading'], label='a refresh keeping what was loaded')
     assert pulls(d)['counts'] == {'all': 62, 'mine': 1, 'review': 1}, 'each of them once: %s' % pulls(d)['counts']
+    # Two pages of closed ones, and one of the second page is opened again on GitHub: it isn't there anymore after a refresh.
+    hub.pulls = board() + [pull(500 + n, 'old %d' % n, 'yuna-seo', 'old/%d' % n, state='CLOSED', updated=100000 + n) for n in range(40)]
+    k('pulls', 'refresh'); settle(lambda d: pulls(d)['counts']['all'] == 5, label='five open')
+    k('pulls', 'closed', 'on'); settle(lambda d: len(numbers(d)) == 30 and pulls(d)['closedMore'], label='a page of closed ones')
+    k('pulls', 'more'); settle(lambda d: len(numbers(d)) == 43 and not pulls(d)['closedMore'], label='all of them')
+    hub.pulls[-1]['state'] = 'OPEN'
+    k('pulls', 'refresh'); d = settle(lambda d: pulls(d)['counts']['all'] == 6, label='opened again')
+    assert len(numbers(d)) == 42 and 539 not in numbers(d) and pulls(d)['closedCounts']['all'] == 42, len(numbers(d))
+    k('pulls', 'closed', 'off')
     # Asked as the last of many: it waits on you all the same.
     hub.pulls, hub.team = board(), []
     hub.pulls[0]['asked'] = ['person-%d' % n for n in range(30)] + ['progresshans']
@@ -250,6 +264,6 @@ try:
     for name in ('origin', 'mine'): g(PL, 'remote', 'remove', name)
     settle(lambda d: pulls(d)['source'] == '' and d['active']['phase4']['screen'] == '', label='the section gone')
 finally:
-    hub.hold.set()
+    hub.hold.set(); hub.first.set()
     quit_app()
 print('PULLSTATE OK')
