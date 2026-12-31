@@ -187,8 +187,13 @@ extension OpenPullRequest {
         let base = details.baseCommit, head = details.pull.headCommit
         let settings = "\(DiffPreferences.ignoresWhitespace):\(AppSettings.diffContext)"
         let key = commit.map { "commit:\($0):\(settings)" } ?? "\(base):\(head):\(settings)"
-        guard changes?.key != key, loadingChanges != key else { return }
+        guard loadingChanges != key else { return }
         changesTask?.cancel()
+        guard changes?.key != key else {
+            // A setting was turned back before the other changes were here: what shows is right again.
+            loadingChanges = nil
+            return
+        }
         loadingChanges = key
         // The changes from before stay until the new ones are here (more commits, another setting); another commit's don't.
         let keepsOld = changes.map { $0.key.hasPrefix("commit:") == key.hasPrefix("commit:") && commit == nil } ?? false

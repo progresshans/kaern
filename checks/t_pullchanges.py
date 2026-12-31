@@ -137,6 +137,25 @@ try:
     k('pulls', 'leaveLines')
     set_setting('KaernDiffContext', 3)
 
+    # --- A file that's mostly indented, and a long one.
+    branch = Branch()
+    start = branch.commit('docs: a list', {'docs/LIST.md': lines()}, 'minji-park', 80)
+    head = branch.commit('docs: indent the list', {'docs/LIST.md': lines(9).replace('line 2', '    line 2'), 'docs/LONG.md': ''.join('entry %d\n' % i for i in range(1, 2501))}, 'minji-park', 70)
+    branch.push('refs/pull/17/head')
+    about = lambda path, line: thread(path, line, [text('minji-park', 'About this one', 60, 'PRRC')])
+    hub.pulls.append(pull(17, 'docs: indent the list', 'minji-park', 'docs/lists', opened=80, updated=1))
+    hub.pages[17] = page(head=head, base=start, files=changed(branch.root, start, head), threads=[about('docs/LIST.md', 9), about('docs/LONG.md', 2400), about('docs/GONE.md', 3)])
+    d = open_page(17)
+    first, far, gone = shown(d)['threads']
+    # Whitespace, ignored and shown again before the other changes were there: they are what the setting says.
+    k('pulls', 'side', 'changes')
+    usual = shown(settle(lambda d: ready(d) and len(shown(d)['changed']) == 2, label='the lists'))['changed']
+    k('whitespace', 'on'); d = settle(lambda d: ready(d) and shown(d)['changed'][0] == 'M docs/LIST.md +1 -1', label='without whitespace')
+    k('whitespace', 'off'); settle(lambda d: ready(d) and shown(d)['changed'] == usual, label='with it')
+    k('whitespace', 'on'); k('whitespace', 'off'); time.sleep(0.5)
+    d = settle(ready); assert shown(d)['changed'] == usual, 'on and off again: %s' % shown(d)['changed']
+    hub.pulls.pop()
+
     # --- Many files: in folders, a filter, and a list that follows the scrolling.
     open_page(11)
     k('pulls', 'side', 'changes')
