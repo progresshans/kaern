@@ -168,7 +168,7 @@ final class OpenPullRequest {
     var isBusy: Bool { readTask != nil || loadingChanges != nil }
     var isOpen: Bool { pull?.isOpen ?? false }
     /// `nil`: what the token can't read, or isn't here yet.
-    var checks: [HostingCheck]? { details?.checks }
+    var checks: [HostingCheck]? { details?.completeChecks }
 
     // MARK: Coming and going
 
@@ -488,7 +488,7 @@ final class OpenPullRequest {
             }
         }
         // How the checks went, at the time they were done.
-        if filter == .all, let checks = details.checks?.filter({ $0.outcome != .skipped }), !checks.isEmpty {
+        if filter == .all, let checks = details.completeChecks?.filter({ $0.outcome != .skipped }), !checks.isEmpty {
             let isDone = !checks.contains { $0.outcome == .running || $0.outcome == .waiting }
             let times = checks.compactMap { isDone ? $0.finished ?? $0.started : $0.started }
             if let date = isDone ? times.max() : times.min() {

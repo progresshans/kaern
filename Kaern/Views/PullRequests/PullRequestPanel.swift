@@ -478,8 +478,8 @@ struct PullRequestCheckList: View {
                 .disabled(!page.canSend || page.sending.contains("rerun"))
                 .padding(EdgeInsets(top: z(1), leading: z(31), bottom: z(3), trailing: 0))
             }
-        } else if page.details != nil, pull.checks == nil {
-            Text("This token can’t read checks").foregroundStyle(K.label2).lineLimit(1).frame(height: z(25))
+        } else if page.details != nil, pull.checkState == .unknown {
+            Text("Checks unavailable").foregroundStyle(K.label2).lineLimit(1).frame(height: z(25))
         } else if page.checks != nil || pull.checks?.total == 0 {
             Text("No checks").foregroundStyle(K.label2).frame(height: z(25))
         } else {
@@ -618,8 +618,7 @@ struct PullRequestStand {
             return
         case .open: break
         }
-        let failed = pull.checks?.failed ?? 0, pending = pull.checks?.pending ?? 0
-        let isApproved = pull.review == .approved || (pull.isYours && (pull.review == .noReviews || pull.review == .commented))
+        let isApproved = pull.hasRequiredReview
         if !local.conflicted.isEmpty {
             mark = .running
             title = "Merging \(base) on your Mac"
@@ -648,10 +647,10 @@ struct PullRequestStand {
         } else if pull.review == .changesRequested {
             mark = .changesRequested
             title = "Changes requested"
-        } else if failed > 0 {
+        } else if case .failing(let failed) = pull.checkState {
             mark = .failed
             title = failed == 1 ? "A check is failing" : "\(failed) checks are failing"
-        } else if pending > 0 {
+        } else if pull.checkState == .pending {
             mark = .running
             title = "Waiting for the checks"
         } else if pull.waitsOnYou {
@@ -667,6 +666,12 @@ struct PullRequestStand {
         } else if isApproved, details?.merging == .blocked {
             title = "Not ready to merge"
             detail = "\(base) has rules this doesn’t meet yet"
+            step = .onGitHub
+        } else if isApproved, pull.checkState == .unknown {
+            // An unreadable rollup is not a running check. Keep the neutral mark and
+            // offer the PR on GitHub without implying that it is ready to merge.
+            title = "Checks unavailable"
+            detail = "Verify on GitHub"
             step = .onGitHub
         } else if isApproved {
             mark = .passed

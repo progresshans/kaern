@@ -225,6 +225,7 @@ extension DebugDriver {
             "partial": page.details?.isPartial ?? false, "side": page.side.rawValue, "filter": page.filter.rawValue, "comments": page.commentCount,
             "unresolved": page.unresolvedCount, "entries": page.entries.map(line), "new": page.newCount, "seenNew": page.hasSeenNew,
             "texts": page.texts.count, "pictures": HostingImages.shared.debugNames, "stand": stand.map { [$0.title, $0.detail, $0.step.map { "\($0)" } ?? ""] } ?? [],
+            "standMark": stand.map { "\($0.mark)" } ?? "",
             "files": page.files.map { "\($0.letter) \($0.path) +\($0.additions) -\($0.deletions)\($0.isViewed ? " viewed" : "") \($0.unresolved)/\($0.threads)" },
             "rows": rows.map { row in
                 switch row {

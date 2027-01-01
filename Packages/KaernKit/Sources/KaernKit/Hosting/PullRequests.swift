@@ -192,17 +192,33 @@ public struct PullRequest: Sendable, Hashable, Identifiable, Codable {
         case merged, closed
     }
 
+    /// The list and the open page agree even when only GitHub's counts are available.
+    public enum CheckState: Sendable, Equatable {
+        case unknown, empty, pending, passed
+        case failing(Int)
+    }
+
+    public var checkState: CheckState {
+        guard let checks else { return .unknown }
+        if checks.failed > 0 { return .failing(checks.failed) }
+        if checks.pending > 0 { return .pending }
+        return checks.passed > 0 ? .passed : .empty
+    }
+
+    public var hasRequiredReview: Bool {
+        review == .approved || (isYours && (review == .noReviews || review == .commented))
+    }
+
     public var standing: Standing {
         switch state {
         case .merged: return .merged
         case .closed: return .closed
         case .open: break
         }
-        if (checks?.failed ?? 0) > 0 || review == .changesRequested { return .failing }
+        if case .failing = checkState { return .failing }
+        if review == .changesRequested { return .failing }
         if isDraft { return .draft }
-        let checksPassed = checks.map { $0.pending == 0 } ?? false
-        let isReviewed = review == .approved || (isYours && (review == .noReviews || review == .commented))
-        return checksPassed && isReviewed ? .ready : .waiting
+        return hasRequiredReview && (checkState == .passed || checkState == .empty) ? .ready : .waiting
     }
 
     /// With what only the list knows of it (`row`): that a team that's asked to review it is one of yours. GitHub's search says
@@ -446,7 +462,7 @@ extension GitHubClient {
         let viewer = answer.data.viewer.person
         var seen: Set<Int> = []
         let pulls = found.sorted { $0.key < $1.key }.flatMap { $0.value?.pulls ?? [] }
-            .map { $0.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
+            .map { $0.pullRequest(viewer: viewer, absentRollupIsEmpty: !answer.errors.refuseChecks) }
             .filter { seen.insert($0.number).inserted }
         // Hundreds of forks may have a branch with that name ("patch-1"), and this goes by the name only.
         let cutOff = Set(heads.indices.filter { found["b\($0)"]??.isCutOff == true }.map { heads[$0] })
@@ -511,7 +527,7 @@ extension GitHubClient {
         ], as: SearchData.self)
         let viewer = answer.data.viewer.person
         func items(_ found: SearchData.Found) -> [PullRequest] {
-            (found.nodes ?? []).compactMap { $0?.pullRequest(viewer: viewer, checksRefused: answer.errors.refuseChecks) }
+            (found.nodes ?? []).compactMap { $0?.pullRequest(viewer: viewer, absentRollupIsEmpty: !answer.errors.refuseChecks) }
         }
         let found = answer.data
         // (One that can't be read isn't one that's missing.)
@@ -608,7 +624,7 @@ private struct Connection: Decodable {
     var nodes: [GraphQLPullRequest?]?
 
     func page(viewer: HostingPerson, errors: [GraphQLError]) -> PullRequestPage {
-        PullRequestPage(items: (nodes ?? []).compactMap { $0?.pullRequest(viewer: viewer, checksRefused: errors.refuseChecks) },
+        PullRequestPage(items: (nodes ?? []).compactMap { $0?.pullRequest(viewer: viewer, absentRollupIsEmpty: !errors.refuseChecks) },
                         total: totalCount, next: pageInfo.hasNextPage ? pageInfo.endCursor : nil)
     }
 }
@@ -664,7 +680,7 @@ struct GraphQLPullRequest: Decodable {
     var latestOpinionatedReviews: GraphQLNodes<Review>?
     var statusCheckRollup: Rollup?
 
-    func pullRequest(viewer: HostingPerson, checksRefused: Bool) -> PullRequest {
+    func pullRequest(viewer: HostingPerson, absentRollupIsEmpty: Bool) -> PullRequest {
         let author = author?.person ?? .ghost
         let state: PullRequest.State = switch self.state {
         case "MERGED": .merged
@@ -708,14 +724,15 @@ struct GraphQLPullRequest: Decodable {
             number: number, title: title, page: url, state: state, isDraft: isDraft, created: createdAt, updated: updatedAt,
             ended: mergedAt ?? closedAt, author: author, isYours: viewerDidAuthor, isFromFork: isCrossRepository,
             headBranch: headRefName, headOwner: headRepositoryOwner?.login, headRepository: headRepository?.nameWithOwner, headCommit: headRefOid, baseBranch: baseRefName,
-            checks: checks(refused: checksRefused), reviewers: reviewers, review: review, asksTeam: asksTeam)
+            checks: checks(absentRollupIsEmpty: absentRollupIsEmpty), reviewers: reviewers, review: review, asksTeam: asksTeam)
     }
 
-    private func checks(refused: Bool) -> ChecksSummary? {
-        guard let contexts = statusCheckRollup?.contexts else {
+    private func checks(absentRollupIsEmpty: Bool) -> ChecksSummary? {
+        guard let rollup = statusCheckRollup else {
             // No checks on this commit, or none this token may see.
-            return refused ? nil : ChecksSummary()
+            return absentRollupIsEmpty ? ChecksSummary() : nil
         }
+        guard let contexts = rollup.contexts, contexts.checkRunCountsByState != nil || contexts.statusContextCountsByState != nil else { return nil }
         var summary = ChecksSummary()
         for entry in (contexts.checkRunCountsByState ?? []) + (contexts.statusContextCountsByState ?? []) {
             switch entry.state {

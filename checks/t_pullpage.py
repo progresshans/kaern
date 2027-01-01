@@ -62,6 +62,7 @@ try:
     k('pulls', 'link', 'https://github.com/%s/pull/14' % REPOSITORY)
     d = settle(lambda d: shown(d) and shown(d)['number'] == 14 and shown(d)['has'], label='a link to #14')
     assert shown(d)['stand'][0] == 'Waiting for the checks', shown(d)['stand']
+    assert shown(d)['standMark'] == 'running'
     n = len(opened(d))
     others = ['https://github.com/%s/pull/14#discussion_r1' % REPOSITORY, 'https://github.com/acme/other/pull/3', 'https://example.com/a', 'mailto:minji@example.com']
     for address in others: k('pulls', 'link', address)
@@ -95,7 +96,30 @@ try:
     d = settle(lambda d: not shown(d)['reading'] and shown(d)['stand'][0] != 'Ready to merge', label='a failing check')
     assert shown(d)['stand'][0] == 'A check is failing', shown(d)['stand']
     snap('pullpage-nochecks', mode)
-    hub.pulls[0]['checks'] = {'SUCCESS': 4}; hub.pages[16]['checks_fail'] = False
+    # With neither an aggregate nor a list, a failed query isn't confirmation that there are no checks.
+    hub.pulls[0]['checks'] = None
+    before = hub.count('PullRequestDetails')
+    k('pulls', 'reload')
+    d = settle(lambda d: hub.count('PullRequestDetails') > before and not shown(d)['reading'], label='unknown checks')
+    unavailable = ['Checks unavailable', 'Verify on GitHub', 'onGitHub']
+    assert shown(d)['stand'] == unavailable and shown(d)['standMark'] == 'waiting', shown(d)['stand']
+    # Permission won't change by waiting. No spinner or merge action, even on an approved PR
+    # or one of your own that doesn't require a review.
+    hub.pages[16]['checks_fail'] = 'forbidden'
+    original = hub.pulls[0]
+    for pr in (original, dict(original, author=hub.viewer, reviews=[], decision=None)):
+        hub.pulls[0] = pr
+        before = hub.count('PullRequestDetails')
+        k('pulls', 'reload')
+        d = settle(lambda d: hub.count('PullRequestDetails') > before and not shown(d)['reading'], label='token without check access')
+        assert shown(d)['stand'] == unavailable and shown(d)['standMark'] == 'waiting', shown(d)['stand']
+        assert shown(d)['review'] == ('approved' if pr is original else 'noReviews'), shown(d)['review']
+    snap('pullpage-unavailable', mode)
+    hub.pulls[0] = original
+    hub.pages[16]['checks_fail'] = False
+    k('pulls', 'reload')
+    settle(lambda d: shown(d)['stand'][0] == 'Ready to merge', label='explicitly no checks')
+    hub.pulls[0]['checks'] = {'SUCCESS': 4}
     k('pulls', 'reload'); settle(lambda d: shown(d)['stand'][0] == 'Ready to merge', label='all of them passed')
 
     # --- GitHub is still working out whether it can be merged: asked again a little later, by itself.

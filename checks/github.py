@@ -233,13 +233,20 @@ class GitHub:
             return {'contexts': part(some, 100, self._check)} if some else None
         def files(): return part(page['files'], 100, self._file)
         # Its checks can fail to come while all the rest does.
-        failed = {'errors': [{'type': 'RESOURCE_LIMITS_EXCEEDED', 'path': ['repository', 'pullRequest', 'checks'], 'message': 'Resource limits for this query exceeded.'}]} if page.get('checks_fail') else {}
+        failed = {}
+        denied = page.get('checks_fail') == 'forbidden'
+        if denied:
+            failed = {'errors': [{'type': 'FORBIDDEN', 'path': ['repository', 'pullRequest', field], 'message': 'Checks are not accessible by this token.'}
+                                 for field in ('statusCheckRollup', 'checks')]}
+        elif page.get('checks_fail'):
+            failed = {'errors': [{'type': 'RESOURCE_LIMITS_EXCEEDED', 'path': ['repository', 'pullRequest', 'checks'], 'message': 'Resource limits for this query exceeded.'}]}
         if name == 'PullRequestTimeline': answer = {'timelineItems': part(page['timeline'], 100, self._event)}
         elif name == 'PullRequestThreads': answer = {'reviewThreads': part(page['threads'], 40, self._thread)}
         elif name == 'PullRequestFiles': answer = {'files': files()}
         elif name == 'PullRequestChecks': return 200, {}, {'data': {'repository': {'pullRequest': {'checks': None if failed else checks()}}}, **failed}
         else:
             row = self._row(p)
+            if denied: row['statusCheckRollup'] = None
             ended = p['state'] != 'OPEN'
             words = self._text(dict(page['text'], author=p['author'], id='PR_%d' % p['number']))
             words.update(url=row['url'], createdAt=p['opened'], viewerCanUpdate=self._writes(page) or p['author'] == self.viewer)

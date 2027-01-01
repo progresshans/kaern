@@ -164,7 +164,7 @@ struct PullRequestChecksLabel: View {
             Text("–")
                 .font(.system(size: z(11.5)))
                 .foregroundStyle(K.label3)
-                .help(checks == nil ? "This token can’t read checks" : "No checks")
+                .help(checks == nil ? "Checks unavailable. Verify on GitHub." : "No checks")
                 .accessibilityLabel(checks == nil ? "Checks unknown" : "No checks")
         }
     }

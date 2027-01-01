@@ -176,17 +176,7 @@ extension GitHubClient {
         let (filePage, moreFiles) = try await files
         details.files += filePage.filter { file in !details.files.contains { $0.path == file.path } }
         details.rest.files = moreFiles
-        let nextChecks = try await checks
-        details.rest.checks = nextChecks?.next
-        if let page = nextChecks?.checks {
-            let all = HostingCheck.latest((details.checks ?? []) + page)
-            details.checks = all
-            // Now that all of them are here, they say how it stands. (The row's own counts have the ones from before a workflow ran again.)
-            if details.rest.checks == nil { details.pull.checks = ChecksSummary(all) }
-        } else if rest.checks != nil {
-            // Without the others the first ones say nothing: the one that failed may be among those.
-            details.checks = nil
-        }
+        if let next = try await checks { details.receive(next) }
         try Task.checkCancellation()
         return details
     }
@@ -247,12 +237,10 @@ extension GitHubClient {
         return (answer.files?.values.compactMap(\.file) ?? [], answer.files?.pageInfo?.next)
     }
 
-    /// `nil`: they didn't come, or not all of this page did.
-    private func checks(_ place: [String: any Sendable], after cursor: String?) async throws -> (checks: [HostingCheck], next: String?)? {
+    private func checks(_ place: [String: any Sendable], after cursor: String?) async throws -> CheckPage {
         let answer = try await wholePart("Checks", "checks: statusCheckRollup { contexts(first: 100, after: $after) { \(Self.checkFields) } }", place, after: cursor,
                                          as: ChecksPart.self)
-        guard !answer.errors.missChecks, let contexts = answer.data.checks?.contexts else { return nil }
-        return (contexts.values.compactMap(\.check), contexts.pageInfo?.next)
+        return CheckPage(answer.data.checks, errors: answer.errors, after: cursor)
     }
 
     /// One part of a pull request, from `cursor` on.
@@ -323,8 +311,61 @@ private struct ThreadsPart: Decodable { var reviewThreads: ReviewPage<GraphQLThr
 private struct LongThread: Decodable { var comments: ReviewPage<GraphQLText> }
 private struct FilesPart: Decodable { var files: Page<FileData>? }
 private struct ChecksPart: Decodable { var checks: CheckRollup? }
-private struct CheckRollup: Decodable { var contexts: Page<CheckData> }
+private struct CheckRollup: Decodable { var contexts: Page<CheckData>? }
 private struct CommitName: Decodable { var oid: String }
+
+/// GitHub can return the rest of the PR alongside a field error, missing nodes or a
+/// broken cursor. Only a complete sequence can replace the independently read counts.
+private enum CheckPage: Sendable {
+    case unavailable
+    case loaded([HostingCheck], next: String?)
+
+    /// An absent rollup means "none" only when the independent list agrees.
+    var confirmsEmpty: Bool {
+        if case .loaded(let checks, nil) = self { return checks.isEmpty }
+        return false
+    }
+
+    init(_ rollup: CheckRollup?, errors: [GraphQLError], after cursor: String? = nil) {
+        guard !errors.missChecks else { self = .unavailable; return }
+        guard let rollup else {
+            self = cursor == nil ? .loaded([], next: nil) : .unavailable
+            return
+        }
+        guard let nodes = rollup.contexts?.nodes, let info = rollup.contexts?.pageInfo else {
+            self = .unavailable
+            return
+        }
+        let checks = nodes.compactMap { $0?.check }
+        guard checks.count == nodes.count, !checks.isEmpty || (!info.hasNextPage && cursor == nil) else {
+            self = .unavailable
+            return
+        }
+        do { self = .loaded(checks, next: try info.cursor(after: cursor)) }
+        catch { self = .unavailable }
+    }
+}
+
+private extension PullRequestDetails {
+    mutating func receive(_ page: CheckPage) {
+        switch page {
+        case .unavailable:
+            rest.checks = nil
+            checks = nil
+        case .loaded(let batch, let next):
+            let all = HostingCheck.latest((checks ?? []) + batch)
+            rest.checks = next
+            // An absent list cannot contradict a nonempty rollup. A real rerun can,
+            // once all the pages arrived and the newest result for each job is known.
+            if all.isEmpty && pull.checks?.total != 0 {
+                checks = nil
+                return
+            }
+            checks = all
+            if next == nil { pull.checks = ChecksSummary(all) }
+        }
+    }
+}
 
 /// The fields of `textFields`.
 struct GraphQLText: Decodable {
@@ -686,7 +727,8 @@ private struct DetailsData: Decodable {
         }
 
         func details(repository: Repository, viewer: HostingPerson, errors: [GraphQLError]) -> PullRequestDetails {
-            var pull = row.pullRequest(viewer: viewer, checksRefused: errors.refuseChecks)
+            let checks = CheckPage(fields.checks, errors: errors)
+            let pull = row.pullRequest(viewer: viewer, absentRollupIsEmpty: checks.confirmsEmpty)
             let access: PullRequestDetails.Access = switch repository.viewerPermission {
             case "ADMIN", "MAINTAIN", "WRITE": .write
             case "TRIAGE", "MODERATE", "TRIAGE_PLUS": .triage
@@ -699,10 +741,6 @@ private struct DetailsData: Decodable {
             case (_, "BEHIND"): .behind
             default: .clean
             }
-            // `nil`: this token can't read checks, or they didn't come this time. (Then the row's own counts are what's known.)
-            let checks = pull.checks == nil || errors.missChecks ? nil : HostingCheck.latest(fields.checks?.contexts.values.compactMap(\.check) ?? [])
-            let moreChecks = checks == nil ? nil : fields.checks?.contexts.pageInfo?.next
-            if let checks, moreChecks == nil { pull.checks = ChecksSummary(checks) }
             let files = fields.files?.values.map(\.file) ?? []
             var details = PullRequestDetails(
                 pull: pull, repository: repository.nameWithOwner, viewer: viewer, access: access, description: text.comment, canReact: fields.viewerCanReact,
@@ -710,10 +748,11 @@ private struct DetailsData: Decodable {
                 merging: merging, mergesItself: fields.isInMergeQueue || fields.autoMergeRequest != nil, mergeCommit: fields.mergeCommit?.oid,
                 mergedBy: fields.mergedBy?.person, additions: fields.additions, deletions: fields.deletions, fileCount: fields.changedFiles,
                 labels: (fields.labels?.values ?? []).map { .init(name: $0.name, color: $0.color, about: $0.description.flatMap { $0.isEmpty ? nil : $0 }) },
-                checks: checks, files: files,
+                checks: nil, files: files,
                 suggestions: (fields.suggestedReviewers ?? []).compactMap(\.self).map { .init(person: $0.reviewer.person, isAuthor: $0.isAuthor, isCommenter: $0.isCommenter) },
                 pendingReview: fields.pending?.values.first.map { .init(id: $0.id, text: $0.body ?? "") })
-            details.rest = .init(files: fields.files?.pageInfo?.next, checks: moreChecks)
+            details.rest.files = fields.files?.pageInfo?.next
+            details.receive(checks)
             return details
         }
     }

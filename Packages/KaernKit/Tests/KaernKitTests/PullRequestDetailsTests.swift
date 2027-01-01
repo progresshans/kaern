@@ -215,6 +215,58 @@ struct PullRequestDetailsTests {
         withExtendedLifetime(github) {}
     }
 
+    @Test func incompleteCheckPagesCannotClearAFailure() async throws {
+        let row = PullRequestJSON(number: 15, reviews: ["minji-park APPROVED"], checks: ["SUCCESS": 1, "FAILURE": 1])
+        let pass = Piece.check("build", "COMPLETED", "SUCCESS")
+        let malformed = [
+            Piece.page(["null"]),
+            Piece.page([pass], next: "c2"), // Repeated cursor.
+            #"{"nodes": [], "pageInfo": {"hasNextPage": true, "endCursor": null}}"#,
+            #"{"nodes": null, "pageInfo": {"hasNextPage": false}}"#,
+            #"{"nodes": []}"#,
+        ]
+        for page in malformed {
+            let (github, client) = Board(row: row, checks: [pass], moreChecks: page).client
+            let first = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15)
+            let result = try await client.rest(of: first)
+            #expect(!result.isPartial && result.checks == nil)
+            #expect(result.pull.checks == ChecksSummary(passed: 1, failed: 1))
+            #expect(result.pull.standing == .failing)
+            withExtendedLifetime(github) {}
+        }
+        for checks in [[], [pass, "null"]] {
+            let result = try await Board(row: row, checks: checks).read()
+            #expect(result.checks == nil)
+            #expect(result.pull.standing == .failing)
+        }
+    }
+
+    @Test func checksRefusedAndNoChecksHaveDifferentStanding() async throws {
+        let row = PullRequestJSON(number: 15, reviews: ["minji-park APPROVED"], checks: nil)
+        let error = #"[{"type":"FORBIDDEN","path":["repository","pullRequest","checks","contexts"],"message":"Unavailable"}]"#
+        let unknown = try await Board(row: row, errors: error).read()
+        #expect(unknown.checks == nil && unknown.pull.checks == nil)
+        #expect(unknown.pull.standing == .waiting)
+        let empty = try await Board(row: row).read()
+        #expect(empty.checks == [] && empty.pull.checks == ChecksSummary())
+        #expect(empty.pull.standing == .ready)
+        let incomplete = try await Board(row: row, checks: ["null"]).read()
+        #expect(incomplete.pull.checkState == .unknown && incomplete.pull.standing == .waiting)
+    }
+
+    @Test func aPartialListCannotDeclareAnApprovedPullRequestReady() async throws {
+        let row = PullRequestJSON(number: 15, reviews: ["minji-park APPROVED"], checks: nil)
+        let last = Piece.page([Piece.check("flow", "COMPLETED", "FAILURE")])
+        let (github, client) = Board(row: row, checks: [Piece.check("build", "COMPLETED", "SUCCESS")], moreChecks: last).client
+        let first = try await client.pullRequestDetails(of: "progresshans/powerlens", number: 15)
+        #expect(first.isPartial && first.completeChecks == nil)
+        #expect(first.pull.checkState == .unknown && first.pull.standing == .waiting)
+        let result = try await client.rest(of: first)
+        #expect(result.completeChecks?.count == 2)
+        #expect(result.pull.checkState == .failing(1) && result.pull.standing == .failing)
+        withExtendedLifetime(github) {}
+    }
+
     @Test func saysWhetherItCanGoIn() async throws {
         func merging(_ mergeable: String, _ status: String) async throws -> PullRequestDetails.Merging { try await Board(merging: (mergeable, status)).read().merging }
         #expect(try await merging("CONFLICTING", "DIRTY") == .conflicts)

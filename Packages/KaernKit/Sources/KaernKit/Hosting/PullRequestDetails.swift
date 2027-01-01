@@ -472,8 +472,10 @@ public struct PullRequestDetails: Sendable, Hashable, Codable {
     /// How many files it changes (``files`` may still miss some).
     public var fileCount: Int
     public var labels: [Label]
-    /// `nil`: the token can't read them.
+    /// The loaded portion of the checks. Absent when GitHub couldn't supply a reliable list.
     public var checks: [HostingCheck]?
+    /// An incomplete page cannot determine the state of a run, including whether to offer a rerun.
+    public var completeChecks: [HostingCheck]? { rest.checks == nil ? checks : nil }
     public var files: [PullRequestFile]
     public var suggestions: [Suggestion]
     public var pendingReview: PendingReview?
