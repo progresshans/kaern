@@ -86,6 +86,8 @@ extension DebugDriver {
         let box = controller?.window?.firstResponder as? MarkdownTextView
         switch command {
         case "type": box?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        case "undoTyping": box?.undoManager?.undo()
+        case "redoTyping": box?.undoManager?.redo()
         case "mark": box?.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         case "comment": page.comment.text = text
         case "focusComment": page.wantsFocus = .comment

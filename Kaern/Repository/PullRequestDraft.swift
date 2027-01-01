@@ -3,24 +3,29 @@ import KaernKit
 
 /// The box a text is written in.
 protocol WrittenTextBox: AnyObject {
-    /// The same text was typed on in another box.
-    func follow(_ text: String)
+    func follow(_ update: WrittenText.Update)
 }
 
-/// A text that is being written. What's observed of it is whether there's anything in it, and that something other than the
-/// keyboard changed it: a key typed into its box makes no view again, let alone a whole conversation around it.
+/// One text may be open in several native editors. Update them synchronously, without
+/// making SwiftUI redraw the conversation for every keystroke.
 @Observable
 final class WrittenText {
+    struct Update {
+        let text: String
+        let version: Int
+    }
+
     @ObservationIgnored private var words: String
     /// Nothing is in it, and nothing but spaces.
     private(set) var isEmpty: Bool
     private(set) var isBlank: Bool
-    /// Counts the times it was set, for its box.
-    private(set) var timesSet = 0
+    /// An editor must have seen this version before it can replace the entire buffer.
+    private var version = 0
     /// The boxes it's in: more than one when a pull request is open in two windows.
     @ObservationIgnored private let boxes = NSHashTable<AnyObject>.weakObjects()
     @ObservationIgnored private let changed: () -> Void
-    @ObservationIgnored private var revision = 0
+    /// Appending a quote updates every editor but keeps an in-flight submission valid.
+    @ObservationIgnored private var lastReplacement = 0
 
     /// A new editor, or a replacement even with the same final words, is a different draft. Quotes can be
     /// appended to the version on its way and stay in the box after that version is acknowledged.
@@ -30,14 +35,13 @@ final class WrittenText {
         let text: String
     }
 
-    var submission: Submission { Submission(editor: self, revision: revision, text: words.asSent) }
+    var submission: Submission { Submission(editor: self, revision: lastReplacement, text: words.asSent) }
 
-    func matches(_ sent: Submission) -> Bool { self === sent.editor && revision == sent.revision }
+    func matches(_ sent: Submission) -> Bool { self === sent.editor && lastReplacement == sent.revision }
 
     func append(_ more: String) {
         guard !isBlank else { text = more; return }
         replace(words.asSent + "\n\n" + more, appending: true)
-        timesSet += 1
     }
 
     /// Returns true when the entire box can be removed.
@@ -62,34 +66,39 @@ final class WrittenText {
 
     var text: String {
         get { words }
-        set {
-            guard newValue != words else { return }
-            replace(newValue, appending: false)
-            timesSet += 1
-        }
+        set { replace(newValue) }
     }
 
-    /// `box` has it already. Another window's gets it at once, or the next key in that one would bring back what it had.
-    func typed(_ text: String, in box: WrittenTextBox) {
-        replace(text, appending: false)
-        for case let other as WrittenTextBox in boxes.allObjects where other !== box { other.follow(text) }
+    private var update: Update { Update(text: words, version: version) }
+
+    func attach(_ box: WrittenTextBox) -> Update {
+        boxes.add(box)
+        return update
     }
 
-    func show(in box: WrittenTextBox) { boxes.add(box) }
     func leave(_ box: WrittenTextBox) { boxes.remove(box) }
 
-    private func replace(_ text: String, appending: Bool) {
+    func typed(_ text: String, replacing seen: Int, in box: WrittenTextBox) {
+        guard boxes.contains(box) else { return }
+        guard seen == version else { return box.follow(update) }
+        replace(text)
+    }
+
+    /// Every origin (typing, quoting, restoring, acknowledging a send) follows the same path.
+    private func replace(_ text: String, appending: Bool = false) {
         guard text != words else { return }
-        if !appending { revision += 1 }
         words = text
+        version += 1
+        if !appending { lastReplacement = version }
         if isEmpty != text.isEmpty { isEmpty = text.isEmpty }
         if isBlank != text.isBlank { isBlank = text.isBlank }
+        for case let box as WrittenTextBox in boxes.allObjects { box.follow(update) }
         changed()
     }
 
     /// Its first line with something in it. (Read where its box doesn't show.)
     var firstLine: String? {
-        _ = timesSet
+        _ = version
         return words.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }.map(String.init)
     }
 }

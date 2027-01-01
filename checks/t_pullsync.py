@@ -177,6 +177,8 @@ try:
 
     # The same pull request open in two windows, here with a worktree in the second one: what's typed into one box is in the other
     # at once. Else the next key there would bring back what it had.
+    k('pulls', 'focusComment')
+    settle(lambda d: writing(d)['typing'] == new, label='first editor')
     k('newWindow'); until(lambda d: d['welcome']['open'], label='the start window')
     k('open', os.path.join(SAMPLES, 'powerlens-hotfix'))
     until(lambda d: len(d['windows']) == 2 and not d['welcome']['open'], label='the second window')
@@ -184,11 +186,48 @@ try:
     settle(lambda d: active_name(d) == 'powerlens-hotfix' and pulls(d)['stage'] == 'ready', label='the worktree')
     d = open_page(16)
     assert writing(d)['boxes'] == [new, new], writing(d)['boxes']
+    k('pulls', 'focusComment')
+    settle(lambda d: writing(d)['typing'] == new, label='second editor')
+    # Don't refocus the editor when changing windows. That would mask a stale native text buffer.
+    def in_window(index, name, expected):
+        k('useWindow', str(index))
+        d = settle(lambda d: active_name(d) == name and shown(d)['number'] == 16, label=name)
+        assert writing(d)['typing'] == writing(d)['comment'] == expected, writing(d)
+        assert writing(d)['boxes'] == [expected, expected], writing(d)['boxes']
+    in_window(0, 'powerlens', new)
+    k('pulls', 'type', '-A')
+    in_window(1, 'powerlens-hotfix', new + '-A')
+    k('pulls', 'type', '-B')
+    in_window(0, 'powerlens', new + '-A-B')
+    until(lambda d: saved().get('comment') == new + '-A-B', label='both edits saved')
+    in_window(1, 'powerlens-hotfix', new + '-A-B')
+    k('pulls', 'undoTyping')
+    in_window(0, 'powerlens', new + '-A')
+    in_window(1, 'powerlens-hotfix', new + '-A')
+    k('pulls', 'redoTyping')
+    in_window(0, 'powerlens', new + '-A-B')
+    # A syllable stays marked in the box that owns the input method. A further edit from the other
+    # window ends the composition once, without feeding the earlier text back into the draft.
+    k('pulls', 'mark', '한')
+    d = settle(lambda d: writing(d)['marking'], label='composing in one editor')
+    assert writing(d)['boxes'] == [new + '-A-B한'] * 2
+    in_window(1, 'powerlens-hotfix', new + '-A-B한')
+    k('pulls', 'type', '글')
+    in_window(0, 'powerlens', new + '-A-B한글')
+    assert not writing(full_dump())['marking']
+    in_window(1, 'powerlens-hotfix', new + '-A-B한글')
     k('pulls', 'quote', next(c for c in writing(d)['comments'] if ': ' + old in c).split(' ')[0])
     settle(lambda d: writing(d)['typing'], label='the box with the keyboard')
     k('pulls', 'type', 'typed in the worktree')
     d = settle(lambda d: 'typed in the worktree' in writing(d)['comment'], label='typed')
     assert writing(d)['boxes'] == [writing(d)['comment']] * 2, writing(d)['boxes']
+    k('closeWindow')
+    until(lambda d: len(d['windows']) == 1, label='the second editor closed')
+    k('useWindow', 'off')
+    d = settle(lambda d: len(writing(d)['boxes']) == 1, label='one editor remains')
+    previous = writing(d)['comment']
+    k('pulls', 'type', '!')
+    until(lambda d: saved().get('comment') == previous + '!', label='remaining editor saves')
     print('OK t_pullsync', mode)
 finally:
     hub.first.set()

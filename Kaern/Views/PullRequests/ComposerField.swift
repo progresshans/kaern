@@ -33,7 +33,7 @@ struct ComposerField: View {
     }
 
     private var editor: some View {
-        MarkdownEditor(written: written, timesSet: written.timesSet, isFocused: $isFocused, label: placeholder, minHeight: z(minHeight), isEditable: !page.isSending(box),
+        MarkdownEditor(written: written, isFocused: $isFocused, label: placeholder, minHeight: z(minHeight), isEditable: !page.isSending(box),
                        wantsFocus: page.wantsFocus == box, gotFocus: { if page.wantsFocus == box { page.wantsFocus = nil } }, send: send, leave: leave)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .overlay(alignment: .topLeading) {
@@ -55,8 +55,6 @@ struct ComposerField: View {
 /// typographic ones.
 private struct MarkdownEditor: NSViewRepresentable {
     let written: WrittenText
-    /// (Changes when `written` does by something other than this box.)
-    let timesSet: Int
     /// Another one asks for its size again.
     @State private var lines = 0
     @Binding var isFocused: Bool
@@ -71,7 +69,6 @@ private struct MarkdownEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> MarkdownTextView { MarkdownTextView() }
 
     func updateNSView(_ view: MarkdownTextView, context: Context) {
-        view.written = written
         _ = lines
         view.grew = { lines += 1 }
         view.focusChanged = { isFocused = $0 }
@@ -81,8 +78,12 @@ private struct MarkdownEditor: NSViewRepresentable {
         view.isEditable = isEditable
         view.setAccessibilityLabel(label)
         view.style(size: z(13), line: z(18), inset: NSSize(width: z(9), height: z(7)))
-        view.show(written.text)
+        view.bind(to: written)
         if wantsFocus { view.takeFocus() }
+    }
+
+    static func dismantleNSView(_ view: MarkdownTextView, coordinator: ()) {
+        view.bind(to: nil)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: MarkdownTextView, context: Context) -> CGSize? {
@@ -92,13 +93,8 @@ private struct MarkdownEditor: NSViewRepresentable {
 }
 
 final class MarkdownTextView: NSTextView, NSTextViewDelegate, WrittenTextBox {
-    var written: WrittenText? {
-        didSet {
-            guard written !== oldValue else { return }
-            oldValue?.leave(self)
-            written?.show(in: self)
-        }
-    }
+    private var written: WrittenText?
+    private var version = 0
     /// Another height is right for what's in it now.
     var grew: () -> Void = {}
     private var lastHeight: CGFloat = 0
@@ -146,16 +142,34 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate, WrittenTextBox {
 
     // MARK: Its text
 
-    /// Shows a text that didn't come from the keyboard: a draft, a quote, nothing once it was sent. The caret goes to its end.
-    func show(_ text: String) {
-        guard string != text else { return }
-        // A syllable that's still being put together ends first. (`text` has it already, as it is: the draft has every key.)
-        isShowing = true
-        endMarkedText()
-        isShowing = false
-        string = text
+    func bind(to editor: WrittenText?) {
+        guard written !== editor else { return }
+        written?.leave(self)
+        // Reuse can bind this view to a different draft with identical words.
+        // The old input method and undo manager still belong to the previous draft.
+        if hasMarkedText() {
+            isShowing = true
+            endMarkedText()
+            isShowing = false
+        }
+        written = editor
         undo.removeAllActions()
-        setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        if let editor { show(editor.attach(self)) }
+    }
+
+    /// The originating editor already has the words. Only advance its version so its
+    /// selection, undo history and any syllable being composed stay untouched.
+    @discardableResult
+    private func show(_ update: WrittenText.Update) -> Bool {
+        version = update.version
+        guard string != update.text else { return false }
+        isShowing = true
+        defer { isShowing = false }
+        endMarkedText()
+        string = update.text
+        undo.removeAllActions()
+        setSelectedRange(NSRange(location: (update.text as NSString).length, length: 0))
+        return true
     }
 
     func style(size: CGFloat, line: CGFloat, inset: NSSize) {
@@ -172,13 +186,13 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate, WrittenTextBox {
 
     override func didChangeText() {
         super.didChangeText()
-        if !isShowing { written?.typed(string, in: self) }
+        guard !isShowing else { return }
+        written?.typed(string, replacing: version, in: self)
         askForRoom()
     }
 
-    func follow(_ text: String) {
-        show(text)
-        askForRoom()
+    func follow(_ update: WrittenText.Update) {
+        if show(update) { askForRoom() }
     }
 
     private func askForRoom() {
@@ -266,7 +280,7 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate, WrittenTextBox {
     private func finishTyping() {
         guard hasMarkedText() else { return }
         endMarkedText()
-        written?.typed(string, in: self)
+        written?.typed(string, replacing: version, in: self)
     }
 
     private func endMarkedText() {
