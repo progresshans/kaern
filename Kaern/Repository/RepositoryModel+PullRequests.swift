@@ -66,7 +66,10 @@ extension RepositoryModel {
                                  follows: pull.isFromFork ? (pull.number, remote) : nil, previous: previous)
                 : previous != .branch(name) ? .checkout(label: label, from: previous, to: .branch(name)) : nil
             if let forward { step = step.map { .both($0, then: forward, label: label) } ?? forward }
-            if let stash { step = step.map { .afterStashing($0, stash: stash, message: stashMessage) } }
+            if let stash {
+                let returningTo: String? = if case .branch(let old) = previous, old != name { old } else { nil }
+                step = step.map { .afterStashing($0, stash: stash, message: stashMessage, returningTo: returningTo) }
+            }
             var said = existing ? "Switched to \(name)" + (pulled > 0 ? " and pulled \(Formatters.count(pulled, "commit", "commits"))" : "") : "Checked out #\(pull.number) as \(name)"
             if stash != nil {
                 said += changes == 1 ? " · your change is in a stash" : " · your \(changes) changes are in a stash"

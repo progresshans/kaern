@@ -328,45 +328,6 @@ extension GitRepository {
         return entry
     }
 
-    /// Applies (and drops) the stash entry with commit `object`, restoring what was staged too.
-    ///
-    /// When something was, git unstages what's staged now before anything else, and puts that back only when all went well. It
-    /// never does: the files don't fit then. What's staged now would be lost, so it isn't begun.
-    public func popStash(object: String) async throws {
-        guard let stash = await stash(withObject: object) else {
-            throw GitError(arguments: ["stash", "pop"], status: -1, message: "The stash Kaern made isn't in the stash list anymore.")
-        }
-        if let staged = try? await indexDifferences(from: "HEAD"), !staged.isEmpty, await treeID(of: object + "^1") != (await treeID(of: object + "^2")) {
-            let names = staged.count == 1 ? "\((staged[0] as NSString).lastPathComponent) is" : "\(staged.count) files are"
-            throw GitError(arguments: ["stash", "pop"], status: -1, message: "\(names) staged, and the changes in Stashes can't come back beside that.")
-        }
-        try await git(["stash", "pop", "--index", "-q", stash.reference])
-    }
-
-    /// What's in the way of taking a stash out with what was staged in it (``popStash(object:)``): its files that have changes
-    /// now or are new, and with something staged in it every file that's staged now.
-    public func changedFiles(ofStash object: String) async -> [String] {
-        func names(_ arguments: String..., of paths: [String] = []) async -> [String] {
-            Records.splitNUL((try? await git(arguments + paths.map { ":(literal)" + $0 }).stdout) ?? Data())
-        }
-        // Its first parent is the commit it was made on, its second one what was staged: that may have files whose changes were
-        // taken back in the folder since.
-        let itsStaged = await names("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", object + "^1", object + "^2")
-        let paths = await Set(itsStaged + names("stash", "show", "--no-renames", "--name-only", "-z", object) + names("stash", "show", "--only-untracked", "--name-only", "-z", object))
-        guard !paths.isEmpty else { return [] }
-        let staged = Set((try? await indexDifferences(from: "HEAD")) ?? [])
-        var found = itsStaged.isEmpty ? staged.intersection(paths) : staged
-        // (Some at a time: a command takes only so many names.)
-        let all = paths.sorted()
-        for start in stride(from: 0, to: all.count, by: 500) {
-            let some = Array(all[start ..< min(start + 500, all.count)])
-            // A submodule has its own commit checked out whatever the stash holds, so it always looks changed.
-            found.formUnion(await names("diff", "--no-ext-diff", "--no-renames", "--ignore-submodules", "--name-only", "-z", "HEAD", "--", of: some))
-            found.formUnion(await names("ls-files", "--others", "-z", "--", of: some))
-        }
-        return found.sorted()
-    }
-
     /// `git stash store`: puts a dropped stash back into the list.
     public func storeStash(_ object: String, message: String) async throws {
         try await git(["stash", "store", "-m", message, object])

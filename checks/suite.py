@@ -115,6 +115,7 @@ CHECKS = [
     Check('t_pullreview', 'pulls launch', seconds=15),
     Check('t_pullsignin', 'pulls fetch settings launch', dark=True, seconds=30),
     Check('t_pullaround', 'pulls menus history pull conflicts undo', dark=True, seconds=40),
+    Check('t_pullstash', 'pulls undo stash', seconds=15),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 

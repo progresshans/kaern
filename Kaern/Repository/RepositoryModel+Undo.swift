@@ -72,15 +72,6 @@ nonisolated extension ReversibleStep {
         }
     }
 
-    /// Before a step that ends with taking `stash` out again. When something is in its way git stops in the middle: nothing is
-    /// taken back then, and what's there now stays as it is.
-    static func requireRoom(for stash: String, in repository: GitRepository) async throws {
-        let changed = await repository.changedFiles(ofStash: stash)
-        guard !changed.isEmpty else { return }
-        let names = changed.count == 1 ? (changed[0] as NSString).lastPathComponent : "\(changed.count) files"
-        throw UndoRefusal(message: "\(names) changed since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
-    }
-
     /// Puts back what was done already when the rest failed or was stopped. (In a task of its own: after a stop no git command
     /// starts in the one it was in.)
     static func putBack(_ work: @escaping @Sendable () async -> Void) async { await Task { await work() }.value }
@@ -159,9 +150,9 @@ nonisolated extension ReversibleStep {
     static func moveBranchKeepingStash(label: String, branch: String?, from: String, to: String, stash: String) -> ReversibleStep {
         ReversibleStep(label: label) { repository in
             try await requireHead(repository, branch: branch, at: to, label)
-            try await requireRoom(for: stash, in: repository)
+            let plan = try await repository.prepareStashRestoration(stash)
             try await repository.resetKeepingStaged(to: from)
-            try await repository.popStash(object: stash)
+            try await repository.popStash(plan)
             return ReversibleStep(label: label) { repository in
                 try await requireHead(repository, branch: branch, at: from, label)
                 guard let again = try await repository.stashAll(message: "Before \(label)", includeUntracked: false) else {
@@ -226,17 +217,19 @@ nonisolated extension ReversibleStep {
 
     /// The changes went into the stash list as `stash` before what `step` takes back. Undo pops them after it, and redo puts
     /// them aside again before. When they can't come out, since there are new changes in the same files, nothing is taken back.
-    static func afterStashing(_ step: ReversibleStep, stash: String, message: String) -> ReversibleStep {
+    static func afterStashing(_ step: ReversibleStep, stash: String, message: String, returningTo branch: String?) -> ReversibleStep {
         ReversibleStep(label: step.label) { repository in
-            try await requireRoom(for: stash, in: repository)
+            let plan = try await repository.prepareStashRestoration(stash)
+            func moved(_ name: String) -> UndoRefusal {
+                UndoRefusal(message: "\(name) moved since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
+            }
+            // Check the destination before switching, deleting a temporary branch or running
+            // its hooks. A fast-forward on the current branch is undone by the step itself.
+            if let branch, await repository.resolve("refs/heads/" + branch) != plan.base { throw moved(branch) }
             let redo = try await step.run(repository)
             do {
-                // (Where they were made they come out as they went in. On other commits they might conflict.)
-                guard await repository.resolve("HEAD") == (await repository.resolve(stash + "^1")) else {
-                    let branch = await repository.currentBranchName() ?? "HEAD"
-                    throw UndoRefusal(message: "\(branch) moved since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
-                }
-                try await repository.popStash(object: stash)
+                guard await repository.resolve("HEAD") == plan.base else { throw moved(branch ?? "HEAD") }
+                try await repository.popStash(plan)
             } catch {
                 let failure = error
                 await putBack { _ = try? await redo.run(repository) }
@@ -245,7 +238,7 @@ nonisolated extension ReversibleStep {
             return ReversibleStep(label: step.label) { repository in
                 guard let again = try await repository.stashAll(message: message, includeUntracked: true) else { return try await redo.run(repository) }
                 do {
-                    return afterStashing(try await redo.run(repository), stash: again, message: message)
+                    return afterStashing(try await redo.run(repository), stash: again, message: message, returningTo: branch)
                 } catch {
                     let failure = error
                     await putBack { try? await repository.popStash(object: again) }
@@ -369,9 +362,9 @@ nonisolated extension ReversibleStep {
                     try await repository.restoreIndex(paths: paths, from: indexBefore)
                 }
             case .hard, .keep:
-                if let stash { try await requireRoom(for: stash, in: repository) }
+                let plan: StashRestoration? = if let stash { try await repository.prepareStashRestoration(stash) } else { nil }
                 try await repository.resetKeepingStaged(to: from)
-                if let stash { try await repository.popStash(object: stash) }
+                if let plan { try await repository.popStash(plan) }
             }
             return ReversibleStep(label: label) { repository in
                 try await requireHead(repository, branch: branch, at: from, label)
@@ -474,7 +467,6 @@ nonisolated extension ReversibleStep {
     static func stashed(object: String) -> ReversibleStep {
         let label = "Stash Changes"
         return ReversibleStep(label: label) { repository in
-            try await requireRoom(for: object, in: repository)
             try await repository.popStash(object: object)
             return ReversibleStep(label: label) { repository in
                 guard let again = try await repository.stashAll(message: "", includeUntracked: true) else {
