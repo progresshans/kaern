@@ -109,6 +109,7 @@ CHECKS = [
     Check('t_pullshallow', 'pulls fetch launch', dark=True, seconds=15),
     Check('t_pullwrite', 'pulls menus launch', dark=True, seconds=40),
     Check('t_pulldrafts', 'pulls launch', dark=True, seconds=25),
+    Check('t_pullanchors', 'pulls launch', seconds=55),
     Check('t_pullunderway', 'pulls launch', dark=True, seconds=30),
     Check('t_pullsync', 'pulls launch', seconds=15),
     Check('t_pullreview', 'pulls launch', seconds=15),

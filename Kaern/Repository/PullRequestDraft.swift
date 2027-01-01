@@ -112,7 +112,27 @@ struct PullRequestDraft: Codable {
         var commit: String
         /// Where these changes begin, which is where the branch leaves its base: the old side's are counted in it. (`nil`: not known.)
         var base: String?
+        /// A pending comment can be removed before the diff has ever been read. Keep the two
+        /// endpoints from that moment so Undo can still recover the original merge base.
+        var baseTip: String?
         var text = ""
+
+        init(path: String, side: ReviewThread.Side, line: Int?, firstLine: Int? = nil, anchor: PullRequestLineAnchor) {
+            self.path = path
+            self.side = side
+            self.line = line
+            self.firstLine = firstLine
+            begunAt = line
+            commit = anchor.head
+            base = anchor.base
+            baseTip = anchor.baseTip
+        }
+
+        /// Keep the on-disk fields flat so existing drafts remain readable.
+        var anchor: PullRequestLineAnchor {
+            get { PullRequestLineAnchor(head: commit, base: base, baseTip: baseTip) }
+            set { (commit, base, baseTip) = (newValue.head, newValue.base, newValue.baseTip) }
+        }
 
         /// The commit its lines are counted in.
         var countedIn: String { side == .old ? base ?? commit : commit }

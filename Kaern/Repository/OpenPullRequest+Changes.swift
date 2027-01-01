@@ -151,6 +151,8 @@ struct FileRequest: Equatable {
 struct PullRequestChanges: Equatable {
     /// What they were made from and how, to tell whether they're still the ones to show.
     var key: String
+    /// The base branch tip used to find the merge base, even if the branch has advanced since.
+    var baseTip: String
     var base: String
     var head: String
     var files: [ReviewFile]
@@ -229,13 +231,15 @@ extension OpenPullRequest {
                         try await git.fetchCommitAlone(from, from: remote.address)
                     }
                     let diffs = try await git.diffs(from: from, to: to, ignoringWhitespace: ignoresWhitespace, contextLines: context)
-                    return PullRequestChanges(key: key, base: from ?? "", head: to, files: diffs.map { ReviewFile(committed: $0, from: from, to: to) })
+                    return PullRequestChanges(key: key, baseTip: base, base: from ?? "", head: to, files: diffs.map { ReviewFile(committed: $0, from: from, to: to) })
                 }
                 // Comments on lines that aren't sent go along with their lines. (Again when one was begun or changed meanwhile.)
                 var drafts: [PullRequestDraft.OnLines], moved: [UUID: PullRequestDraft.OnLines] = [:]
                 repeat {
                     drafts = commit == nil ? self?.lineDrafts ?? [] : []
-                    moved = await Self.moved(drafts, to: made, base: base, in: git)
+                    moved = await GitCommandTrigger.$current.withValue(.background("Pull requests")) {
+                        await self?.moved(drafts, to: made, in: git) ?? [:]
+                    }
                 } while commit == nil && !Task.isCancelled && self.map { $0.lineDrafts != drafts } == true
                 guard let self, !Task.isCancelled else { return }
                 changes = made
@@ -282,41 +286,6 @@ extension OpenPullRequest {
         case nothingInCommon
         /// In a shallow clone only GitHub knows the commit they begin at, and it didn't say.
         case unknownBeginning
-    }
-
-    /// Where comments on lines of earlier changes are in these, by their drafts. One whose lines changed since, or aren't in the
-    /// changes anymore, isn't in the answer: it stays with its commit.
-    private static func moved(_ drafts: [PullRequestDraft.OnLines], to made: PullRequestChanges, base: String, in git: GitRepository) async -> [UUID: PullRequestDraft.OnLines] {
-        /// What they went from and to. Either may be another one while the other stays.
-        struct Ends: Hashable { var base: String?, commit: String }
-        var moved: [UUID: PullRequestDraft.OnLines] = [:]
-        let now = Ends(base: made.base, commit: made.head), files = Dictionary(made.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-        for (ends, drafts) in Dictionary(grouping: drafts.filter { $0.line != nil }, by: { Ends(base: $0.base, commit: $0.commit) }) where ends != now {
-            // The old side's lines are counted where the branch left its base, in a file that may have had another name.
-            func name(_ draft: PullRequestDraft.OnLines) -> String { draft.side == .old ? files[draft.path]?.sides.oldPath ?? draft.path : draft.path }
-            let paths = Array(Set(drafts.map(name)))
-            let moves = await GitCommandTrigger.$current.withValue(.background("Pull requests")) { () async -> (old: [String: LineMoves], new: [String: LineMoves])? in
-                var from = ends.base
-                if from == nil { from = ends.commit == made.head ? made.base : await git.mergeBase(base, ends.commit) }
-                guard let from, let new = try? await git.lineMoves(in: paths, from: ends.commit, to: made.head),
-                      let old = try? await git.lineMoves(in: paths, from: from, to: made.base) else { return nil }
-                return (old, new)
-            }
-            guard let moves else { continue }
-            for draft in drafts {
-                guard let last = draft.line, let file = files[draft.path],
-                      let lines = ((draft.side == .old ? moves.old : moves.new)[name(draft)] ?? LineMoves()).lines(min(draft.firstLine ?? last, last) ... last),
-                      file.takes(lines, draft.side) else { continue }
-                var there = draft
-                there.line = lines.upperBound
-                there.firstLine = draft.firstLine.map { _ in lines.lowerBound }
-                there.begunAt = draft.begunAt.map { $0 == last ? lines.upperBound : lines.lowerBound }
-                there.commit = made.head
-                there.base = made.base
-                moved[draft.id] = there
-            }
-        }
-        return moved
     }
 
     private func reason(_ error: any Error) -> String {
