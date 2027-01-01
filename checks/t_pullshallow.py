@@ -3,12 +3,13 @@ can't tell which commit they begin at (github.py answers for GitHub, and a stand
 
 GitHub is asked for it then, so the changes are the pull request's own and nothing the base branch did since. A commit that's
 needed is fetched by itself, without the history before it. When GitHub can't be asked it says so, and shows no wrong changes."""
-import os, sys
+import os, subprocess, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from pullsample import *
 mode = sys.argv[1] if len(sys.argv) > 1 else 'light'
 hub = GitHub(REPOSITORY)
-hub.pulls = board()
+hub.pulls = board() + [pull(17, 'Combine notes', 'minji-park', 'feature/notes', base='release/notes')]
+MERGED = os.path.join(SAMPLES, 'made', 'shallow-merge')
 made = {}
 SHALLOW, GUIDE = os.path.join(SAMPLES, 'made', 'powerlens-shallow'), 'docs/GUIDE.md'
 
@@ -35,6 +36,28 @@ def prepare():
     made.update(begins=begins, first=first, last=last)
     g(SAMPLES, 'clone', '-q', '--depth', '1', '--no-single-branch', '--no-tags', 'file://' + bare(), SHALLOW)
     g(SHALLOW, 'remote', 'set-url', 'origin', 'git@github.com:%s.git' % REPOSITORY)
+
+    # Both tips share "shared". At depth three, one parent of the merge still leads to
+    # "older", but the other stops just short of "shared". git finds a plausible wrong base.
+    b = Branch()
+    older = b.at()
+    shared = b.commit('already in the base', {'docs/BASE-ONLY.md': 'shared\n'})
+    target = b.commit('advance the base', {'docs/TARGET.md': 'target\n'})
+    b.push('refs/heads/release/notes')
+    b.go(shared)
+    b.commit('one', {'docs/ONE.md': 'one\n'})
+    side = b.commit('two', {'docs/TWO.md': 'two\n'})
+    b.go(older)
+    b.commit('feature', {'docs/FEATURE.md': 'feature\n'})
+    subprocess.run([GIT, '-c', 'user.name=Kaern Tests', '-c', 'user.email=test@kaern.invalid', 'merge', '--no-ff', '-q', '-m', 'combine notes', side],
+                   cwd=b.root, env=ENV, check=True)
+    tip = b.at()
+    b.push('refs/heads/feature/notes')
+    hub.pages[17] = page(head=tip, base=target, files=changed(b.root, shared, tip))
+    g(SAMPLES, 'clone', '-q', '--depth', '3', '--no-single-branch', '--no-tags', 'file://' + bare(), MERGED)
+    g(MERGED, 'remote', 'set-url', 'origin', 'git@github.com:%s.git' % REPOSITORY)
+    assert g(bare(), 'merge-base', target, tip) == shared
+    assert g(MERGED, 'merge-base', target, tip) == older != shared
 
 
 hub.compare = lambda base, head: g(bare(), 'merge-base', base, head)
@@ -76,6 +99,21 @@ try:
     open_page(15); k('pulls', 'side', 'changes')
     d = settle(ready, label='the changes of the one from a fork')
     assert sorted(c.split(' +')[0] for c in shown(d)['changed']) == sorted(['M ' + TRACKER, 'M ' + MARKER, 'A ' + RECOVERY]), shown(d)['changed']
+
+    # A local merge base can also be wrong when it exists. If the comparison fails,
+    # don't show the file already in the base. A retry can use a verified answer.
+    k('open', MERGED)
+    settle(lambda d: d['active'].get('name') == 'shallow-merge' and pulls(d)['stage'] == 'ready', label='merge with shallow ancestry')
+    hub.troubles['compare'] = (502, {}, {'message': 'Server Error'})
+    before = hub.count('compare')
+    open_page(17); k('pulls', 'side', 'changes')
+    d = settle(lambda d: shown(d)['changes'] != 'none' and not shown(d)['changes'].startswith('loading'), label='comparison unavailable')
+    assert hub.count('compare') > before
+    assert shown(d)['changes'].startswith('failed') and not shown(d)['changed'], shown(d)['changed']
+    hub.troubles.clear()
+    k('pulls', 'side', 'conversation'); k('pulls', 'side', 'changes')
+    d = settle(ready, label='verified comparison')
+    assert sorted(shown(d)['changed']) == ['A docs/FEATURE.md +1 -0', 'A docs/ONE.md +1 -0', 'A docs/TWO.md +1 -0']
 finally:
     quit_app()
 print('PULLSHALLOW OK')

@@ -261,9 +261,8 @@ extension OpenPullRequest {
     /// The commit the changes to `head` begin at, as on GitHub: the last one it has in common with the base branch, whose tip is
     /// `base`. In a shallow clone git may not find that, or take an earlier one for it, so GitHub is asked.
     func beginning(of head: String, from base: String, in git: GitRepository) async throws -> String {
-        let found = await git.mergeBase(base, head)
         guard git.isShallow else {
-            guard let found else { throw NoChanges.nothingInCommon }
+            guard let found = await git.mergeBase(base, head) else { throw NoChanges.nothingInCommon }
             return found
         }
         if let known = beginnings[base + head] { return known }
@@ -273,8 +272,9 @@ extension OpenPullRequest {
             beginnings[base + head] = answer
             return answer
         } catch {
-            guard let found else { throw NoChanges.unknownBeginning }
-            return found
+            // A shallow boundary can hide the nearer ancestor on one side of a merge.
+            try Task.checkCancellation()
+            throw NoChanges.unknownBeginning
         }
     }
 
