@@ -93,6 +93,7 @@ extension RepositoryModel {
 
     /// A remote branch picked in the sidebar: drawn when the graph leaves it out, then selected.
     func showRemoteBranch(_ ref: Ref) {
+        leavePullRequests()
         if graphScope == .local, !drawnRemoteNames.contains(ref.name) {
             drawnRemoteBranches.append(ref.name)
             selectAfterReload = ref.target
@@ -107,8 +108,17 @@ extension RepositoryModel {
         reveal(ref.target)
     }
 
+    /// From the pull requests back to the graph: what's picked shows there, or in the panel beside it.
+    func leavePullRequests() {
+        switch screen {
+        case .pullRequests, .pullRequest: screen = nil
+        default: break
+        }
+    }
+
     /// Selects a commit and scrolls to it, reading older history first when it's further back.
     func reveal(_ id: String) {
+        leavePullRequests()
         if commit(id) != nil {
             clearPicks()
             selection = .commit(id)

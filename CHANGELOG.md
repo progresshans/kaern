@@ -4,6 +4,53 @@ What changed in each version of Kaern. A version's section is what its update wi
 
 ## [Unreleased]
 
+### New
+
+- Pull requests: a repository on GitHub has a Pull Requests section in the sidebar, with All, Mine, and Review for the
+  ones waiting on your review. Each says where it stands by its color: something failed, it waits, or nothing is in its
+  way. The one from the branch you're on has a ✓.
+- All Pull Requests (also View › Pull Requests) opens the list, as wide as the window: how each one's checks and reviews
+  went, who reviews, the branches and the last update, open ones or closed ones, with a filter for number, title, author
+  and branch. With nothing open it says what your branch has for a new one, and shows the ones closed last.
+- A click opens a pull request in Kaern: its conversation in the center, with tables, pictures, code and folded parts as
+  on GitHub, and what it is in the right panel, with its reviewers, checks, labels and files and where it stands.
+  Unresolved shows what's still open, Mine what you took part in. What came in since you last looked is counted, with
+  the way to it.
+- Its changes are the diff GitHub shows, made on your Mac: side by side or in one column, with the conversations under
+  their lines, all commits or one. The panel's file list, ‹ › and the arrow keys go from file to file. Nothing is
+  checked out for it, and no branch is made.
+- You can write on it from Kaern, in Markdown: comment, answer, resolve, react, and change or delete what's yours. In the
+  changes, the + on a line (⇧-click another for several) or the button on a file starts a conversation, sent right away or
+  with your review: Comment, Approve or Request Changes. Viewed folds a file and brings up the next one. The panel asks for
+  reviews, runs failed checks again and marks your draft as ready for review.
+- What you haven't sent stays as a draft, also when Kaern quits or there's no connection. Nothing goes out by itself.
+- Sign In with Browser signs you in on github.com, without a token to make first. Kaern keeps the sign-in in your Keychain,
+  renews it by itself, and fetches and pushes over HTTPS with it too. A personal access token works as before.
+- Check Out on a pull request gets you its branch. One from a fork gets a branch that follows the pull request, so Pull
+  brings its new commits, without adding the fork as a remote. Uncommitted changes can go into a stash first, and ⌘Z takes
+  all of it back. One that conflicts says in which files, and Merge starts on resolving them on your Mac.
+- The pull request of the branch you're on is in the toolbar, with its checks and reviews. Every branch that has one shows
+  it on its row in the sidebar and on its label in the graph, in the color of where it stands. A merged one shows that the
+  branch can go.
+- They're read with your GitHub sign-in (Settings › Accounts, or Sign In… in the section), again when you come back to
+  Kaern, after a push, and every few minutes. The last list and the pull requests you opened stay on your Mac, so
+  they're there at once and without a connection, and signing out removes them. With a fork and its original among the
+  remotes (`upstream`), the original's pull requests show, and a menu by the repository's name in the list switches to the
+  fork's own.
+
+### Improved
+
+- The turning ring on a tab and in the status bar costs next to no processor time while a fetch or a push runs.
+
+### Fixed
+
+- Create Pull Request… starts in the repository that has the branch, also when that isn't the default remote's.
+- ⌘Z after deleting a branch brings back what it tracked, also when that branch is gone from the remote.
+- What you staged after Stash Changes stays staged when ⌘Z can't take the stash out beside it.
+- Line numbers from 1000 on have no comma anymore in blame and in the conflict editor.
+- The toolbar and status bar stay visible when a conflict or search bar appears, even with long lists of
+  branches or changed files. In short windows, scroll the sidebar or file panel to reach the remaining controls.
+
 ## [1.0.2] - 2026-12-02
 
 Open in your editor, an agent or a terminal, colored code in diffs, ssh's questions in a window, deleting tags and

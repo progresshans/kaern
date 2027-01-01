@@ -14,6 +14,19 @@ enum TestSession {
         SessionStore.testSessionPath.map { (($0 as NSString).expandingTildeInPath as NSString).deletingPathExtension }
     }
 
+    /// The ID of the build the flow checks start (`checks/build.sh`). macOS keeps what you allow an app by its ID, and by
+    /// who signed it: under Kaern's own ID that build passes for the Kaern you use, and each takes the other's permissions away.
+    static let checksBuildID = "com.progresshans.kaern.checks"
+
+    /// The checks' build ends here when nobody gave it a test session. It stays among the Dock's recent apps after a check,
+    /// and a click there would open it on your own repositories, settings and sign-ins.
+    static func endUnlessTesting() {
+        guard Bundle.main.bundleIdentifier == checksBuildID, stem == nil else { return }
+        let note = "This Kaern is the flow checks' own: checks/launch.sh starts it on a test session.\n"
+        FileHandle.standardError.write(Data(note.utf8))
+        exit(0)
+    }
+
     /// `-KaernDebugWindowsAside <points>`: how far to the right of where they'd be this instance's windows are put,
     /// far enough to be beside every screen (`AppWindow`). `nil`: they stay where they are put.
     static var windowsAside: CGFloat? {
@@ -59,9 +72,12 @@ enum TestSession {
     /// - Popovers (and windows centered on the screen) go by the screen's `visibleFrame`: always moved.
     /// - Menus go by its `frame`: moved while a menu tracks. Moved for a popover too, it would put the popover that
     ///   distance further still.
+    /// - A popover that opens below its place goes to the left edge of that all the same, in a window that is on no screen
+    ///   (macOS 27): it's put where it belongs after (`ScreensAside.place`).
     /// Call once, before the first window.
     static func moveScreensAside() {
         guard let aside = windowsAside else { return }
+        ScreensAside.noteAnchors()
         ScreensAside.shift(#selector(getter: NSScreen.visibleFrame)) { aside }
         ScreensAside.shift(#selector(getter: NSScreen.frame)) { ScreensAside.menus > 0 ? aside : 0 }
         let center = NotificationCenter.default
@@ -76,6 +92,37 @@ enum TestSession {
 private enum ScreensAside {
     /// Menus that track now.
     nonisolated(unsafe) static var menus = 0
+
+    /// The middle of what each popover belongs to, on the screen.
+    private static var anchors: [ObjectIdentifier: CGFloat] = [:]
+
+    /// Notes where popovers open, and puts them there when they show and when they change their size.
+    static func noteAnchors() {
+        let selector = #selector(NSPopover.show(relativeTo:of:preferredEdge:))
+        guard let method = class_getInstanceMethod(NSPopover.self, selector) else { return }
+        typealias Show = @convention(c) (NSPopover, Selector, NSRect, NSView, NSRectEdge) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Show.self)
+        let noted: @convention(block) (NSPopover, NSRect, NSView, NSRectEdge) -> Void = { popover, rect, view, edge in
+            original(popover, selector, rect, view, edge)
+            guard edge.rawValue % 2 == 1, let owner = view.window, let window = popover.contentViewController?.view.window else { return }
+            anchors[ObjectIdentifier(window)] = owner.convertToScreen(view.convert(rect, to: nil)).midX
+            place(window)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(noted))
+        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                // (Windows post these on the main thread.)
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated { if let window { place(window) } }
+            }
+        }
+    }
+
+    private static func place(_ window: NSWindow) {
+        guard let middle = anchors[ObjectIdentifier(window)], let room = NSScreen.main?.visibleFrame, window.frame.minX <= room.minX + 1 else { return }
+        let x = min(max(middle - window.frame.width / 2, room.minX), room.maxX - window.frame.width)
+        if x > window.frame.minX + 1 { window.setFrameOrigin(NSPoint(x: x, y: window.frame.minY)) }
+    }
 
     /// NSScreen's `selector`, a getter of a rect, answers that rect moved right by `offset()`.
     static func shift(_ selector: Selector, by offset: @escaping () -> CGFloat) {

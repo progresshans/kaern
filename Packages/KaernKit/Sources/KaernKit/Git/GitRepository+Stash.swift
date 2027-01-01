@@ -57,17 +57,20 @@ extension FileDiff {
 // MARK: - Stashes
 
 extension GitRepository {
+    /// The stash format shared by the details view and restoration. A third parent
+    /// holds untracked files when the stash was created with -u or -a.
+    func stashParents(_ object: String) async throws -> (base: String, index: String, untracked: String?) {
+        let parents = try await git(["rev-list", "--parents", "-n", "1", object, "--"]).text.split(whereSeparator: \.isWhitespace)
+        guard parents.count == 3 || parents.count == 4 else {
+            throw GitError(arguments: ["rev-list", object], status: -1, message: "\(object.prefix(7)) isn't a stash.")
+        }
+        return (String(parents[1]), String(parents[2]), parents.count == 4 ? String(parents[3]) : nil)
+    }
+
     /// The stash's changes compared with the commit it was made on, and the untracked files it
     /// keeps (a stash made with `--include-untracked` has them in a third parent).
     public func stashDetails(_ stash: Stash) async throws -> StashDetails {
-        let parents = try await git(["rev-list", "--parents", "-n", "1", stash.id]).text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(separator: " ").map(String.init)
-        guard parents.count >= 2 else {
-            throw GitError(arguments: ["rev-list", stash.id], status: 0, message: "\(stash.reference) isn't a stash.")
-        }
-        let base = parents[1]
-        let untrackedCommit = parents.count > 3 ? parents[3] : nil
+        let (base, _, untrackedCommit) = try await stashParents(stash.id)
 
         async let header = git(["log", "-1", "--format=%an%x1f%ae%x1f%at", stash.id, "--"])
         async let tracked = git(["diff", "--no-ext-diff", "-M", base, stash.id, "--"])

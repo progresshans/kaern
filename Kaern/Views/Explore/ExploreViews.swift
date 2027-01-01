@@ -376,7 +376,7 @@ private struct BlameChunkView: View {
                 ForEach(chunk.lines, id: \.self) { index in
                     let line = blame.lines[index]
                     HStack(alignment: .top, spacing: 0) {
-                        Text("\(line.number)")
+                        Text(verbatim: "\(line.number)")
                             .foregroundStyle(K.label3)
                             .frame(width: z(44), alignment: .trailing)
                             .padding(.trailing, z(12))

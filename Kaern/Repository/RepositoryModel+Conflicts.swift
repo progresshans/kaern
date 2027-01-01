@@ -9,6 +9,10 @@ enum CenterScreen: Equatable {
     case conflicts
     /// File History or Blame of one file (`RepositoryModel.explore`).
     case explore
+    /// The repository's pull requests, as wide as the center and the right panel.
+    case pullRequests
+    /// One of them, with its files and what to do in the right panel (`PullRequestsModel.page`).
+    case pullRequest(Int)
 }
 
 /// The conflict editor's state: which files stopped, the one shown, and the blocks picked so far.

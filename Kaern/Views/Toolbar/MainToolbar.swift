@@ -50,6 +50,9 @@ struct MainToolbar: View {
                 }
                 BranchButton(repository: repository, maxWidth: tier >= .compact ? 128 : tier >= .panelOverlay ? 160 : tier >= .sidebarRail ? 200 : 252,
                              onNewBranch: askNewBranch, onOtherBranches: { window.showsQuickOpen = true })
+                if let pull = repository.pullRequests.current {
+                    PullRequestToolbarButton(repository: repository, pull: pull, isSmall: tier >= .panelOverlay)
+                }
             }
             ToolbarGroupSeparator()
             ToolbarCap {
@@ -70,11 +73,12 @@ struct MainToolbar: View {
                 ToolbarButton(icon: Icons.pull, name: "Pull", shortcut: "⌥⌘↓", badge: repository.status.behind) {
                     repository.from("Toolbar") { repository.pull(repository.pullChoice.strategy) }
                 }
-                .disabled(!ready || busy || repository.status.upstream == nil)
+                .disabled(!ready || busy || !repository.canPull)
                 PullMenu(repository: repository, choice: $pullStrategy)
                     .disabled(!ready || busy)
                 ToolbarButton(icon: Icons.push, name: "Push", shortcut: "⌥⌘↑",
-                              badge: repository.status.upstream == nil ? repository.unpublishedCount : repository.status.ahead) {
+                              badge: repository.status.upstream != nil ? repository.status.ahead
+                                  : repository.followedPullRequest == nil ? repository.unpublishedCount : 0) {
                     repository.from("Toolbar") { repository.push() }
                 }
                 .disabled(!ready || busy || repository.remotes.isEmpty || repository.status.branch == nil)
@@ -126,6 +130,8 @@ struct MainToolbar: View {
                     // A narrow window opens the panel over the graph instead.
                     if tier >= .panelOverlay, !window.isFocused { window.overlayPanelOpen.toggle() } else { window.toggleDetails() }
                 }
+                // The list of pull requests is as wide as both.
+                .disabled(repository.screen == .pullRequests)
             }
             if foldsMake {
                 ToolbarGroupSeparator()
@@ -207,7 +213,7 @@ private struct PullMenu: View {
                     choice = option
                     repository.pull(option.strategy)
                 }))
-                .disabled(repository.status.upstream == nil)
+                .disabled(!repository.canPull)
             }
         } label: {
             Icon(Icons.chevronDown, size: 9)

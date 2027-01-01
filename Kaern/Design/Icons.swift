@@ -108,9 +108,81 @@ enum Icons {
         "M2.5 4.5a1 1 0 0 1 1-1h3l1.2 1.3h4.8a1 1 0 0 1 1 1V7M2.5 4.5v7a1 1 0 0 0 1 1h3.5M10.5 8.5v5M10.5 10.5c0-1.4 1.4-2 3-2",
         width: 1.5, cap: .round, join: .round
     )])
+    static let tilePullRequest = pullRequest(1.6)
     static let rowBranch = branch(1.3)
     static let check = SVGIcon(16, [.path("M3.5 8.4l2.9 2.9 6.1-6.6", width: 2, cap: .round, join: .round)])
     static let folder = SVGIcon(16, [.path("M2.2 5a1 1 0 0 1 1-1h3.1l1.3 1.4h5.2a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z", width: 1.3, join: .round)])
+
+    // MARK: Pull requests
+
+    /// Two branches with an arrow from one to the other.
+    static func pullRequest(_ width: CGFloat) -> SVGIcon {
+        SVGIcon(14, [
+            .circle(3.5, 3, 1.6, width: width),
+            .circle(3.5, 11, 1.6, width: width),
+            .circle(10.5, 11, 1.6, width: width),
+            .path("M3.5 4.6v4.8M10.5 9.4V5.8a2 2 0 0 0-2-2H6.4M7.9 2.1L6.2 3.8l1.7 1.7", width: width, cap: .round, join: .round),
+        ])
+    }
+
+    /// Where a pull request stands (its color says the same: `PullRequest.Standing.color`).
+    static let prReady = SVGIcon(12, [
+        .circle(6, 6, 6, fill: .current),
+        .path("M3.5 6.2l1.7 1.7 3.3-3.6", width: 1.5, cap: .round, join: .round, stroke: .white),
+    ])
+    static let prWaiting = SVGIcon(12, [.circle(6, 6, 4.9, width: 1.6), .circle(6, 6, 2, fill: .current)])
+    static let prDraft = SVGIcon(12, [.circle(6, 6, 4.9, width: 1.6)])
+    /// Failing in red, closed in gray.
+    static let prStopped = SVGIcon(12, [
+        .circle(6, 6, 6, fill: .current),
+        .path("M4.3 4.3l3.4 3.4M7.7 4.3L4.3 7.7", width: 1.5, cap: .round, stroke: .white),
+    ])
+    static let prMerged = SVGIcon(12, [
+        .circle(6, 6, 6, fill: .current),
+        .path("M4.5 3.3v5.4M4.5 5c0 1.7 3 1.3 3 3.2", width: 1.3, cap: .round, stroke: .white),
+    ])
+    // What happened to a pull request, in its conversation.
+    static let eventCommit = SVGIcon(14, [.circle(7, 7, 2.6, width: 1.5), .path("M1 7h3.4M9.6 7H13", width: 1.5, cap: .round)])
+    static let eventPush = SVGIcon(14, [.path("M7 10.2V3.4M4.2 6.1L7 3.3l2.8 2.8M3.4 12.2h7.2", width: 1.5, cap: .round, join: .round)])
+    static let eventReview = SVGIcon(16, [
+        .path("M1.5 8C1.5 8 3.9 3.5 8 3.5C12.1 3.5 14.5 8 14.5 8C14.5 8 12.1 12.5 8 12.5C3.9 12.5 1.5 8 1.5 8z", width: 1.5, join: .round), .circle(8, 8, 2, width: 1.5),
+    ])
+    static let eventCheck = SVGIcon(14, [.path("M3.4 7.3l2.4 2.4 4.8-5.2", width: 1.8, cap: .round, join: .round)])
+    static let eventClose = SVGIcon(14, [.path("M4.4 4.4l5.2 5.2M9.6 4.4l-5.2 5.2", width: 1.7, cap: .round)])
+    /// Changes requested: plus and minus.
+    static let eventChanges = SVGIcon(14, [.path("M7 2.6v5M4.5 5.1h5M4.5 10.8h5", width: 1.6, cap: .round)])
+    static let eventComment = SVGIcon(14, [.path(
+        "M3.2 2.8h7.6c.7 0 1.2.5 1.2 1.2v4.5c0 .7-.5 1.2-1.2 1.2H7.3l-2.6 2.1V9.7H3.2c-.7 0-1.2-.5-1.2-1.2V4c0-.7.5-1.2 1.2-1.2z", width: 1.4, join: .round
+    )])
+    static let eventMerge = SVGIcon(14, [
+        .circle(4, 3.2, 1.5, width: 1.4), .circle(4, 10.8, 1.5, width: 1.4), .circle(10.4, 7.4, 1.5, width: 1.4),
+        .path("M4 4.7v4.6M4 5c.4 1.6 2.2 2.4 4.9 2.4", width: 1.4, cap: .round),
+    ])
+    static let eventDot = SVGIcon(14, [.circle(7, 7, 3, fill: .current)])
+    /// ⋯ on a comment.
+    static let dots = SVGIcon(14, [.circle(3, 7, 1.15, fill: .current), .circle(7, 7, 1.15, fill: .current), .circle(11, 7, 1.15, fill: .current)])
+    /// A comment on a whole file.
+    static let comment = SVGIcon(14, [.path(
+        "M3.2 2.8h7.6A1.2 1.2 0 0 1 12 4v4.5a1.2 1.2 0 0 1-1.2 1.2H7.3l-2.6 2.1V9.7H3.2A1.2 1.2 0 0 1 2 8.5V4a1.2 1.2 0 0 1 1.2-1.2z", width: 1.4, join: .round
+    )])
+    static let eventEdit = SVGIcon(14, [.path("M3 11l.6-2.6 5.6-5.6a1.1 1.1 0 0 1 1.6 0l.4.4a1.1 1.1 0 0 1 0 1.6L5.6 10.4z", width: 1.4, join: .round)])
+    /// A conversation on a line that isn't resolved (a file's row).
+    static let bubble = SVGIcon(14, [.filled(
+        "M3 2.3h8A1.6 1.6 0 0 1 12.6 3.9v4.6A1.6 1.6 0 0 1 11 10.1H7.4l-2.9 2.3v-2.3H3A1.6 1.6 0 0 1 1.4 8.5V3.9A1.6 1.6 0 0 1 3 2.3z"
+    )])
+    /// Nothing comes from the server: no network, or no answer.
+    static func cloudOff(_ width: CGFloat) -> SVGIcon {
+        SVGIcon(16, [.path(
+            "M5 12.5h6.4M13.6 11.4a2.9 2.9 0 0 0-1.7-4.7A4 4 0 0 0 6.6 4.1M4.6 6.6a4 4 0 0 0-.3 1A2.5 2.5 0 0 0 5 12.5M2.8 2.8l10.4 10.4",
+            width: width, cap: .round, join: .round
+        )])
+    }
+    static func clock(_ width: CGFloat) -> SVGIcon {
+        SVGIcon(16, [.circle(8, 8, 5.6, width: width), .path("M8 4.9V8l2.1 1.4", width: width, cap: .round, join: .round)])
+    }
+    static func key(_ width: CGFloat) -> SVGIcon {
+        SVGIcon(16, [.circle(5.4, 10.6, 2.9, width: width), .path("M7.5 8.5l5.4-5.4M10.7 5.3l1.8 1.8", width: width, cap: .round, join: .round)])
+    }
 
     // MARK: Signatures and worktrees (ScreenMarks)
 

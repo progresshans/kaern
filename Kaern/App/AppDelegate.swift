@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         QuickLookCopies.removeOld()
         VersionCopies.removeOld()
         TerminalCommands.removeOld()
+        PullRequestStore.keepOnlySignedIn()
         // Release builds only (UpdateController.isAvailable).
         UpdateController.shared.start()
     }
@@ -40,9 +41,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Save before AppKit closes the windows, so they're in the session as open windows.
         AppModel.shared.saveNow()
+        PullRequestDraftStore.flush()
         AppModel.shared.isTerminating = true
         QuickLookCopies.removeLast()
-        return .terminateNow
+        guard GitHubSignIns.shared.isRenewing else { return .terminateNow }
+        Task {
+            await GitHubSignIns.shared.finishRenewing()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

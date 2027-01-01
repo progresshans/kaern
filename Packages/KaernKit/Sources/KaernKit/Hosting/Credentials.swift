@@ -18,11 +18,13 @@ extension GitRunner {
     }
 
     /// The token git's helpers have for `username` at `host` (`git credential fill`), `nil`
-    /// when there's none. Never prompts: git's terminal prompts are off.
+    /// when there's none. Never prompts: git's terminal prompts are off, and a helper with a window of its own is told not
+    /// to show it (Kaern asks by itself every few minutes, for the pull requests).
     public func credential(host: String, username: String) async -> String? {
         let input = "protocol=https\nhost=\(host)\nusername=\(username)\n\n"
         let helper: [String] = await credentialHelpers().isEmpty ? ["-c", "credential.helper=osxkeychain"] : []
-        guard let output = try? await run(helper + ["credential", "fill"], in: nil, input: Data(input.utf8)) else { return nil }
+        guard let output = try? await run(["-c", "credential.interactive=false"] + helper + ["credential", "fill"], in: nil,
+                                          input: Data(input.utf8)) else { return nil }
         for line in output.text.split(separator: "\n") where line.hasPrefix("password=") {
             let secret = String(line.dropFirst("password=".count))
             return secret.isEmpty ? nil : secret

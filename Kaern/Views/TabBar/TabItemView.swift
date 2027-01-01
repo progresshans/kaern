@@ -253,19 +253,11 @@ struct NewTabButton: View {
 /// A small spinning ring (fetch or push running).
 struct RingSpinner: View {
     var size: CGFloat
-    @State private var spinning = false
 
     var body: some View {
-        ZStack {
-            Circle().stroke(K.label3, lineWidth: 1.75)
-            Circle().trim(from: 0, to: 0.25).stroke(K.accent, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
-                .rotationEffect(.degrees(spinning ? 360 : 0))
-        }
-        .frame(width: z(size) - z(1.75), height: z(size) - z(1.75))
-        .frame(width: z(size), height: z(size))
-        .onAppear {
-            withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { spinning = true }
-        }
-        .accessibilityLabel("In progress")
+        TurningRing(lineWidth: 1.75)
+            .frame(width: z(size), height: z(size))
+            .accessibilityElement()
+            .accessibilityLabel("In progress")
     }
 }

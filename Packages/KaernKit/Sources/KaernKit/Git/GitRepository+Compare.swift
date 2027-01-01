@@ -159,12 +159,12 @@ extension GitRepository {
     /// markers in them, so the changes stay in the stash list (⌘Z of the operation brings them
     /// back where they fit). Returns whether they came back; throws when git couldn't pop them.
     public func popKeptChanges(_ stash: String, since before: String?) async throws -> Bool {
+        let plan = try await restoration(ofStash: stash)
         if let before, let after = await resolve("HEAD"), before != after {
             let touched = Set(Records.splitNUL(try await git(["diff", "--name-only", "-z", "--no-renames", before, after, "--"]).stdout))
-            let stashed = Set(Records.splitNUL(try await git(["stash", "show", "--name-only", "-z", stash]).stdout))
-            if !touched.isDisjoint(with: stashed) { return false }
+            if !touched.isDisjoint(with: plan.paths) { return false }
         }
-        try await popStash(object: stash)
+        try await popStash(plan)
         return true
     }
 

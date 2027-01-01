@@ -45,8 +45,12 @@ struct ToastView: View {
             HStack(spacing: z(8)) {
                 Text(toast.message)
                     .lineLimit(1)
-                if toast.canUndo, repository.canUndo {
-                    Button { repository.undo() } label: {
+                if toast.bringBack != nil || (toast.canUndo && repository.canUndo) {
+                    Button {
+                        guard let bringBack = toast.bringBack else { return repository.undo() }
+                        repository.toast = nil
+                        bringBack()
+                    } label: {
                         Text("Undo")
                             .font(.system(size: z(12.5), weight: .bold))
                             .padding(.horizontal, z(8))
@@ -179,11 +183,20 @@ struct ConfirmationCard: View {
                 .padding(.top, z(10))
             }
             VStack(spacing: z(7)) {
-                AlertButton(title: "Cancel", role: .preferred, action: dismiss)
+                if confirmation.isHarmless {
+                    AlertButton(title: confirmation.confirmTitle, role: .preferred) {
+                        dismiss()
+                        confirmation.confirm()
+                    }
                     .keyboardShortcut(.defaultAction)
-                AlertButton(title: confirmation.confirmTitle, role: .destructive) {
-                    dismiss()
-                    confirmation.confirm()
+                    AlertButton(title: "Cancel", action: dismiss)
+                } else {
+                    AlertButton(title: "Cancel", role: .preferred, action: dismiss)
+                        .keyboardShortcut(.defaultAction)
+                    AlertButton(title: confirmation.confirmTitle, role: .destructive) {
+                        dismiss()
+                        confirmation.confirm()
+                    }
                 }
             }
             .padding(.top, z(16))
@@ -304,7 +317,7 @@ private struct HookOutputRow: View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: z(8)) {
                 if let path = line.path, let number = line.line {
-                    Text("\((path as NSString).lastPathComponent):\(number)")
+                    Text(verbatim: "\((path as NSString).lastPathComponent):\(number)")
                         .underline()
                         .foregroundStyle(K.accentText)
                         .fixedSize()
@@ -367,20 +380,10 @@ struct HookHUD: View {
 struct Spinner: View {
     var size: CGFloat = 14
     var lineWidth: CGFloat = 2
-    @State private var turning = false
 
     var body: some View {
-        ZStack {
-            Circle().stroke(K.accentSoft, lineWidth: lineWidth)
-            Circle().trim(from: 0, to: 0.25)
-                .stroke(K.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(turning ? 360 : 0))
-        }
-        .frame(width: z(size) - lineWidth, height: z(size) - lineWidth)
-        .frame(width: z(size), height: z(size))
-        .onAppear {
-            withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { turning = true }
-        }
+        TurningRing(lineWidth: lineWidth, ring: K.accentSoft)
+            .frame(width: z(size), height: z(size))
     }
 }
 

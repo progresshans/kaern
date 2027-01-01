@@ -328,14 +328,6 @@ extension GitRepository {
         return entry
     }
 
-    /// Applies (and drops) the stash entry with commit `object`, restoring what was staged too.
-    public func popStash(object: String) async throws {
-        guard let stash = await stash(withObject: object) else {
-            throw GitError(arguments: ["stash", "pop"], status: -1, message: "The stash Kaern made isn't in the stash list anymore.")
-        }
-        try await git(["stash", "pop", "--index", "-q", stash.reference])
-    }
-
     /// `git stash store`: puts a dropped stash back into the list.
     public func storeStash(_ object: String, message: String) async throws {
         try await git(["stash", "store", "-m", message, object])
@@ -345,8 +337,40 @@ extension GitRepository {
         try await git(["branch", "--set-upstream-to=\(upstream)", branch])
     }
 
+    /// What the configuration has about a branch: what it follows, how it's pulled, a description. git forgets all of that when the
+    /// branch is deleted.
+    public func settings(ofBranch name: String) async -> [BranchSetting] {
+        guard let output = try? await git(["config", "--local", "-z", "--get-regexp", #"^branch\."#]) else { return [] }
+        let start = "branch.\(name)."
+        return output.text.split(separator: "\0").compactMap { entry in
+            // (A line without "=" has no value: it's on.)
+            let parts = entry.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts[0].hasPrefix(start) else { return nil }
+            let key = parts[0].dropFirst(start.count)
+            // (With a dot it's about another branch: "x.y" begins like "x".)
+            return key.contains(".") ? nil : BranchSetting(key: String(key), value: parts.count > 1 ? String(parts[1]) : "true")
+        }
+    }
+
+    /// Writes them down again, for a branch that was made again.
+    public func restore(_ settings: [BranchSetting], ofBranch name: String) async throws {
+        for setting in settings { try await git(["config", "--local", "--add", "branch.\(name).\(setting.key)", setting.value]) }
+    }
+
     /// Points `refs/tags/<name>` at `object` again (annotated tags keep their tag object).
     public func restoreTag(_ name: String, object: String) async throws {
         try await git(["update-ref", "refs/tags/\(name)", object, ""])
+    }
+}
+
+/// One thing the configuration has about a branch: `branch.<name>.<key>`.
+public struct BranchSetting: Sendable, Hashable {
+    /// "remote", "merge", "rebase" …
+    public var key: String
+    public var value: String
+
+    public init(key: String, value: String) {
+        self.key = key
+        self.value = value
     }
 }

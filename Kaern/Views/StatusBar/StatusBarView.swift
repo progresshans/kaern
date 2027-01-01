@@ -119,7 +119,7 @@ struct StatusBarView: View {
             }
             if status.behind > 0 { parts.append("↓\(status.behind) to pull") }
         } else if let branch = status.branch, !repository.remotes.isEmpty {
-            parts.append("\(branch) isn’t published yet")
+            parts.append(repository.followedPullRequest.map { "\(branch) follows #\($0)" } ?? "\(branch) isn’t published yet")
         }
         // ScreenBigRepo: a shallow clone says how much history it has.
         if repository.isShallow, !repository.hasMoreHistory {
@@ -326,18 +326,8 @@ private struct StatusState {
 
 /// The status bar's small spinner (`.bspin`).
 private struct StatusSpinner: View {
-    @State private var spinning = false
-
     var body: some View {
-        ZStack {
-            Circle().stroke(K.label3, lineWidth: 1.6)
-            Circle().trim(from: 0, to: 0.25).stroke(K.accent, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                .rotationEffect(.degrees(spinning ? 360 : 0))
-        }
-        .frame(width: z(9.4), height: z(9.4))
-        .onAppear {
-            withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { spinning = true }
-        }
+        TurningRing(lineWidth: 1.6).frame(width: z(11), height: z(11))
     }
 }
 

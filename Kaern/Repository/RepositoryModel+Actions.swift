@@ -111,6 +111,8 @@ struct Confirmation: Identifiable {
     var lost: [CommitSummary] = []
     var note: String?
     var confirmTitle: String
+    /// Nothing is lost by it: its button is the one Return presses.
+    var isHarmless = false
     var confirm: () -> Void
 }
 
@@ -363,9 +365,9 @@ extension RepositoryModel {
         perform(.working("Deleting \(name)…"), trigger: "Delete \(name)") { [weak self] repository in
             // The tip as git has it now: ⌘Z makes the branch again there, with any commit made on it
             // since the refs were read (git deletes a branch's reflog with it, so nothing else has them).
-            let tip = await repository.resolve("refs/heads/\(name)") ?? ref.target
+            let tip = await repository.resolve("refs/heads/\(name)") ?? ref.target, settings = await repository.settings(ofBranch: name)
             try await repository.deleteBranch(name, force: true)
-            self?.record(.deletedBranch(name: name, tip: tip, upstream: ref.upstream),
+            self?.record(.deletedBranch(name: name, tip: tip, settings: settings),
                          toast: "Deleted \(name)" + (merged ? "" : " (it wasn’t merged)") + " · ⌘Z brings it back")
         }
     }
@@ -921,6 +923,14 @@ extension RepositoryModel {
     var remoteURL: RemoteURL? {
         guard let name = defaultRemote, let info = remotes.first(where: { $0.name == name }) else { return nil }
         return RemoteURL(info.fetchURL)
+    }
+
+    /// Where a pull request from a local branch starts on the web: in the repository that has the branch, which needn't be the
+    /// default remote's. `nil`: no remote has it, or the one that has it has no page there.
+    func newPullRequestPage(from branch: String) -> URL? {
+        guard let upstream = refs.localBranch(named: branch)?.upstream, let tracked = refs.remoteBranch(named: upstream),
+              let remote = remotes.first(where: { $0.name == tracked.remoteName }) else { return nil }
+        return RemoteURL(remote.fetchURL)?.pullRequestPage(branch: tracked.branchName)
     }
 
     /// "GitHub" for the menu ("Open on GitHub").

@@ -24,6 +24,10 @@ struct Toast: Equatable, Identifiable {
     let id = UUID()
     var message: String
     var canUndo: Bool
+    /// Undo for something ⌘Z doesn't know of: a comment's draft that was thrown away.
+    var bringBack: (() -> Void)?
+
+    static func == (one: Toast, other: Toast) -> Bool { one.id == other.id }
 }
 
 /// One step ⌘Z (or ⇧⌘Z) can take: running it reverses an action and returns the step that
@@ -68,10 +72,58 @@ nonisolated extension ReversibleStep {
         }
     }
 
+    /// Puts back what was done already when the rest failed or was stopped. (In a task of its own: after a stop no git command
+    /// starts in the one it was in.)
+    static func putBack(_ work: @escaping @Sendable () async -> Void) async { await Task { await work() }.value }
+
     static func go(to position: HeadPosition, in repository: GitRepository) async throws {
+        try await switching(to: position, in: repository) { try await switchHead(to: position, in: repository) }
+    }
+
+    private static func switchHead(to position: HeadPosition, in repository: GitRepository) async throws {
         switch position {
         case .branch(let name): try await repository.switchBranch(name)
         case .detached(let id): try await repository.detach(at: id)
+        }
+    }
+
+    /// Where HEAD is now.
+    private static func position(in repository: GitRepository) async -> HeadPosition? {
+        if let branch = await repository.currentBranchName() { return .branch(branch) }
+        return await repository.resolve("HEAD").map { .detached($0) }
+    }
+
+    /// Runs a command that goes to `position`, all the way or not at all. The repository's post-checkout hook runs once git has
+    /// switched, and git ends with its status: one that fails (git-lfs isn't there, for one), or that's stopped, has no say in
+    /// where HEAD is by then. When the whole of it is given up HEAD goes back to where it was.
+    private static func switching(to position: HeadPosition, in repository: GitRepository, _ command: @Sendable () async throws -> Void) async throws {
+        let start = await self.position(in: repository)
+        do { try await command() } catch {
+            let failure = error, isGivenUp = Task.isCancelled
+            // (In a task of its own, as `putBack` has it.)
+            let isThere = await Task { (try? await requirePosition(repository, position, "")) != nil }.value
+            guard isThere else { throw failure }
+            guard isGivenUp else { return }
+            await putBack { if let start { try? await switchHead(to: start, in: repository) } }
+            throw failure
+        }
+    }
+
+    /// Makes the branch `name` and switches to it, with `make`, and does the `rest` for it (what it follows). When that fails or is
+    /// stopped it's gone again, and HEAD is where it was.
+    static func making(_ name: String, in repository: GitRepository, _ make: @Sendable () async throws -> Void, rest: @Sendable () async throws -> Void = {}) async throws {
+        let start = await position(in: repository), isThere = await repository.resolve("refs/heads/\(name)") != nil
+        do {
+            try await switching(to: .branch(name), in: repository, make)
+            try await rest()
+        } catch {
+            let failure = error
+            await putBack {
+                guard !isThere else { return }
+                if let start, await position(in: repository) != start { try? await switchHead(to: start, in: repository) }
+                try? await repository.deleteBranch(name, force: true)
+            }
+            throw failure
         }
     }
 
@@ -98,8 +150,9 @@ nonisolated extension ReversibleStep {
     static func moveBranchKeepingStash(label: String, branch: String?, from: String, to: String, stash: String) -> ReversibleStep {
         ReversibleStep(label: label) { repository in
             try await requireHead(repository, branch: branch, at: to, label)
+            let plan = try await repository.prepareStashRestoration(stash)
             try await repository.resetKeepingStaged(to: from)
-            try await repository.popStash(object: stash)
+            try await repository.popStash(plan)
             return ReversibleStep(label: label) { repository in
                 try await requireHead(repository, branch: branch, at: from, label)
                 guard let again = try await repository.stashAll(message: "Before \(label)", includeUntracked: false) else {
@@ -141,17 +194,56 @@ nonisolated extension ReversibleStep {
         }
     }
 
-    /// A branch was made at `tip` and checked out. Undo goes back and deletes it.
-    static func createdBranch(label: String, name: String, at tip: String, upstream: String?, previous: HeadPosition) -> ReversibleStep {
+    /// A branch was made at `tip` and checked out. Undo goes back and deletes it. `follows`: the pull request of a remote that
+    /// it follows, when it's not a branch of one (`upstream`).
+    static func createdBranch(label: String, name: String, at tip: String, upstream: String?, follows: (number: Int, remote: String)? = nil,
+                              previous: HeadPosition) -> ReversibleStep {
         ReversibleStep(label: label) { repository in
             try await requireHead(repository, branch: name, at: tip, label)
             try await go(to: previous, in: repository)
             try await repository.deleteBranch(name, force: true)
             return ReversibleStep(label: label) { repository in
                 try await requirePosition(repository, previous, label)
-                try await repository.createBranch(name, startPoint: tip, checkout: true)
-                if let upstream { try await repository.setUpstream(of: name, to: upstream) }
-                return createdBranch(label: label, name: name, at: tip, upstream: upstream, previous: previous)
+                try await making(name, in: repository) {
+                    try await repository.createBranch(name, startPoint: tip, checkout: true)
+                } rest: {
+                    if let upstream { try await repository.setUpstream(of: name, to: upstream) }
+                    if let follows { try await repository.follow(pullRequest: follows.number, of: follows.remote, on: name) }
+                }
+                return createdBranch(label: label, name: name, at: tip, upstream: upstream, follows: follows, previous: previous)
+            }
+        }
+    }
+
+    /// The changes went into the stash list as `stash` before what `step` takes back. Undo pops them after it, and redo puts
+    /// them aside again before. When they can't come out, since there are new changes in the same files, nothing is taken back.
+    static func afterStashing(_ step: ReversibleStep, stash: String, message: String, returningTo branch: String?) -> ReversibleStep {
+        ReversibleStep(label: step.label) { repository in
+            let plan = try await repository.prepareStashRestoration(stash)
+            func moved(_ name: String) -> UndoRefusal {
+                UndoRefusal(message: "\(name) moved since, so Kaern can’t put your changes from before back. They’re still in Stashes.")
+            }
+            // Check the destination before switching, deleting a temporary branch or running
+            // its hooks. A fast-forward on the current branch is undone by the step itself.
+            if let branch, await repository.resolve("refs/heads/" + branch) != plan.base { throw moved(branch) }
+            let redo = try await step.run(repository)
+            do {
+                guard await repository.resolve("HEAD") == plan.base else { throw moved(branch ?? "HEAD") }
+                try await repository.popStash(plan)
+            } catch {
+                let failure = error
+                await putBack { _ = try? await redo.run(repository) }
+                throw failure
+            }
+            return ReversibleStep(label: step.label) { repository in
+                guard let again = try await repository.stashAll(message: message, includeUntracked: true) else { return try await redo.run(repository) }
+                do {
+                    return afterStashing(try await redo.run(repository), stash: again, message: message, returningTo: branch)
+                } catch {
+                    let failure = error
+                    await putBack { try? await repository.popStash(object: again) }
+                    throw failure
+                }
             }
         }
     }
@@ -196,19 +288,20 @@ nonisolated extension ReversibleStep {
         return stash.id
     }
 
-    /// A branch that wasn't checked out was deleted. Undo makes it again at the same commit,
-    /// tracking what it tracked.
-    static func deletedBranch(name: String, tip: String, upstream: String?) -> ReversibleStep {
+    /// A branch that wasn't checked out was deleted. Undo makes it again at the same commit, with what the configuration had
+    /// about it (`settings`): the branch or the pull request it follows, also when that's gone from the remote.
+    static func deletedBranch(name: String, tip: String, settings: [BranchSetting]) -> ReversibleStep {
         let label = "Delete \(name)"
         return ReversibleStep(label: label) { repository in
             try await repository.createBranch(name, startPoint: tip, checkout: false)
-            if let upstream { try? await repository.setUpstream(of: name, to: upstream) }
+            try? await repository.restore(settings, ofBranch: name)
             return ReversibleStep(label: label) { repository in
                 guard await repository.resolve("refs/heads/\(name)") == tip else {
                     throw UndoRefusal(message: "\(name) moved since, so Kaern won’t delete it again.")
                 }
+                let settings = await repository.settings(ofBranch: name)
                 try await repository.deleteBranch(name, force: true)
-                return deletedBranch(name: name, tip: tip, upstream: upstream)
+                return deletedBranch(name: name, tip: tip, settings: settings)
             }
         }
     }
@@ -269,8 +362,9 @@ nonisolated extension ReversibleStep {
                     try await repository.restoreIndex(paths: paths, from: indexBefore)
                 }
             case .hard, .keep:
+                let plan: StashRestoration? = if let stash { try await repository.prepareStashRestoration(stash) } else { nil }
                 try await repository.resetKeepingStaged(to: from)
-                if let stash { try await repository.popStash(object: stash) }
+                if let plan { try await repository.popStash(plan) }
             }
             return ReversibleStep(label: label) { repository in
                 try await requireHead(repository, branch: branch, at: from, label)
@@ -487,12 +581,16 @@ extension RepositoryModel {
         redoSteps.removeAll()
     }
 
-    func showToast(_ message: String, undo: Bool = false) {
-        toast = Toast(message: message, canUndo: undo)
+    func showToast(_ message: String, undo: Bool = false, bringBack: (() -> Void)? = nil) {
+        toast = Toast(message: message, canUndo: undo, bringBack: bringBack)
         toastTask?.cancel()
         let id = toast?.id
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(undo ? 5.2 : 3.2))
+            try? await Task.sleep(for: .seconds(undo || bringBack != nil ? 5.2 : 3.2))
+            guard !Task.isCancelled else { return }
+            #if DEBUG
+            await self?.debugHold(.toast)
+            #endif
             guard !Task.isCancelled, self?.toast?.id == id else { return }
             self?.toast = nil
         }

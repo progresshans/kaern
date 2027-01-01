@@ -68,6 +68,14 @@ your hooks and your SSH keys, and needs no account.
   <img src=".github/images/commit-lines-2.webp" width="820" alt="Two changed lines picked, with Stage 2 Lines">
 </p>
 
+### Pull requests where your code is
+
+- **The list**: a GitHub repository's pull requests in the sidebar and as a list of their own, with how the checks and
+  reviews went and what waits on your review.
+- **Read and answer**: the conversation, and the changes with the comments under their lines. Comment, resolve, review.
+- **Check one out**: also one from a fork, without adding a remote. The branch you're on shows its pull request in the
+  toolbar.
+
 ### Branch, merge and rewrite with confidence
 
 - **Compare branches**: where two branches split, what each has that the other doesn't, and every file that differs.

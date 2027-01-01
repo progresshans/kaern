@@ -84,9 +84,10 @@ def _alike(a, b):
     return box is None or ((box[2] - box[0]) <= 12 and (box[3] - box[1]) <= 80)
 
 
-def _steady(take, path, unlike=(), seconds=6.0):
+def _steady(take, path, unlike=(), seconds=6.0, turning=False):
     """Runs take() (a command that writes `path`) until two pictures in a row are alike (see _alike) and
-    are none of `unlike`. It gives up after `seconds`, or four times what one picture takes when that is
+    are none of `unlike`. With something that turns for as long as it's there (`turning`: a spinner) no two are, so the
+    second one counts. It gives up after `seconds`, or four times what one picture takes when that is
     longer (with Search's find bar open the dimmed rows take seconds to draw off screen), and keeps the
     last one."""
     time.sleep(TRANSITION)
@@ -99,7 +100,7 @@ def _steady(take, path, unlike=(), seconds=6.0):
         take()
         data = _file(path, seconds=60)
         trace('picture ' + os.path.basename(path), began)
-        if last is not None and data not in unlike and _alike(data, last): return data
+        if last is not None and data not in unlike and (turning or _alike(data, last)): return data
         if last is None: end = max(end, started + 4 * (time.time() - began) + 1)
         if time.time() >= end:
             # The last two are kept next to the run, to see what moves.
@@ -124,7 +125,7 @@ def steady():
 _last = {'other': None, 'shot': None}
 
 
-def _in_each_mode(name, take, changed=False):
+def _in_each_mode(name, take, changed=False, turning=False):
     """take(path) in the launch appearance, then in each other appearance asked for, then back."""
     first = None
     for appearance in shot_modes():
@@ -132,31 +133,31 @@ def _in_each_mode(name, take, changed=False):
         if appearance == mode():
             # Not the dark picture taken just before (the switch back to light has been drawn), and
             # for `changed`, not the picture the last snap() took.
-            first = _steady(lambda: take(path), path, unlike=(_last['other'], _last['shot'] if changed else None))
+            first = _steady(lambda: take(path), path, unlike=(_last['other'], _last['shot'] if changed else None), turning=turning)
             _last['shot'] = first
         else:
             k('appearance', appearance)
             until(lambda d: d['driver']['appearance'] == appearance, label='the %s appearance' % appearance)
-            _last['other'] = _steady(lambda: take(path), path, unlike=(first,))
+            _last['other'] = _steady(lambda: take(path), path, unlike=(first,), turning=turning)
     if len(shot_modes()) > 1:
         k('appearance', mode())
         until(lambda d: d['driver']['appearance'] == mode(), label='the %s appearance again' % mode())
 
 
-def snap(name, appearance=None, composite=False, window=None, changed=False, toast=False):
+def snap(name, appearance=None, composite=False, window=None, changed=False, toast=False, turning=False):
     """shots/app-<name>-<light|dark>.png: the window; composite: with the menus, popovers and other Kaern
     windows over it; window: another window, by its title (Command Log, a Settings pane). changed: what
     the step before changed shows only in the picture (no dump field to wait on), so the picture must
     differ from the one snap() took last. toast: the toast on screen belongs in the picture (the step
     just raised it); otherwise one still up from an earlier step is put away first, as the slower checks
-    used to outlast it."""
+    used to outlast it. turning: there's a spinner in the picture."""
     if not toast and full_dump()['active'].get('toast'):
         k('toast')
         until(lambda d: not d['active'].get('toast'), label='the earlier toast put away')
     if window:
-        _in_each_mode(name, lambda path: k('snapshotWindow', path, window), changed)
+        _in_each_mode(name, lambda path: k('snapshotWindow', path, window), changed, turning)
     else:
-        _in_each_mode(name, lambda path: k('snapshotAll' if composite else 'snapshot', path), changed)
+        _in_each_mode(name, lambda path: k('snapshotAll' if composite else 'snapshot', path), changed, turning)
 
 
 def menu_snap(name, *command):

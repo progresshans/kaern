@@ -100,6 +100,8 @@ public struct GitRunner: Sendable {
     /// Who answers what ssh asks (a key's passphrase, a new host): Kaern, through ``GitAskpass``. `nil`: nobody, and
     /// ssh fails where it would ask.
     public var askpass: GitAskpass?
+    /// What you signed in with in the browser, for the servers git talks to over HTTPS. `nil`: git has only its own helpers.
+    public var signIns: GitSignIns?
     /// How long a stopped git and what it started get to end by themselves, before they are ended by force.
     /// Long enough for a busy Mac and for a hook that tidies up; short enough for a command that will never end.
     var stopGrace: Duration = .seconds(10)
@@ -167,12 +169,14 @@ public struct GitRunner: Sendable {
         removedEnvironment: [String] = [],
         searchPath: GitSearchPath? = nil,
         askpass: GitAskpass? = nil,
+        signIns: GitSignIns? = nil,
         onCommand: (@Sendable (GitCommandEvent) -> Void)? = nil
     ) {
         _ = GitRunner.ignoreSIGPIPE
         self.executableURL = executableURL
         self.searchPath = searchPath
         self.askpass = askpass
+        self.signIns = signIns
         self.onCommand = onCommand
 
         var env = ProcessInfo.processInfo.environment
@@ -233,6 +237,10 @@ public struct GitRunner: Sendable {
         }
         if let askpass {
             environment.merge(askpass.environment(trigger: GitCommandTrigger.current, directory: directory)) { _, new in new }
+        }
+        // (`git credential` is Kaern itself asking your own helpers.)
+        if let signIns, subcommand != "credential" {
+            environment.merge(signIns.environment(after: environment)) { _, new in new }
         }
         let start = ContinuousClock.now
         let lfsArguments = hasLFS || subcommand == "add" ? [] : GitRunner.lfsFiltersOff

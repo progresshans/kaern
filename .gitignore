@@ -10,6 +10,8 @@ xcuserdata/
 # Releases (script/release.sh) and their local settings
 /release/
 .env
+# The OAuth App of Sign In with Browser: its ID and secret (Packaging/README.md)
+/Packaging/GitHubApp.xcconfig
 
 # The flow checks (checks/)
 __pycache__/

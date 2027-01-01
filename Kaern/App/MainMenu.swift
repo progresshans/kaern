@@ -175,7 +175,8 @@ enum MainMenu {
     private static func editMenu() -> NSMenu {
         let menu = NSMenu(title: "Edit")
         // ⌘Z undoes typing while a text field has focus, and the last git action otherwise
-        // ("Undo Checkout develop").
+        // ("Undo Checkout develop"), also while a text that's only to be read is selected.
+        var textView: NSTextView? { self.textView.flatMap { $0.isEditable ? $0 : nil } }
         menu.addItem(MenuAction.item("Undo", key: "z", enabled: {
             if let text = textView { return text.undoManager?.canUndo == true }
             return repository?.canUndo == true
@@ -233,14 +234,19 @@ enum MainMenu {
             window?.toggleSidebar()
         })
         menu.addItem(MenuAction.item("Show Details", key: "i", modifiers: [.option, .command],
-                                    enabled: { window?.activeTab != nil },
+                                    enabled: { window?.activeTab != nil && repository?.screen != .pullRequests },
                                     checked: { window?.showsDetails == true && window?.isFocused == false }) {
             window?.toggleDetails()
         })
         menu.addItem(.separator())
         menu.addItem(MenuAction.item("Graph", enabled: { repository?.isReady == true },
-                                    checked: { repository?.isReady == true && repository?.review == nil }) {
+                                    checked: { repository?.isReady == true && repository?.review == nil && repository?.screen != .pullRequests }) {
             repository?.review = nil
+            repository?.leavePullRequests()
+        })
+        menu.addItem(MenuAction.item("Pull Requests", enabled: { repository?.isReady == true && repository?.pullRequests.source != nil },
+                                    checked: { repository?.screen == .pullRequests }) {
+            repository?.pullRequests.showList()
         })
         menu.addItem(MenuAction.item("Review", key: "r", modifiers: [.option, .command],
                                     enabled: { repository?.isReady == true && (repository?.canReview == true || repository?.review != nil) },
@@ -311,7 +317,7 @@ enum MainMenu {
             repository?.from("Repository menu") { repository?.fetchAllLFS() }
         })
         menu.addItem(MenuAction.item("Pull", key: arrow(NSDownArrowFunctionKey), modifiers: [.option, .command],
-                                    enabled: { isIdle && repository?.status.upstream != nil }) {
+                                    enabled: { isIdle && repository?.canPull == true }) {
             repository?.from("Repository menu") { repository?.pull(repository?.pullChoice.strategy ?? .merge) }
         })
         menu.addItem(MenuAction.item("Push", key: arrow(NSUpArrowFunctionKey), modifiers: [.option, .command],
@@ -412,9 +418,8 @@ enum MainMenu {
 
     /// The current branch's pull request page on its host.
     private static var pullRequestPage: URL? {
-        guard let repository, let upstream = repository.status.upstream,
-              let tracked = repository.refs.remoteBranch(named: upstream) else { return nil }
-        return repository.remoteURL?.pullRequestPage(branch: tracked.branchName)
+        guard let repository, let branch = repository.currentBranch else { return nil }
+        return repository.newPullRequestPage(from: branch)
     }
 
     /// The commits the Commit menu acts on: the picked ones, or the selected one.

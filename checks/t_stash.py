@@ -61,5 +61,22 @@ d = settle(lambda d: d['active']['branch'] == 'notes/from-stash' and d['active']
 assert os.path.exists(os.path.join(PL, 'NOTES.md'))
 k('undo')
 settle(lambda d: d['active']['branch'] != 'notes/from-stash' and d['active']['stashes'] == ['On develop: release notes'], label='undone again')
+# Stash Changes with something staged, then something else that's staged and nowhere else (its file is as it was
+# committed). git would unstage that before it finds that it can't take the stash out: ⌘Z doesn't begin it.
+one, other = [n for n in git('ls-files').split('\n') if n.endswith('.swift')][:2]
+def add(name, line):
+    text = open(os.path.join(PL, name)).read()
+    open(os.path.join(PL, name), 'a').write(line + '\n'); git('add', name)
+    return text
+add(one, '// staged')
+settle(lambda d: d['active']['staged'], label='a staged change')
+k('stash')
+settle(lambda d: len(d['active']['stashes']) == 2 and not d['active']['staged'], label='stashed')
+text = add(other, '// only staged'); open(os.path.join(PL, other), 'w').write(text)
+settle(lambda d: d['active']['staged'], label='something else staged')
+k('undo')
+d = settle(lambda d: d['active']['alert'], label='why it stays in Stashes'); print('undo with something staged:', d['active']['alert'])
+assert git('show', ':' + other).endswith('// only staged') and len(d['active']['stashes']) == 2, d['active']['stashes']
+k('dismiss'); git('reset', '-q', '--hard')
 quit_app()
 print('STASH OK')

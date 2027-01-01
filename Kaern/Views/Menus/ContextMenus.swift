@@ -18,6 +18,11 @@ enum ContextTarget: Hashable {
     case blame(String)
     /// A working tree in the sidebar's Worktrees (its folder).
     case worktree(String)
+    /// A pull request by its number.
+    case pullRequest(Int)
+    /// A file of the pull request that's open, and a folder of its file list.
+    case pullRequestFile(path: String, number: Int)
+    case pullRequestFolder(path: String, number: Int)
 }
 
 /// Where the rows that have context menus are, in one window. Rows report their frames with
@@ -32,7 +37,7 @@ final class ContextMenuTracker {
         let target: ContextTarget
     }
 
-    @ObservationIgnored private var frames: [UUID: (target: ContextTarget, frame: CGRect, clip: UUID?)] = [:]
+    @ObservationIgnored private var frames: [UUID: (target: ContextTarget, frame: CGRect, clips: [UUID])] = [:]
     /// The visible frames of scroll views: a row scrolled out of sight (under a header) doesn't count.
     @ObservationIgnored private var clips: [UUID: CGRect] = [:]
     /// The view whose menu is open: it draws the focus ring.
@@ -42,8 +47,8 @@ final class ContextMenuTracker {
     /// What the last right-click opened a menu for (the debug driver checks it).
     @ObservationIgnored var lastTarget: ContextTarget?
 
-    func setFrame(_ frame: CGRect?, for target: ContextTarget, view: UUID, clip: UUID?) {
-        frames[view] = frame.map { (target, $0, clip) }
+    func setFrame(_ frame: CGRect?, for target: ContextTarget, view: UUID, clips: [UUID]) {
+        frames[view] = frame.map { (target, $0, clips) }
     }
 
     func setClip(_ frame: CGRect?, id: UUID) {
@@ -54,8 +59,8 @@ final class ContextMenuTracker {
     func hit(at point: CGPoint) -> Hit? {
         frames.filter { entry in
             guard entry.value.frame.contains(point) else { return false }
-            guard let clip = entry.value.clip else { return true }
-            return clips[clip]?.contains(point) ?? false
+            // In a short window a section may scroll inside a scrolling column.
+            return entry.value.clips.allSatisfy { clips[$0]?.contains(point) == true }
         }
             .min { $0.value.frame.width * $0.value.frame.height < $1.value.frame.width * $1.value.frame.height }
             .map { Hit(view: $0.key, target: $0.value.target) }
@@ -94,15 +99,8 @@ extension View {
     }
 }
 
-private struct ContextClipKey: EnvironmentKey {
-    static let defaultValue: UUID? = nil
-}
-
-extension EnvironmentValues {
-    var contextClip: UUID? {
-        get { self[ContextClipKey.self] }
-        set { self[ContextClipKey.self] = newValue }
-    }
+private extension EnvironmentValues {
+    @Entry var contextClips: [UUID] = []
 }
 
 private struct ContextClipModifier: ViewModifier {
@@ -112,7 +110,7 @@ private struct ContextClipModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.contextClip, id)
+            .transformEnvironment(\.contextClips) { $0.append(id) }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 place.frame = frame
                 tracker?.setClip(frame, id: id)
@@ -136,7 +134,7 @@ private struct ContextTargetModifier: ViewModifier {
     @State private var id = UUID()
     @State private var place = FramePlace()
     @Environment(ContextMenuTracker.self) private var tracker: ContextMenuTracker?
-    @Environment(\.contextClip) private var clip
+    @Environment(\.contextClips) private var clips
 
     func body(content: Content) -> some View {
         content
@@ -151,16 +149,17 @@ private struct ContextTargetModifier: ViewModifier {
             // `.global` is the window's content view, which fills the window (top-left origin).
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 place.frame = frame
-                tracker?.setFrame(frame, for: target, view: id, clip: clip)
+                tracker?.setFrame(frame, for: target, view: id, clips: clips)
             }
-            // The same view, in the same place, for something else (the next commit's file of the
-            // same name): the menu is for what it shows now.
-            .onChange(of: target) {
-                if let frame = place.frame { tracker?.setFrame(frame, for: target, view: id, clip: clip) }
-            }
-            // Its tab shows again: it's where it was, and its frame went when the tab left.
-            .onAppear { if let frame = place.frame { tracker?.setFrame(frame, for: target, view: id, clip: clip) } }
-            .onDisappear { tracker?.setFrame(nil, for: target, view: id, clip: clip) }
+            // The row can keep its frame when its target or enclosing scroll views change.
+            .onChange(of: target) { register() }
+            .onChange(of: clips) { register() }
+            .onAppear { register() }
+            .onDisappear { tracker?.setFrame(nil, for: target, view: id, clips: clips) }
+    }
+
+    private func register() {
+        if let frame = place.frame { tracker?.setFrame(frame, for: target, view: id, clips: clips) }
     }
 }
 
@@ -184,6 +183,9 @@ enum ContextMenus {
         case .commitFile(let path, let commit): menu = commitFileMenu(path, commit: commit, repository)
         case .blame(let id): menu = blameMenu(id, repository)
         case .worktree(let path): menu = worktreeMenu(path, repository)
+        case .pullRequest(let number): menu = pullRequestMenu(number, repository)
+        case .pullRequestFile(let path, let number): menu = pullRequestFileMenu(path, number, repository)
+        case .pullRequestFolder(let path, let number): menu = pullRequestFolderMenu(path, number, repository)
         }
         return menu.map(fitHeader)
     }
@@ -298,7 +300,8 @@ enum ContextMenus {
             r.from(source) { r.rebase(onto: name) }
         })
         let canSync = isCurrent ? r.status.upstream != nil : tracked != nil
-        menu.addItem(item("Pull", hint: elsewhere ?? (canSync ? nil : "No upstream"), enabled: idle && canSync && tree == nil) {
+        let canPull = isCurrent ? r.canPull : canSync
+        menu.addItem(item("Pull", hint: elsewhere ?? (canPull ? nil : "No upstream"), enabled: idle && canPull && tree == nil) {
             r.from(source) { r.pull(branch: name) }
         })
         menu.addItem(item("Push", hint: canSync || isCurrent ? nil : "No upstream", enabled: idle && (canSync || isCurrent) && !r.remotes.isEmpty) {
@@ -321,13 +324,149 @@ enum ContextMenus {
         }
         menu.addItem(.separator())
         menu.addItem(item("Compare with “\(cur)”", enabled: !isCurrent) { r.compare(branch: name) })
-        let page = tracked.flatMap { tracked in r.remoteURL?.pullRequestPage(branch: tracked.branchName) }
-        menu.addItem(item("Create Pull Request…", hint: tracked == nil ? "Publish it first" : page == nil ? "No web remote" : nil,
-                          enabled: page != nil) {
-            if let page { NSWorkspace.shared.open(page) }
-        })
+        if let pull = r.pullRequests.byBranch[name] {
+            menu.addItem(item("Show Pull Request #\(pull.number)", hint: pull.line) { r.pullRequests.open(pull) })
+            menu.addItem(item("Open Pull Request on GitHub") { r.pullRequests.openPage(pull.page) })
+        } else {
+            let page = r.newPullRequestPage(from: name)
+            menu.addItem(item("Create Pull Request…", hint: tracked == nil ? "Publish it first" : page == nil ? "No web remote" : nil,
+                              enabled: page != nil) {
+                if let page { NSWorkspace.shared.open(page) }
+            })
+        }
         menu.addItem(item("Copy Branch Name") { r.copy(name, toast: "Copied \(name)") })
         return menu
+    }
+
+    // MARK: Pull request
+
+    static func pullRequestMenu(_ number: Int, _ r: RepositoryModel) -> NSMenu? {
+        let pulls = r.pullRequests
+        guard let pull = pulls.pullRequest(number) else { return nil }
+        let menu = NSMenu(title: pull.title)
+        menu.autoenablesItems = false
+        menu.addItem(header(pull.title, "#\(number) · \(pull.authorTitle) · \(pull.headLabel) → \(pull.baseBranch)"))
+        menu.addItem(item("Show Pull Request", enabled: pulls.shownPage?.number != number) { pulls.open(pull) })
+        menu.addItem(item("Open on GitHub") { pulls.openPage(pull.page) })
+        menu.addItem(.separator())
+        if pull.isOpen {
+            let branch = pulls.localBranch(of: pull), isCurrent = branch != nil && branch == r.currentBranch
+            menu.addItem(item(branch == nil ? "Check Out…" : "Switch to Its Branch…", hint: isCurrent ? "Current branch" : nil,
+                              enabled: !isCurrent && r.activity == nil && !r.isMidOperation && pulls.remote != nil) {
+                pulls.open(pull)
+                // (Its popover is on the page, which comes first.)
+                DispatchQueue.main.async { pulls.shownPage?.isCheckingOut = true }
+            })
+        }
+        menu.addItem(item("Show in Graph") { r.showInGraph(pull, mergeCommit: nil) })
+        menu.addItem(.separator())
+        menu.addItem(item("Copy Link") { r.copy(pull.page.absoluteString, toast: "Copied the link to #\(number)") })
+        menu.addItem(item("Copy Branch Name") { r.copy(pull.headBranch, toast: "Copied \(pull.headBranch)") })
+        return menu
+    }
+
+    /// A file of the pull request that's open: a commit's file menu, at the pull request's last commit.
+    static func pullRequestFileMenu(_ path: String, _ number: Int, _ r: RepositoryModel) -> NSMenu? {
+        guard let page = r.pullRequests.shownPage, page.number == number, let head = page.changes?.head ?? page.commit ?? page.pull?.headCommit else { return nil }
+        let menu = NSMenu(title: path)
+        menu.autoenablesItems = false
+        let name = (path as NSString).lastPathComponent
+        let directory = (path as NSString).deletingLastPathComponent
+        // Its commits are here once its changes were loaded.
+        let isHere = page.changes != nil
+        menu.addItem(header(name, (directory.isEmpty ? "" : directory + "/ · ") + "in #\(number)"))
+        if page.canMarkViewed, let isViewed = page.files.first(where: { $0.path == path })?.isViewed {
+            menu.addItem(item(isViewed ? "Mark as Not Viewed" : "Mark as Viewed", enabled: page.canSend) { page.setViewed(!isViewed, [path]) })
+        }
+        if page.canCommentOnLines {
+            menu.addItem(item("Comment on File") {
+                page.show(file: path)
+                page.write(on: path, line: nil)
+            })
+        }
+        if menu.items.count > 1 { menu.addItem(.separator()) }
+        let hint = isHere ? nil : "Show the changes first"
+        menu.addItem(item("Show File History", hint: hint, enabled: isHere) { r.showFileHistory(path, at: head) })
+        if isHere {
+            let opening = page.changes?.files.first { $0.path == path }?.opening ?? r.commitFileOpening(path, commit: head)
+            let version = opening.version ?? (head, path)
+            menu.addItem(item("Blame at \(String(version.commit.prefix(7)))") { r.showBlame(version.path, at: version.commit) })
+            menu.addItem(.separator())
+            openItems(opening, r).forEach(menu.addItem)
+        } else {
+            menu.addItem(item("Blame at \(String(head.prefix(7)))", hint: hint, enabled: false) {})
+            menu.addItem(.separator())
+        }
+        let file = r.existingFile(path)
+        menu.addItem(item("Show in Finder", enabled: file != nil) { if let file { OpenIn.reveal(file) } })
+        menu.addItem(item("Copy Path") { r.copy(path, toast: "Copied \(path)") })
+        return menu
+    }
+
+    static func pullRequestFolderMenu(_ path: String, _ number: Int, _ r: RepositoryModel) -> NSMenu? {
+        guard let page = r.pullRequests.shownPage, page.number == number else { return nil }
+        let menu = NSMenu(title: path)
+        menu.autoenablesItems = false
+        let name = path.isEmpty ? "\(r.name) (root)" : String(path.dropLast())
+        let files = page.files.filter { $0.folder == path }, viewed = files.count(where: \.isViewed)
+        menu.addItem(header(name, Formatters.count(files.count, "file", "files") + (viewed > 0 ? " · \(viewed) viewed" : "")))
+        if page.canMarkViewed, !files.isEmpty {
+            let isDone = viewed == files.count
+            menu.addItem(item("Mark \(Formatters.count(files.count, "File", "Files")) as \(isDone ? "Not Viewed" : "Viewed")", enabled: page.canSend) {
+                page.setViewed(!isDone, files.map(\.path))
+            })
+            menu.addItem(.separator())
+        }
+        menu.addItem(item("Copy Path", enabled: !path.isEmpty) { r.copy(name, toast: "Copied \(name)") })
+        return menu
+    }
+
+    /// ⋯ on a comment: the reactions in a row, then what can be done with it.
+    static func commentMenu(_ comment: HostingComment, _ place: HostingCommentPlace, _ thread: ReviewThread?, _ page: OpenPullRequest) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if page.details?.canReact == true, !comment.isPending {
+            let palette = NSMenu()
+            palette.presentationStyle = .palette
+            palette.autoenablesItems = false
+            for kind in HostingReaction.Kind.allCases {
+                let choice = item(kind.name, enabled: page.canSend) { page.react(kind, to: comment) }
+                choice.image = picture(of: kind.emoji)
+                choice.state = comment.reactions.first { $0.kind == kind }?.isYours == true ? .on : .off
+                palette.addItem(choice)
+            }
+            // (A palette shows in its item's place, without the title.)
+            let row = NSMenuItem(title: "React", action: nil, keyEquivalent: "")
+            row.submenu = palette
+            menu.addItem(row)
+            menu.addItem(.separator())
+        }
+        if !comment.isPending, !comment.isEmpty, page.canComment, thread?.canReply != false {
+            menu.addItem(item("Quote Reply") { page.quote(comment, in: thread) })
+        }
+        if let address = comment.page {
+            menu.addItem(item("Copy Link") {
+                page.pulls?.repository?.copy(address.absoluteString, toast: "Copied the link to the \(place == .description ? "description" : "comment")")
+            })
+        }
+        let canDelete = comment.canDelete && (place == .conversation || place == .thread)
+        if comment.canEdit || canDelete { menu.addItem(.separator()) }
+        if comment.canEdit { menu.addItem(item("Edit") { page.edit(comment) }) }
+        if canDelete { menu.addItem(item("Delete…", enabled: page.canSend) { page.askToDelete(comment, place) }) }
+        return menu
+    }
+
+    /// An emoji as a menu's picture, in its own colors.
+    private static func picture(of emoji: String) -> NSImage {
+        let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 16)])
+        let size = text.size()
+        let image = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { frame in
+            text.draw(at: NSPoint(x: (frame.width - size.width) / 2, y: (frame.height - size.height) / 2))
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = emoji
+        return image
     }
 
     // MARK: Worktree

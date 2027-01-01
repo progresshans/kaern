@@ -91,18 +91,7 @@ extension RepositoryModel {
     private func makeReviewFiles() -> [ReviewFile]? {
         if let compare = review?.compare {
             guard let loaded = compareDiffs, loaded.key == compareKey(compare) else { return nil }
-            return loaded.diffs.map { diff in
-                let letter = diff.isNewFile ? "A" : diff.isDeletedFile ? "D" : diff.oldPath != nil ? "R" : "M"
-                var file = ReviewFile(path: diff.path, letter: letter, additions: diff.additions, deletions: diff.deletions)
-                file.hunks = diff.hunks.map { ReviewHunk(id: "c\($0.id)", hunk: $0, stage: .committed, path: diff.path) }
-                if diff.isBinary { file.note = "Binary file" } else if diff.hunks.isEmpty { file.note = "No line changes (mode or type only)" }
-                file.sides = FileSides(old: diff.isNewFile ? nil : .revision(compare.base),
-                                       new: diff.isDeletedFile ? nil : compare.target.map { .revision($0) } ?? .workTree,
-                                       oldPath: diff.oldPath)
-                file.special = SpecialFile.detect(path: diff.path, diff: diff)
-                file.isLFS = diff.lfsChange != nil
-                return file
-            }
+            return loaded.diffs.map { ReviewFile(committed: $0, from: compare.base, to: compare.target) }
         }
         switch selection {
         case .workingCopy:
@@ -191,22 +180,21 @@ typealias WordMarks = [Range<Int>]
 /// One line of a rendered diff (flattened, so a long file scrolls lazily).
 enum DiffRowItem: Identifiable {
     case header(ReviewHunk)
-    case unified(String, DiffLine, ReviewHunk, marks: WordMarks?, syntax: HunkSyntax?)
-    case split(String, left: DiffLine?, right: DiffLine?, hunk: ReviewHunk, leftMarks: WordMarks?, rightMarks: WordMarks?,
-               syntax: HunkSyntax?)
+    case unified(String, DiffLine, ReviewHunk, words: ChangedWords?, syntax: HunkSyntax?)
+    case split(String, left: DiffLine?, right: DiffLine?, hunk: ReviewHunk, words: ChangedWords?, syntax: HunkSyntax?)
     case note(String, String)
     case more(String, hidden: Int)
 
     var id: String {
         switch self {
         case .header(let hunk): "h:" + hunk.id
-        case .unified(let id, _, _, _, _), .split(let id, _, _, _, _, _, _), .note(let id, _), .more(let id, _): id
+        case .unified(let id, _, _, _, _), .split(let id, _, _, _, _, _), .note(let id, _), .more(let id, _): id
         }
     }
 
     /// Rows of one file: at most `limit` rows of lines, and a "Show More" row for the rest.
-    /// `words`: mark the changed words of edited lines. `syntax`: color the code by its language (each row carries
-    /// where to ask for its colors, `HunkSyntax`: they're worked out when the row is drawn).
+    /// `words`: mark the changed words of edited lines. `syntax`: color the code by its language. (Each row carries where to
+    /// ask for its own, `ChangedWords` and `HunkSyntax`: they're worked out when the row is drawn.)
     static func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool = false, syntax: Bool = false) -> [DiffRowItem] {
         if let note = file.note { return [.note(file.path + ":note", note)] }
         var rows: [DiffRowItem] = []
@@ -218,13 +206,13 @@ enum DiffRowItem: Identifiable {
             guard budget > 0 else { break }
             rows.append(.header(hunk))
             let prefix = hunk.id + ":"
-            let marks = words ? InlineDiff.highlights(for: hunk.hunk.lines.map { ($0.id, $0.kind, $0.text) }) : [:]
+            let changed = words ? ChangedWords(hunk.hunk.lines) : nil
             let code = language.map { HunkSyntax(hunk.hunk.lines, in: $0) }
             switch layout {
             case .unified:
                 for line in hunk.hunk.lines {
                     guard budget > 0 else { break hunks }
-                    rows.append(.unified(prefix + "\(line.id)", line, hunk, marks: marks[line.id], syntax: code))
+                    rows.append(.unified(prefix + "\(line.id)", line, hunk, words: changed, syntax: code))
                     budget -= 1
                     consumed += 1
                 }
@@ -237,9 +225,7 @@ enum DiffRowItem: Identifiable {
                     for row in 0..<max(deletions.count, additions.count) where budget > 0 {
                         let left = row < deletions.count ? deletions[row] : nil
                         let right = row < additions.count ? additions[row] : nil
-                        rows.append(.split(prefix + "p\(index)", left: left, right: right, hunk: hunk,
-                                           leftMarks: left.flatMap { marks[$0.id] }, rightMarks: right.flatMap { marks[$0.id] },
-                                           syntax: code))
+                        rows.append(.split(prefix + "p\(index)", left: left, right: right, hunk: hunk, words: changed, syntax: code))
                         index += 1
                         budget -= 1
                         consumed += (left == nil ? 0 : 1) + (right == nil ? 0 : 1)
@@ -254,8 +240,7 @@ enum DiffRowItem: Identifiable {
                     case .context:
                         flush()
                         guard budget > 0 else { break hunks }
-                        rows.append(.split(prefix + "p\(index)", left: line, right: line, hunk: hunk, leftMarks: nil, rightMarks: nil,
-                                           syntax: code))
+                        rows.append(.split(prefix + "p\(index)", left: line, right: line, hunk: hunk, words: nil, syntax: code))
                         index += 1
                         budget -= 1
                         consumed += 1
@@ -327,16 +312,19 @@ final class HunkSyntax {
 }
 
 /// The rows of the files a diff view shows, kept while the file, the layout and the limits stay the same: the diff
-/// of a file is cut into rows (its edited lines compared word by word) once, not on every pass of the view, and the
-/// colors a row has asked for (`HunkSyntax`) stay with it.
+/// of a file is cut into rows once, not on every pass of the view, and the changed words and the colors a row has asked
+/// for (`ChangedWords`, `HunkSyntax`) stay with it.
 final class DiffRowCache {
     private var entries: [String: (file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool, rows: [DiffRowItem])] = [:]
     /// How many files' rows it keeps: all of them are dropped when one more comes.
-    private let capacity: Int
+    private var capacity: Int
 
     init(capacity: Int = 400) {
         self.capacity = capacity
     }
+
+    /// The view shows this many files at once: all of them stay.
+    func makeRoom(for files: Int) { capacity = max(capacity, files + 50) }
 
     func rows(for file: ReviewFile, layout: DiffLayout, limit: Int, words: Bool, syntax: Bool) -> [DiffRowItem] {
         if let entry = entries[file.path], entry.layout == layout, entry.limit == limit, entry.words == words, entry.syntax == syntax,
@@ -388,6 +376,9 @@ struct LinePicking {
 
 /// Draws one diff row; hunk headers get Stage Hunk / Unstage Hunk on the working copy. With
 /// `picking`, changed lines can be picked one by one (click, ⇧, ⌘).
+///
+/// In a stack, so that it's one view whatever the row is. A lazy list that can't tell how many views a row has makes the row
+/// to find out, and on the way to a file further down it made every row before it: with hundreds of files that took seconds.
 struct DiffRowView: View {
     let item: DiffRowItem
     let repository: RepositoryModel
@@ -395,13 +386,29 @@ struct DiffRowView: View {
     var onShowMore: () -> Void = {}
 
     var body: some View {
+        VStack(spacing: 0) {
+            DiffRowContent(item: item, repository: repository, picking: picking, onShowMore: onShowMore)
+        }
+    }
+}
+
+/// `DiffRowView` without the stack, for a row that has one already.
+struct DiffRowContent: View {
+    let item: DiffRowItem
+    let repository: RepositoryModel
+    var picking: LinePicking?
+    var commenting: LineCommenting?
+    var onShowMore: () -> Void = {}
+
+    var body: some View {
         switch item {
         case .header(let hunk):
             HunkHeaderRow(hunk: hunk, repository: repository)
-        case .unified(_, let line, let hunk, let marks, let syntax):
-            UnifiedLineRow(line: line, hunk: hunk, picking: picking, marks: marks, syntax: syntax?.spans(of: line))
-        case .split(_, let left, let right, let hunk, let leftMarks, let rightMarks, let syntax):
-            SplitLineRow(left: left, right: right, hunk: hunk, picking: picking, leftMarks: leftMarks, rightMarks: rightMarks,
+        case .unified(_, let line, let hunk, let words, let syntax):
+            UnifiedLineRow(line: line, hunk: hunk, picking: picking, commenting: commenting, marks: words?.ranges(of: line), syntax: syntax?.spans(of: line))
+        case .split(_, let left, let right, let hunk, let words, let syntax):
+            SplitLineRow(left: left, right: right, hunk: hunk, picking: picking, commenting: commenting,
+                         leftMarks: left.flatMap { words?.ranges(of: $0) }, rightMarks: right.flatMap { words?.ranges(of: $0) },
                          leftSyntax: left.flatMap { syntax?.spans(of: $0) }, rightSyntax: right.flatMap { syntax?.spans(of: $0) })
         case .note(_, let text):
             Text(text)
@@ -514,17 +521,22 @@ private struct UnifiedLineRow: View {
     let line: DiffLine
     let hunk: ReviewHunk
     let picking: LinePicking?
+    var commenting: LineCommenting?
     var marks: WordMarks?
     var syntax: [SyntaxSpan]?
     @Environment(\.diffStyle) private var style
 
     var body: some View {
         let pick = picking?.pick(for: line, in: hunk)
-        let picked = picking?.isPicked(pick) ?? false
+        let picked = picking?.isPicked(pick) ?? commenting?.lights.left ?? false
         let metrics = DiffRowMetrics(split: false, marksColumn: picking != nil)
         DiffRowLayout(metrics: metrics) {
             DiffLineText(text: line.kind == .noNewline ? "No newline at end of file" : line.text, kind: line.kind,
                          marks: marks, syntax: line.kind == .noNewline ? nil : syntax, color: line.kind == .noNewline ? K.label2 : K.code)
+            if let commenting, line.kind != .noNewline, let number = line.kind == .deletion ? line.oldNumber : line.newNumber {
+                CommentArea(side: line.kind == .deletion ? .old : .new, line: number, plusX: z(82), commenting: commenting)
+                    .layoutValue(key: DiffRowPartKey.self, value: .area(0))
+            }
         }
         .font(style.font)
         .lineSpacing(style.lineSpacing)
@@ -622,6 +634,7 @@ private struct SplitLineRow: View {
     let right: DiffLine?
     let hunk: ReviewHunk
     let picking: LinePicking?
+    var commenting: LineCommenting?
     var leftMarks: WordMarks?
     var rightMarks: WordMarks?
     var leftSyntax: [SyntaxSpan]?
@@ -649,16 +662,23 @@ private struct SplitLineRow: View {
             if let rightPick, let picking {
                 PickArea(pick: rightPick, picking: picking).layoutValue(key: DiffRowPartKey.self, value: .area(1))
             }
+            // An unchanged line is the same on both sides: a comment on it goes to the new one.
+            if let commenting, leftChanged, let number = left?.oldNumber {
+                CommentArea(side: .old, line: number, plusX: z(34), commenting: commenting).layoutValue(key: DiffRowPartKey.self, value: .area(0))
+            }
+            if let commenting, let number = right?.newNumber {
+                CommentArea(side: .new, line: number, plusX: z(34), commenting: commenting).layoutValue(key: DiffRowPartKey.self, value: .area(1))
+            }
         }
         .font(style.font)
         .lineSpacing(style.lineSpacing)
         .background {
             DiffRowDrawing(metrics: metrics, font: style.font,
                            left: left.map { DiffRowDrawing.Side(kind: leftChanged ? $0.kind : .context, old: $0.oldNumber, new: nil,
-                                                                picked: picking?.isPicked(leftPick) ?? false,
+                                                                picked: picking?.isPicked(leftPick) ?? commenting?.lights.left ?? false,
                                                                 staged: leftChanged && hunk.stage == .staged) },
                            right: right.map { DiffRowDrawing.Side(kind: rightChanged ? $0.kind : .context, old: $0.newNumber, new: nil,
-                                                                  picked: picking?.isPicked(rightPick) ?? false,
+                                                                  picked: picking?.isPicked(rightPick) ?? commenting?.lights.right ?? false,
                                                                   staged: rightChanged && hunk.stage == .staged) })
                 .equatable()
         }
@@ -771,6 +791,50 @@ private struct PickArea: View {
             .onTapGesture { picking.pick(pick) }
             .pointerStyle(.link)
     }
+}
+
+/// Commenting on lines (a pull request's changes): a "+" on the line under the pointer.
+struct LineCommenting {
+    /// This row is one of those a comment is being written about. (A unified row has only a left side.)
+    var lights: (left: Bool, right: Bool)
+    /// The "+" of this side shows without a pointer (the debug driver's: test windows get none).
+    var shownPlus: (side: ReviewThread.Side, line: Int)?
+    /// A click on the "+" of a line, or a ⇧-click.
+    let begin: (ReviewThread.Side, Int, Bool) -> Void
+}
+
+/// `.lplus`: a side of a line row that shows a "+" while the pointer is over it.
+private struct CommentArea: View {
+    let side: ReviewThread.Side
+    let line: Int
+    let plusX: CGFloat
+    let commenting: LineCommenting
+    @State private var isUnderPointer = false
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onHover { isUnderPointer = $0 }
+            .overlay(alignment: .topLeading) {
+                if isUnderPointer || commenting.shownPlus.map({ $0 == (side, line) }) == true {
+                    Icon(Icons.plus, size: 12)
+                        .foregroundStyle(.white)
+                        .frame(width: z(20), height: z(20))
+                        .background(RoundedRectangle(cornerRadius: z(5), style: .continuous).fill(K.accent).shadow(color: .black.opacity(0.2), radius: 1.5, y: 1))
+                        .plainPress(size: CGSize(width: z(20), height: z(20))) { commenting.begin(side, line, KaernWindow.clickModifiers.contains(.shift)) }
+                        .help("Comment on " + title + "\n⇧-click for several lines")
+                        .debugFrame("plus")
+                        .offset(x: plusX)
+                        .transition(.opacity)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Comment on " + title)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { commenting.begin(side, line, false) }
+    }
+
+    private var title: String { (side == .old ? "old line " : "line ") + "\(line)" }
 }
 
 /// What a line row shows besides its text, in one drawing: the fill of each side, its gutter with the line number,

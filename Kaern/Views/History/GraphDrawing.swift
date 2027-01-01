@@ -157,10 +157,12 @@ struct RefLabelItem: Identifiable, Equatable {
     let names: [String]
     /// The other worktree that has this branch checked out (ScreenMarks › 워크트리).
     var worktree: String?
+    /// The branch's pull request.
+    var pull: PullRequest?
 
     /// HEAD's branch first, then local branches, remote branches and tags. `worktrees`: branch →
-    /// the other worktree that has it checked out.
-    static func labels(for refs: [Ref], headBranch: String?, worktrees: [String: String] = [:]) -> [RefLabelItem] {
+    /// the other worktree that has it checked out. `pulls`: the pull request of a local or a remote branch by its name.
+    static func labels(for refs: [Ref], headBranch: String?, worktrees: [String: String] = [:], pulls: (Ref) -> PullRequest? = { _ in nil }) -> [RefLabelItem] {
         var result: [RefLabelItem] = []
         var mergedRemotes = Set<String>()
         let locals = refs.filter { $0.kind == .localBranch }
@@ -171,12 +173,12 @@ struct RefLabelItem: Identifiable, Equatable {
             result.append(RefLabelItem(
                 id: local.fullName, title: local.name, kind: .branch,
                 isHead: local.name == headBranch, hasLocal: true, hasRemote: !twins.isEmpty,
-                names: [local.name] + twins.map(\.name), worktree: worktrees[local.name]
+                names: [local.name] + twins.map(\.name), worktree: worktrees[local.name], pull: pulls(local)
             ))
         }
         for remote in remotes where !mergedRemotes.contains(remote.fullName) {
             result.append(RefLabelItem(id: remote.fullName, title: remote.name, kind: .remote, isHead: false,
-                                       hasLocal: false, hasRemote: true, names: [remote.name]))
+                                       hasLocal: false, hasRemote: true, names: [remote.name], pull: pulls(remote)))
         }
         for tag in refs where tag.kind == .tag {
             result.append(RefLabelItem(id: tag.fullName, title: tag.name, kind: .tag, isHead: false,
@@ -206,6 +208,8 @@ struct RefLabel: View {
     let selected: Bool
     /// Told whether the name is cut short ("…") where the label is shown, and again when that changes.
     var onCut: ((Bool) -> Void)?
+    /// A click on the branch's pull request.
+    var openPull: (PullRequest) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: z(4)) {
@@ -228,8 +232,10 @@ struct RefLabel: View {
                         .foregroundStyle(label.isHead || selected ? Color.white : K.accentText)
                         .help("Checked out in the worktree \(worktree)")
                 }
+                pullMark
             case .remote:
                 Icon(Icons.labelRemote, size: 12).foregroundStyle(iconColor)
+                pullMark
             case .tag:
                 Icon(Icons.labelTag, size: 11).foregroundStyle(iconColor)
             }
@@ -253,6 +259,11 @@ struct RefLabel: View {
     }
 
     private var iconColor: Color { label.isHead || selected ? .white : K.label2 }
+
+    @ViewBuilder
+    private var pullMark: some View {
+        if let pull = label.pull { BranchPullRequestIcon(pull: pull, isOnColor: label.isHead || selected, showsCard: true) { openPull(pull) } }
+    }
 
     /// What a double-click on the label does (HistoryView's `switchTo`), as the sidebar says it.
     private var doubleClick: String? {

@@ -199,7 +199,9 @@ struct RepositoryScreen: View {
         let showsSidebar = window.showsSidebar && !window.isFocused && repository.hasContent
         let sidebarRail = showsSidebar && tier >= .sidebarRail
         let panelOverlay = tier >= .panelOverlay
+        // The list of pull requests takes the panel's place too.
         let showsDetails = (panelOverlay ? window.overlayPanelOpen : window.showsDetails) && !window.isFocused && repository.isReady
+            && repository.screen != .pullRequests
         // The sizes they were dragged to, fitted to the window.
         let sidebarSize = PaneSizes.size(storedSidebar, board: KMetric.sidebarWidth, in: PaneSizes.range(PaneSizes.sidebarMin, .infinity))
         let panelSize = PaneSizes.size(storedPanel, board: repository.screen == .conflicts ? ResolveConflictsPanel.width : KMetric.panelWidth,
@@ -287,7 +289,7 @@ struct RepositoryScreen: View {
                             .onTapGesture { window.sidebarFlyout = nil }
                         SidebarView(repository: repository, showsHeader: switching != .tabs, focus: section)
                             .frame(width: width)
-                            .shadow(color: .black.opacity(0.18), radius: z(17), x: 14)
+                            .background { K.sidebar.shadow(color: .black.opacity(0.18), radius: z(17), x: 14) }
                             .overlay(alignment: .trailing) {
                                 PaneResizeHandle(side: .trailing, size: width, range: flyoutRange, label: "Sidebar width") {
                                     storedSidebar = PaneSizes.kept($0)
@@ -305,7 +307,8 @@ struct RepositoryScreen: View {
                     let width = min(panelSize, overlayPanelRange.upperBound)
                     detailsPanel
                         .frame(width: width)
-                        .shadow(color: .black.opacity(0.16), radius: z(17), x: -14)
+                        // The panel's, not its parts': one with a background of its own would drop it on the rest.
+                        .background { K.inspector.shadow(color: .black.opacity(0.16), radius: z(17), x: -14) }
                         .overlay(alignment: .leading) {
                             PaneResizeHandle(side: .leading, size: width, range: overlayPanelRange, label: "Panel width") {
                                 storedPanel = PaneSizes.kept($0)
@@ -389,6 +392,14 @@ struct RepositoryScreen: View {
         .animation(.easeOut(duration: 0.15), value: repository.hookRun != nil)
         .onChange(of: tier >= .sidebarRail) { _, folded in if !folded { window.sidebarFlyout = nil } }
         .onChange(of: panelOverlay) { _, overlay in if !overlay { window.overlayPanelOpen = false } }
+        // Opened from the sidebar over the center (a narrow window): that goes, and the list shows.
+        .onChange(of: repository.screen) { _, screen in
+            switch screen {
+            case .pullRequests, .pullRequest: window.sidebarFlyout = nil
+            default: break
+            }
+        }
+        .modifier(PullRequestSignIn(pulls: repository.pullRequests))
         .alert(item: $repository.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
@@ -407,9 +418,17 @@ struct RepositoryScreen: View {
         case .conflicts: ResolveConflictsPanel(repository: repository)
         case .stash: StashPanel(repository: repository)
         case .explore: ExplorePanel(repository: repository)
+        case .pullRequests: EmptyView()
+        case .pullRequest:
+            if let page = repository.pullRequests.shownPage {
+                PullRequestPanel(repository: repository, page: page) { window.overlayPanelOpen = false }
+            }
         case nil: DetailsPanel(repository: repository)
         }
     }
+
+    /// The right panel is there: beside the center, or over it.
+    private var showsPanel: Bool { (tier >= .panelOverlay ? window.overlayPanelOpen : window.showsDetails) && !window.isFocused }
 
     @ViewBuilder
     private var center: some View {
@@ -421,6 +440,12 @@ struct RepositoryScreen: View {
                 StashView(repository: repository)
             } else if repository.screen == .explore {
                 ExploreView(repository: repository)
+            } else if repository.screen == .pullRequests {
+                PullRequestListView(repository: repository)
+            } else if let page = repository.pullRequests.shownPage {
+                PullRequestPageView(repository: repository, page: page, isPanelHidden: !showsPanel) {
+                    if tier >= .panelOverlay { window.overlayPanelOpen = true } else { window.showsDetails = true }
+                }
             } else if repository.review != nil {
                 ReviewView(repository: repository)
             } else {

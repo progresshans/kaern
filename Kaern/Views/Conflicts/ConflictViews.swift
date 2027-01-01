@@ -455,7 +455,7 @@ private struct ResultRowView: View {
         switch row.kind {
         case .line(let number, let text, let picked):
             HStack(alignment: .top, spacing: 0) {
-                Text("\(number)")
+                Text(verbatim: "\(number)")
                     .foregroundStyle(K.label2)
                     .frame(width: z(42), alignment: .trailing)
                     .padding(.trailing, z(10))

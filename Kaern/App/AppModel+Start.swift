@@ -245,10 +245,12 @@ extension AppModel {
             if let origin = await repository.configuredRemoteURL("origin") {
                 throw HostingError(status: 0, message: "There is already a remote named origin (\(origin)). Remove or rename it in Repository Settings to publish here.")
             }
-            guard let token = await runner.credential(host: account.host, username: account.login) else {
+            let client: GitHubClient
+            do {
+                client = try await GitHubAccess.client(for: account)
+            } catch HostingProblem.signInTurnedDown {
                 throw HostingError(status: 401, message: "Kaern couldn’t read the token for \(account.login). Sign in again in Settings › Accounts.")
             }
-            let client = GitHubClient(baseURL: GitHubClient.apiURL(for: account.host), token: token)
             let created = try await client.createRepository(name: name, isPrivate: isPrivate)
             try await GitCommandTrigger.$current.withValue(GitCommandTrigger("Publish to GitHub")) {
                 try await repository.addRemote("origin", url: account.clonesWithSSH ? created.sshURL : created.httpsURL)

@@ -1,0 +1,6 @@
+// The OAuth App that Sign In with Browser signs in to GitHub as (Packaging/README.md). Its ID and secret aren't in the
+// repository: they come from GitHubApp.xcconfig beside this file, which isn't committed and has the same two lines filled
+// in. The release workflow writes that file from its secrets. Without it the build has no browser sign-in, only tokens.
+KAERN_GITHUB_CLIENT_ID =
+KAERN_GITHUB_CLIENT_SECRET =
+#include? "GitHubApp.xcconfig"

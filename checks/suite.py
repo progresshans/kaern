@@ -43,6 +43,7 @@ class Check:
 CHECKS = [
     Check('t_settings', 'settings launch tabs'),
     Check('t_conflict', 'conflicts rebase undo', samples=('conflict',)),
+    Check('t_operationlayout', 'conflicts layout sidebar changes menus', samples=('conflict',), seconds=14),
     Check('t_stash', 'stash conflicts undo', samples=('stash-conflict',)),
     Check('t_rebase', 'rebase sheets undo'),
     Check('t_rebasepushed', 'rebase sheets undo', seconds=12),
@@ -100,6 +101,21 @@ CHECKS = [
     Check('t_loginpath', 'changes launch openin', seconds=8),
     Check('t_sshprompts', 'ssh fetch activity', dark=True, seconds=12),
     Check('t_syntax', 'review settings', dark=True, seconds=10),
+    Check('t_pulls', 'pulls sidebar menus layout', dark=True, seconds=20),
+    Check('t_pullstate', 'pulls sidebar settings launch', dark=True, seconds=35),
+    Check('t_pullmany', 'pulls sidebar', dark=True, seconds=20),
+    Check('t_pullpage', 'pulls launch', dark=True, seconds=30),
+    Check('t_pullchanges', 'pulls review', dark=True, seconds=35),
+    Check('t_pullshallow', 'pulls fetch launch', dark=True, seconds=15),
+    Check('t_pullwrite', 'pulls menus launch', dark=True, seconds=40),
+    Check('t_pulldrafts', 'pulls launch', dark=True, seconds=25),
+    Check('t_pullanchors', 'pulls launch', seconds=55),
+    Check('t_pullunderway', 'pulls launch', dark=True, seconds=30),
+    Check('t_pullsync', 'pulls launch', seconds=15),
+    Check('t_pullreview', 'pulls launch', seconds=15),
+    Check('t_pullsignin', 'pulls fetch settings launch', dark=True, seconds=30),
+    Check('t_pullaround', 'pulls menus history pull conflicts undo', dark=True, seconds=40),
+    Check('t_pullstash', 'pulls undo stash', seconds=15),
 ]
 BY_NAME = {c.name: c for c in CHECKS}
 
@@ -122,6 +138,7 @@ AREAS = [
     (r'Views/QuickOpen/|Models/FuzzyMatch', 'quickopen'),
     (r'App/Activity\.swift|RepositoryModel\+Fetch|App/FailureHelp|Git/GitFailure|Models/GitProgress|GitRepository\+Remotes|KaernKit/Hosting/',
      'activity fetch repositories pull'),
+    (r'Views/PullRequests/|PullRequestsModel|OpenPullRequest|PullRequestDraft|RepositoryModel\+PullRequests|App/GitHub|App/BrowserSignIn|KaernKit/Hosting/|GitRepository\+PullRequests|GitSignIns', 'pulls'),
     (r'Kaern/Settings/|UserDefaults\+Kaern|App/TestSession|Engine/GitLocator', 'settings launch'),
     (r'AppModel\+Start|Views/Start/|Views/Welcome/|Window/WindowSheet|GitRepository\+Create|Models/FolderSurvey|Models/RemoteURL', 'start'),
     (r'Views/Repositories/', 'repositories'),

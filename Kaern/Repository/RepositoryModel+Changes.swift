@@ -414,11 +414,17 @@ extension RepositoryModel {
         commitDiffs = nil
         compareDiffs = nil
         refreshDiffsIfNeeded()
+        pullRequests.shownPage?.loadChanges()
     }
 
     // MARK: Search
 
     func openSearch() {
+        // Over the list of pull requests ⌘F is its own filter field.
+        if screen == .pullRequests {
+            pullRequests.filterFocusRequest += 1
+            return
+        }
         search.isOpen = true
         search.refreshLocalMatches(in: commits)
     }
